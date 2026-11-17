@@ -6,6 +6,7 @@ import { providerTabs } from '../../constants/platforms'
 import { formatLocalDateTime } from '../../utils/dateTime'
 import { formatUsdPrecise } from '../../utils/currency'
 import type { LogCostTier, RequestLog } from '../../services/logs'
+import RequestModelCell from './RequestModelCell.vue'
 import { useLogsDashboard } from './useLogsDashboard'
 
 const { t } = useI18n()
@@ -199,7 +200,7 @@ const traceSession = (log: RequestLog) => {
             <span class="logs-cell-time cs-mono" role="cell" :title="formatTime(log.created_at)">{{ formatTime(log.created_at) }}</span>
             <span class="logs-cell-ellipsis" role="cell">{{ platformLabel(log.platform) }}</span>
             <span class="logs-cell-ellipsis" role="cell" :title="log.provider">{{ log.provider || '—' }}</span>
-            <span class="logs-cell-ellipsis" role="cell" :title="log.model">{{ log.model || '—' }}</span>
+            <RequestModelCell :model="log.model" :response-model="log.response_model" />
             <span class="logs-token-cell" role="cell">
               <span class="logs-token-pair">
                 <span class="logs-token-label">{{ t('logsPage.tokens.inputShort') }}</span>
@@ -483,7 +484,7 @@ const traceSession = (log: RequestLog) => {
 
 .logs-request-row {
   display: grid;
-  grid-template-columns: 140px 94px 75px 93px 263px 82px 77px 76px 61px minmax(80px, 1fr);
+  grid-template-columns: 140px 94px 75px 160px 196px 82px 77px 76px 61px minmax(80px, 1fr);
   column-gap: 12px;
   align-items: center;
   min-width: 1168px;

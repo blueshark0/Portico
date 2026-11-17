@@ -27,6 +27,7 @@ export type MockRequestLog = {
   id: number
   platform: string
   model: string
+  response_model: string
   provider: string
   session_id: string
   http_code: number
@@ -280,6 +281,7 @@ const buildLogs = (): MockRequestLog[] => {
         id: id++,
         platform: s.platform,
         model: s.model,
+        response_model: s.platform === 'gemini' ? '' : s.model,
         provider: s.provider,
         session_id: s.id,
         http_code: failed ? pick(rng, [401, 429, 500] as const) : 200,
@@ -305,6 +307,23 @@ const buildLogs = (): MockRequestLog[] => {
       })
     }
   })
+  // 默认「今日 + 成功」首屏同时展示真实差异、日期版本别名和空上游模型。
+  const todayKey = now.toISOString().slice(0, 10)
+  const todaySupported = logs.filter((log) =>
+    log.created_at.slice(0, 10) === todayKey && (log.platform === 'claude' || log.platform === 'codex'))
+  const mismatch = todaySupported[0]
+  if (mismatch) {
+    mismatch.http_code = 200
+    mismatch.response_model = mismatch.platform === 'claude'
+      ? 'claude-3-5-haiku-20241022'
+      : 'gpt-5-mini-2025-08-07'
+  }
+  const datedAlias = todaySupported[1]
+  if (datedAlias) {
+    datedAlias.response_model = datedAlias.platform === 'claude'
+      ? `${datedAlias.model}-20250929`
+      : `${datedAlias.model}-2025-08-07`
+  }
   return logs.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
 }
 

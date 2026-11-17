@@ -100,6 +100,7 @@ func insertRequestLogs(logs []*observabilitydomain.RequestLog) error {
 	const insertSQL = `INSERT INTO request_log (
 		platform,
 		model,
+		response_model,
 		provider,
 		http_code,
 		input_tokens,
@@ -115,7 +116,7 @@ func insertRequestLogs(logs []*observabilitydomain.RequestLog) error {
 		total_cost,
 		has_pricing,
 		session_id
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	stmt, err := tx.PrepareContext(ctx, insertSQL)
 	if err != nil {
 		return err
@@ -130,6 +131,7 @@ func insertRequestLogs(logs []*observabilitydomain.RequestLog) error {
 			ctx,
 			logEntry.Platform,
 			logEntry.Model,
+			logEntry.ResponseModel,
 			logEntry.Provider,
 			logEntry.HttpCode,
 			logEntry.InputTokens,

@@ -1,9 +1,11 @@
 package domain
 
 type RequestLog struct {
-	ID                int64   `json:"id"`
-	Platform          string  `json:"platform"`
-	Model             string  `json:"model"`
+	ID       int64  `json:"id"`
+	Platform string `json:"platform"`
+	Model    string `json:"model"`
+	// ResponseModel 是上游响应自报的模型；空字符串表示历史记录或上游未返回。
+	ResponseModel     string  `json:"response_model"`
 	Provider          string  `json:"provider"`
 	SessionID         string  `json:"session_id"`
 	HttpCode          int     `json:"http_code"`

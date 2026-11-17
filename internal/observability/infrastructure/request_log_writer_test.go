@@ -24,6 +24,7 @@ func TestRequestLogWriter_ProcessWritesBatch(t *testing.T) {
 		{
 			Platform:          "claude",
 			Model:             "claude-sonnet-4",
+			ResponseModel:     "claude-sonnet-4-20250514",
 			Provider:          "alpha-temp",
 			HttpCode:          502,
 			InputTokens:       11,
@@ -59,6 +60,7 @@ func TestRequestLogWriter_ProcessWritesBatch(t *testing.T) {
 	}
 
 	var provider string
+	var responseModel string
 	var httpCode int
 	var inputTokens int
 	var isStream int
@@ -69,14 +71,17 @@ func TestRequestLogWriter_ProcessWritesBatch(t *testing.T) {
 	var totalCost float64
 	var hasPricing int
 	if err := db.QueryRow(`
-		SELECT provider, http_code, input_tokens, is_stream, is_fast, duration_sec, ttft_sec, strftime('%Y-%m-%d %H:%M:%S', created_at), total_cost, has_pricing
+		SELECT provider, response_model, http_code, input_tokens, is_stream, is_fast, duration_sec, ttft_sec, strftime('%Y-%m-%d %H:%M:%S', created_at), total_cost, has_pricing
 		FROM request_log
 		WHERE platform = 'claude'
-	`).Scan(&provider, &httpCode, &inputTokens, &isStream, &isFast, &durationSec, &ttftSec, &createdAt, &totalCost, &hasPricing); err != nil {
+	`).Scan(&provider, &responseModel, &httpCode, &inputTokens, &isStream, &isFast, &durationSec, &ttftSec, &createdAt, &totalCost, &hasPricing); err != nil {
 		t.Fatalf("query written row: %v", err)
 	}
 	if provider != "alpha-temp" {
 		t.Fatalf("expected provider alpha-temp, got %q", provider)
+	}
+	if responseModel != "claude-sonnet-4-20250514" {
+		t.Fatalf("expected response model to be persisted, got %q", responseModel)
 	}
 	if httpCode != 502 {
 		t.Fatalf("expected http_code 502, got %d", httpCode)

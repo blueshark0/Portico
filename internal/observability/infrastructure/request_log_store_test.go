@@ -49,7 +49,7 @@ func TestEnsureRequestLogTableWithDB_MigratesLegacySchema(t *testing.T) {
 		t.Fatalf("ensure request_log schema: %v", err)
 	}
 
-	for _, column := range []string{"created_at", "is_stream", "is_fast", "duration_sec", "ttft_sec", "session_id"} {
+	for _, column := range []string{"created_at", "response_model", "is_stream", "is_fast", "duration_sec", "ttft_sec", "session_id"} {
 		var count int
 		if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('request_log') WHERE name = ?", column).Scan(&count); err != nil {
 			t.Fatalf("query column %s: %v", column, err)
@@ -63,9 +63,10 @@ func TestEnsureRequestLogTableWithDB_MigratesLegacySchema(t *testing.T) {
 	var isStream sql.NullInt64
 	var isFast sql.NullInt64
 	var durationSec sql.NullFloat64
+	var responseModel sql.NullString
 	if err := db.QueryRow(
-		"SELECT strftime('%Y-%m-%d %H:%M:%S', created_at), is_stream, is_fast, duration_sec FROM request_log WHERE id = 1",
-	).Scan(&createdAt, &isStream, &isFast, &durationSec); err != nil {
+		"SELECT strftime('%Y-%m-%d %H:%M:%S', created_at), is_stream, is_fast, duration_sec, response_model FROM request_log WHERE id = 1",
+	).Scan(&createdAt, &isStream, &isFast, &durationSec, &responseModel); err != nil {
 		t.Fatalf("query migrated row: %v", err)
 	}
 	if !createdAt.Valid || createdAt.String == "" {
@@ -82,6 +83,9 @@ func TestEnsureRequestLogTableWithDB_MigratesLegacySchema(t *testing.T) {
 	}
 	if !durationSec.Valid || durationSec.Float64 != 0 {
 		t.Fatalf("expected duration_sec to default to 0, got %+v", durationSec)
+	}
+	if responseModel.Valid {
+		t.Fatalf("expected historical response_model to stay NULL, got %+v", responseModel)
 	}
 }
 

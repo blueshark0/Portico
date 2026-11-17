@@ -1,6 +1,8 @@
 package infrastructure
 
 import (
+	"strings"
+
 	observabilitydomain "portico/internal/observability/domain"
 	"portico/internal/shared/kernel"
 
@@ -31,11 +33,26 @@ func applyTokenField(data, path string, target *int) {
 	}
 }
 
+// applyResponseModel 只接受非空字符串。后给出的路径优先，让 Claude/Codex
+// 事件中的嵌套响应模型覆盖顶层兼容字段；空值和无效字段不得清掉已采集结果。
+func applyResponseModel(data string, usage *observabilitydomain.RequestLog, paths ...string) {
+	for _, path := range paths {
+		result := gjson.Get(data, path)
+		if result.Type != gjson.String {
+			continue
+		}
+		if model := strings.TrimSpace(result.String()); model != "" {
+			usage.ResponseModel = model
+		}
+	}
+}
+
 type ClaudeTokenParser struct{}
 
 // Parse 处理三种输入：message_start 事件（message.usage.* 初始值）、
 // message_delta 事件（顶层 usage.* 累计值）、非流式响应（顶层 usage.*）。
 func (p *ClaudeTokenParser) Parse(data string, usage *observabilitydomain.RequestLog) {
+	applyResponseModel(data, usage, "model", "message.model")
 	applyTokenField(data, "message.usage.input_tokens", &usage.InputTokens)
 	applyTokenField(data, "message.usage.output_tokens", &usage.OutputTokens)
 	applyTokenField(data, "message.usage.cache_creation_input_tokens", &usage.CacheCreateTokens)
@@ -50,6 +67,7 @@ type CodexTokenParser struct{}
 
 // Parse 处理 SSE 的 response.completed 事件（response.usage）与非流式响应（顶层 usage）。
 func (p *CodexTokenParser) Parse(data string, usage *observabilitydomain.RequestLog) {
+	applyResponseModel(data, usage, "model", "response.model")
 	p.applyUsage(gjson.Get(data, "response.usage"), usage)
 	p.applyUsage(gjson.Get(data, "usage"), usage)
 }

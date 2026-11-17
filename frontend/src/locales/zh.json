@@ -752,6 +752,11 @@
       "status": "状态",
       "actions": "操作"
     },
+    "model": {
+      "target": "目标模型：{model}",
+      "upstream": "上游返回：{model}",
+      "mismatch": "目标模型 {target} 与上游返回模型 {upstream} 不一致"
+    },
     "filters": {
       "platform": "客户端",
       "provider": "供应商",
