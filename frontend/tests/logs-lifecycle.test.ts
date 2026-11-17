@@ -5,8 +5,8 @@ import { useLogsDashboard } from '../src/components/Logs/useLogsDashboard'
 
 const api = vi.hoisted(() => ({ list: vi.fn(), exportLogs: vi.fn(), stats: vi.fn(), providers: vi.fn() }))
 vi.mock('../src/services/logs', () => ({
-  DEFAULT_LOG_RANGE: 'last7days', DEFAULT_LOG_HTTP_STATUS: 'all', DEFAULT_LOG_PAGE_SIZE: 200,
-  LOG_RANGE_OPTIONS: ['today', 'last7days'], LOG_PAGE_SIZE_OPTIONS: [200],
+  DEFAULT_LOG_RANGE: 'today', DEFAULT_LOG_HTTP_STATUS: 'success', DEFAULT_LOG_PAGE_SIZE: 15,
+  LOG_RANGE_OPTIONS: ['today', 'last7days'], LOG_PAGE_SIZE_OPTIONS: [15],
   normalizeLogPageSize: (n: number) => n, normalizeLogRangeKey: (s: string) => s,
   fetchRequestLogs: api.list, fetchRequestLogsForExport: api.exportLogs, fetchLogStats: api.stats, fetchLogProviders: api.providers,
 }))
@@ -16,7 +16,7 @@ function deferred<T>() {
   const promise = new Promise<T>((done) => { resolve = done })
   return { promise, resolve }
 }
-const emptyPage = { items: [], total: 0, page: 1, page_size: 200 }
+const emptyPage = { items: [], total: 0, page: 1, page_size: 15 }
 function harness() {
   let state!: ReturnType<typeof useLogsDashboard>
   const wrapper = mount(defineComponent({ setup() {
