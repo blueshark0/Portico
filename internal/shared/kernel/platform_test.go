@@ -20,14 +20,10 @@ func TestParsePlatform(t *testing.T) {
 	}
 }
 
-func TestSessionTimeoutPerPlatform(t *testing.T) {
-	if got := PlatformClaude.SessionTimeout(); got != 5*time.Minute {
-		t.Fatalf("claude timeout = %v", got)
-	}
-	if got := PlatformCodex.SessionTimeout(); got != 15*time.Minute {
-		t.Fatalf("codex timeout = %v", got)
-	}
-	if got := PlatformGemini.SessionTimeout(); got != 60*time.Minute {
-		t.Fatalf("gemini timeout = %v", got)
+func TestSessionTimeoutIsOneHourForAllPlatforms(t *testing.T) {
+	for _, platform := range AllPlatforms() {
+		if got := platform.SessionTimeout(); got != time.Hour {
+			t.Fatalf("%s timeout = %v, want 1h", platform, got)
+		}
 	}
 }

@@ -253,6 +253,82 @@ func TestRouteToManualProviderClearsInvalidBoundSessionAndFallsBackToDefault(t *
 	}
 }
 
+func TestRouteToManualProviderRefreshesBoundSessionBeforeForwarding(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		bound       bool
+		status      int
+		wantOK      bool
+		wantUpdates int
+		wantAPIKey  string
+	}{
+		{name: "bound success", bound: true, status: http.StatusOK, wantOK: true, wantUpdates: 1, wantAPIKey: "test-key-a"},
+		{name: "bound upstream failure", bound: true, status: http.StatusTooManyRequests, wantUpdates: 1, wantAPIKey: "test-key-a"},
+		{name: "new session upstream failure", status: http.StatusTooManyRequests, wantAPIKey: "test-key-b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+
+			requestCount := 0
+			var gotAPIKey string
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requestCount++
+				gotAPIKey = r.Header.Get("X-Api-Key")
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(`{"ok":true}`))
+			}))
+			defer upstream.Close()
+
+			sessionRepo := &relaySessionRepoStub{}
+			if tc.bound {
+				sessionRepo.bindings = map[string]string{"claude:session-activity": "provider-a"}
+			}
+			sessionService := sessionapp.NewService(sessionRepo)
+			server := &Server{
+				sessionService: sessionService,
+				sessionCache:   sessioninfra.NewCache(sessionService),
+			}
+			profile := routingdomain.RouteProfile{
+				Platform:          kernel.PlatformClaude,
+				DefaultProviderID: intPtr(2),
+				Providers: []routingdomain.Provider{
+					{ID: 1, Name: "provider-a", APIURL: upstream.URL, APIKey: "test-key-a", Position: 1},
+					{ID: 2, Name: "provider-b", APIURL: upstream.URL, APIKey: "test-key-b", Position: 2},
+				},
+			}
+
+			ok, err := server.routeToManualProvider(newClaudeRelayContext(profile, "session-activity"))
+			if ok != tc.wantOK {
+				t.Fatalf("route ok = %v, want %v (err=%v)", ok, tc.wantOK, err)
+			}
+			if tc.wantOK && err != nil {
+				t.Fatalf("route: %v", err)
+			}
+			if !tc.wantOK && err == nil {
+				t.Fatal("expected upstream failure")
+			}
+			if requestCount != 1 || gotAPIKey != tc.wantAPIKey {
+				t.Fatalf("upstream requests=%d api-key=%q, want 1 request with %q", requestCount, gotAPIKey, tc.wantAPIKey)
+			}
+			if sessionRepo.updateCalls != tc.wantUpdates {
+				t.Fatalf("activity updates = %d, want %d", sessionRepo.updateCalls, tc.wantUpdates)
+			}
+			if sessionRepo.bindCalls != 0 || sessionRepo.unbindCalls != 0 {
+				t.Fatalf("unexpected bind/unbind calls: bind=%d unbind=%d", sessionRepo.bindCalls, sessionRepo.unbindCalls)
+			}
+			gotBinding := sessionRepo.bindings[sessionRepo.key("claude", "session-activity")]
+			wantBinding := ""
+			if tc.bound {
+				wantBinding = "provider-a"
+			}
+			if gotBinding != wantBinding {
+				t.Fatalf("binding = %q, want %q", gotBinding, wantBinding)
+			}
+		})
+	}
+}
+
 func TestRouteToManualProviderIgnoresStaleSuccessAfterUnbindAndRebindsNextRequest(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -318,6 +394,10 @@ func TestRouteToManualProviderIgnoresStaleSuccessAfterUnbindAndRebindsNextReques
 	}()
 
 	<-firstStarted
+	updatesBeforeUnbind := sessionRepo.updateCalls
+	if updatesBeforeUnbind != 1 {
+		t.Fatalf("expected request-start activity update before upstream response, got %d", updatesBeforeUnbind)
+	}
 	if err := sessionService.Unbind("claude", "session-race"); err != nil {
 		t.Fatalf("unbind session: %v", err)
 	}
@@ -328,8 +408,8 @@ func TestRouteToManualProviderIgnoresStaleSuccessAfterUnbindAndRebindsNextReques
 	if got := sessionRepo.bindings[sessionRepo.key("claude", "session-race")]; got != "" {
 		t.Fatalf("expected stale in-flight success not to restore binding, got %q", got)
 	}
-	if sessionRepo.updateCalls != 0 {
-		t.Fatalf("expected stale in-flight success not to update DB, got %d calls", sessionRepo.updateCalls)
+	if sessionRepo.updateCalls != updatesBeforeUnbind {
+		t.Fatalf("expected stale in-flight success not to update DB again, got %d calls (before unbind %d)", sessionRepo.updateCalls, updatesBeforeUnbind)
 	}
 
 	ok, err := server.routeToManualProvider(newClaudeRelayContext(profile, "session-race"))

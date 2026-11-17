@@ -126,6 +126,52 @@ func newSessionRepositoryForTest(t *testing.T) (*SQLiteRepository, func()) {
 	return repo, func() { _ = storage.CloseConnection(dbName) }
 }
 
+func TestSQLiteRepositoryCleansSessionsAfterOneHourForAllPlatforms(t *testing.T) {
+	repo, cleanup := newSessionRepositoryForTest(t)
+	defer cleanup()
+	db, err := storage.DB("sessions_test_" + t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	for _, platform := range kernel.AllPlatforms() {
+		for _, row := range []struct {
+			suffix string
+			last   time.Time
+		}{
+			{suffix: "active", last: now.Add(-30 * time.Minute)},
+			{suffix: "expired", last: now.Add(-2 * time.Hour)},
+		} {
+			sessionID := platform.String() + "-" + row.suffix
+			if _, err := db.Exec(`INSERT INTO session_provider_binding
+				(platform, session_id, provider_name, last_success_at, created_at, hidden)
+				VALUES (?, ?, 'provider-a', ?, ?, 0)`, platform.String(), sessionID, row.last, row.last); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	if err := repo.CleanExpiredSessions(); err != nil {
+		t.Fatalf("clean expired sessions: %v", err)
+	}
+	for _, platform := range kernel.AllPlatforms() {
+		activeID := platform.String() + "-active"
+		provider, err := repo.GetSessionProvider(platform.String(), activeID)
+		if err != nil || provider != "provider-a" {
+			t.Fatalf("%s active binding: provider=%q err=%v", platform, provider, err)
+		}
+		var expiredCount int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM session_provider_binding
+			WHERE platform = ? AND session_id = ?`, platform.String(), platform.String()+"-expired").Scan(&expiredCount); err != nil {
+			t.Fatal(err)
+		}
+		if expiredCount != 0 {
+			t.Fatalf("%s expired binding was not cleaned", platform)
+		}
+	}
+}
+
 func TestGetRecentPlatformSessionsAppliesVisibilityExpiryAndLimit(t *testing.T) {
 	const name = "recent_sessions_test"
 	if err := storage.OpenConnection(storage.ConnectionConfig{Name: name, Driver: "sqlite", DSN: storage.SQLiteDSN(filepath.Join(t.TempDir(), "session.db")), MaxOpenConn: 1, MaxIdleConn: 1}); err != nil {

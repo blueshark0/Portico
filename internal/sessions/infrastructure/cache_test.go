@@ -78,6 +78,46 @@ func TestCacheInvalidationAdvancesGenerationAndSkipsStaleSuccess(t *testing.T) {
 	}
 }
 
+func TestCacheSessionProviderExpiresAfterOneHour(t *testing.T) {
+	for _, platform := range []string{"claude", "codex", "gemini"} {
+		t.Run(platform, func(t *testing.T) {
+			cache := NewCache(nil)
+			key := cache.cacheKey(platform, "session-expiry")
+			entry := &sessionCacheEntry{
+				providerName:  "alpha",
+				lastSuccessAt: time.Now().Add(-30 * time.Minute),
+			}
+			cache.cache.Add(key, entry)
+
+			if got, err := cache.GetSessionProvider(platform, "session-expiry"); err != nil || got != "alpha" {
+				t.Fatalf("expected active binding, got provider=%q err=%v", got, err)
+			}
+			entry.lastSuccessAt = time.Now().Add(-2 * time.Hour)
+			if got, err := cache.GetSessionProvider(platform, "session-expiry"); err != nil || got != "" {
+				t.Fatalf("expected expired binding, got provider=%q err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestCachePersistenceDoesNotAdvanceSessionActivity(t *testing.T) {
+	cache := NewCache(nil)
+	key := cache.cacheKey("claude", "session-activity")
+	activityAt := time.Now().Add(-time.Minute)
+	entry := &sessionCacheEntry{providerName: "alpha", lastSuccessAt: activityAt}
+	cache.cache.Add(key, entry)
+
+	if err := cache.UpdateSessionSuccessGeneration("claude", "session-activity", 0); err != nil {
+		t.Fatalf("persist session activity: %v", err)
+	}
+	if !entry.lastSuccessAt.Equal(activityAt) {
+		t.Fatalf("persistence advanced activity from %v to %v", activityAt, entry.lastSuccessAt)
+	}
+	if entry.lastPersistedAt.IsZero() || !entry.pendingPersistAt.IsZero() {
+		t.Fatalf("unexpected persistence bookkeeping: %+v", entry)
+	}
+}
+
 func timeNow() time.Time {
 	return time.Now()
 }
