@@ -31,6 +31,7 @@ func (s *Server) routeToManualProvider(ctx *RelayContext) (bool, error) {
 	relayDebugf("session=%s platform=%s", sessionID, kind)
 
 	if provider, sessionAlreadyBound, sessionGeneration, ok := s.resolveBoundProvider(ctx, kind, sessionID); ok {
+		s.recordSessionActivity(kind, sessionID, provider.Name, sessionGeneration)
 		fwdCtx, err := s.prepareForwardContext(ctx, provider)
 		if err != nil {
 			return false, err
@@ -182,7 +183,11 @@ func (s *Server) executeAndHandleSession(
 	ok, err := s.forwardRequest(fwdCtx)
 	duration := time.Since(startTime)
 	if ok {
-		s.handleSuccessfulSession(kind, sessionID, fwdCtx.Provider.Name, sessionAlreadyBound, sessionGeneration, fwdCtx.IsBackgroundTask)
+		if sessionAlreadyBound {
+			s.recordCodexSessionVisibility(kind, sessionID, fwdCtx.IsBackgroundTask, sessionGeneration)
+		} else {
+			s.handleSuccessfulSession(kind, sessionID, fwdCtx.Provider.Name, sessionGeneration, fwdCtx.IsBackgroundTask)
+		}
 		relayDebugf("request succeeded provider=%s duration=%.2fs", fwdCtx.Provider.Name, duration.Seconds())
 		return true, nil
 	}
@@ -194,24 +199,24 @@ func (s *Server) executeAndHandleSession(
 	return false, err
 }
 
-func (s *Server) handleSuccessfulSession(kind, sessionID, providerName string, alreadyBound bool, generation uint64, backgroundTask bool) {
+func (s *Server) handleSuccessfulSession(kind, sessionID, providerName string, generation uint64, backgroundTask bool) {
 	if sessionID == "" || s.sessionCache == nil {
 		return
 	}
-	if !alreadyBound {
-		if err := s.sessionCache.BindSessionToProviderGeneration(kind, sessionID, providerName, generation); err != nil {
-			relayWarnf("绑定会话失败: %v", err)
-			return
-		}
-		s.recordCodexSessionVisibility(kind, sessionID, backgroundTask, generation)
-		return
-	}
-	currentGeneration, persist := s.sessionCache.RecordSessionSuccessGeneration(kind, sessionID, providerName, generation)
-	if !currentGeneration {
+	if err := s.sessionCache.BindSessionToProviderGeneration(kind, sessionID, providerName, generation); err != nil {
+		relayWarnf("绑定会话失败: %v", err)
 		return
 	}
 	s.recordCodexSessionVisibility(kind, sessionID, backgroundTask, generation)
-	if !persist {
+}
+
+// recordSessionActivity 在已绑定请求转发前续期；即使上游随后失败，本次请求仍算会话活动。
+func (s *Server) recordSessionActivity(kind, sessionID, providerName string, generation uint64) {
+	if sessionID == "" || s.sessionCache == nil {
+		return
+	}
+	currentGeneration, persist := s.sessionCache.RecordSessionSuccessGeneration(kind, sessionID, providerName, generation)
+	if !currentGeneration || !persist {
 		return
 	}
 	if s.sessionUpdateWorker != nil {

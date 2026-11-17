@@ -34,7 +34,7 @@ func TestRecentSessionsSkipUsageAndRespectVisibilityAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	db, _ := storage.DB(name)
-	if _, err := db.Exec("UPDATE session_provider_binding SET last_success_at = ? WHERE session_id = 'expired'", time.Now().Add(-time.Hour)); err != nil {
+	if _, err := db.Exec("UPDATE session_provider_binding SET last_success_at = ? WHERE session_id = 'expired'", time.Now().Add(-time.Hour-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	usage := &sessionUsageSpy{}

@@ -206,7 +206,6 @@ func (sc *Cache) UpdateSessionSuccessGeneration(platform, sessionID string, gene
 		now := time.Now()
 		key := sc.cacheKey(platform, sessionID)
 		if entry, ok := sc.cache.Get(key); ok {
-			entry.lastSuccessAt = now
 			entry.lastPersistedAt = now
 			entry.pendingPersistAt = time.Time{}
 		}

@@ -39,12 +39,5 @@ func (p Platform) String() string {
 }
 
 func (p Platform) SessionTimeout() time.Duration {
-	switch p {
-	case PlatformCodex:
-		return 15 * time.Minute
-	case PlatformGemini:
-		return 60 * time.Minute
-	default:
-		return 5 * time.Minute
-	}
+	return time.Hour
 }
