@@ -752,6 +752,11 @@
       "status": "Status",
       "actions": "Actions"
     },
+    "model": {
+      "target": "Target: {model}",
+      "upstream": "Upstream: {model}",
+      "mismatch": "Target model {target} differs from upstream model {upstream}"
+    },
     "filters": {
       "platform": "Client",
       "provider": "Provider",

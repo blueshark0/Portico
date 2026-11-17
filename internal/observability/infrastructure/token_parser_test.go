@@ -102,6 +102,80 @@ func TestCodexTokenParserNonStreamTopLevelUsage(t *testing.T) {
 	}
 }
 
+func TestClaudeTokenParserCapturesResponseModel(t *testing.T) {
+	parser := &ClaudeTokenParser{}
+	usage := &observabilitydomain.RequestLog{}
+
+	parser.Parse(`{"type":"message_start","message":{"model":"  claude-sonnet-4-5  "}}`, usage)
+	if usage.ResponseModel != "claude-sonnet-4-5" {
+		t.Fatalf("message.model = %q, want trimmed Claude model", usage.ResponseModel)
+	}
+
+	// 缺失、空值、非字符串和无效 JSON 都不能清空已经采集到的模型。
+	for _, payload := range []string{
+		`{"type":"content_block_delta"}`,
+		`{"message":{"model":""}}`,
+		`{"message":{"model":null}}`,
+		`{"message":{"model":42}}`,
+		`[DONE]`,
+	} {
+		parser.Parse(payload, usage)
+		if usage.ResponseModel != "claude-sonnet-4-5" {
+			t.Fatalf("payload %s cleared response model: %q", payload, usage.ResponseModel)
+		}
+	}
+
+	parser.Parse(`{"model":"claude-opus-4-1"}`, usage)
+	if usage.ResponseModel != "claude-opus-4-1" {
+		t.Fatalf("non-stream model = %q, want last valid value", usage.ResponseModel)
+	}
+	// 同一 payload 同时存在兼容字段时，嵌套的响应模型优先。
+	parser.Parse(`{"model":"legacy-name","message":{"model":"claude-opus-4-5"}}`, usage)
+	if usage.ResponseModel != "claude-opus-4-5" {
+		t.Fatalf("nested model = %q, want message.model to win", usage.ResponseModel)
+	}
+}
+
+func TestCodexTokenParserCapturesResponseModel(t *testing.T) {
+	parser := &CodexTokenParser{}
+	usage := &observabilitydomain.RequestLog{}
+
+	parser.Parse(`{"type":"response.created","response":{"model":"gpt-5"}}`, usage)
+	if usage.ResponseModel != "gpt-5" {
+		t.Fatalf("response.model = %q, want gpt-5", usage.ResponseModel)
+	}
+	for _, payload := range []string{
+		`{"type":"response.output_text.delta"}`,
+		`{"response":{"model":" "}}`,
+		`{"response":{"model":null}}`,
+		`{"response":{"model":false}}`,
+		`[DONE]`,
+	} {
+		parser.Parse(payload, usage)
+		if usage.ResponseModel != "gpt-5" {
+			t.Fatalf("payload %s cleared response model: %q", payload, usage.ResponseModel)
+		}
+	}
+
+	parser.Parse(`{"model":"gpt-5-codex"}`, usage)
+	if usage.ResponseModel != "gpt-5-codex" {
+		t.Fatalf("non-stream model = %q, want last valid value", usage.ResponseModel)
+	}
+	parser.Parse(`{"model":"legacy-name","response":{"model":"gpt-5.1-codex"}}`, usage)
+	if usage.ResponseModel != "gpt-5.1-codex" {
+		t.Fatalf("nested model = %q, want response.model to win", usage.ResponseModel)
+	}
+}
+
+func TestGeminiTokenParserDoesNotCollectResponseModel(t *testing.T) {
+	parser := &GeminiTokenParser{}
+	usage := &observabilitydomain.RequestLog{}
+	parser.Parse(`{"modelVersion":"gemini-2.5-pro","usageMetadata":{"promptTokenCount":1}}`, usage)
+	if usage.ResponseModel != "" {
+		t.Fatalf("Gemini is out of scope, response model = %q", usage.ResponseModel)
+	}
+}
+
 func TestGeminiTokenParserUsesLastChunkNotSum(t *testing.T) {
 	parser := &GeminiTokenParser{}
 	usage := &observabilitydomain.RequestLog{}

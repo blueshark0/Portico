@@ -103,6 +103,7 @@ func EnsureRequestLogTableWithDB(db *sql.DB) error {
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		platform TEXT,
 		model TEXT,
+		response_model TEXT,
 		provider TEXT,
 		http_code INTEGER,
 		input_tokens INTEGER,
@@ -128,6 +129,7 @@ func EnsureRequestLogTableWithDB(db *sql.DB) error {
 	// backfillRequestLogCosts 回填；新写入总是带值。
 	if err := storage.EnsureColumns(db, "request_log", []storage.ColumnDef{
 		{Name: "created_at", Definition: "DATETIME"},
+		{Name: "response_model", Definition: "TEXT"},
 		{Name: "is_stream", Definition: "INTEGER DEFAULT 0"},
 		{Name: "is_fast", Definition: "INTEGER DEFAULT 0"},
 		{Name: "duration_sec", Definition: "REAL DEFAULT 0"},
