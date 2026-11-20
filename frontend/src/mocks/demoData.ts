@@ -7,6 +7,8 @@ export type MockProvider = {
   name: string
   apiUrl: string
   apiKey: string
+  apiKeys?: { id: string; value: string; note?: string }[]
+  activeApiKeyId?: string
   officialSite: string
   tint: string
   accent: string
@@ -89,6 +91,12 @@ export const mockProfiles: MockProfile[] = [
         name: 'Kimi Coding',
         apiUrl: 'https://api.moonshot.cn/anthropic',
         apiKey: 'sk-mockKimiCodingKey9f2c71d8',
+        apiKeys: [
+          { id: 'mock-kimi-dev', value: 'sk-mockKimiCodingKey9f2c71d8', note: '日常开发' },
+          { id: 'mock-kimi-team', value: 'sk-mockKimiTeamKey24b86a90', note: '团队额度' },
+          { id: 'mock-kimi-spare', value: 'sk-mockKimiSpareKey7c31ef02', note: '' },
+        ],
+        activeApiKeyId: 'mock-kimi-dev',
         officialSite: 'https://platform.moonshot.cn',
         tint: '#356DF3',
         accent: '#356DF3',

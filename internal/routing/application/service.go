@@ -324,6 +324,7 @@ func cloneRouteProfile(profile domain.RouteProfile) domain.RouteProfile {
 			next.ArchivedAt = &archivedAt
 		}
 		next.SupportedModels = cloneBoolMap(provider.SupportedModels)
+		next.APIKeys = cloneProviderAPIKeys(provider.APIKeys)
 		next.ModelMapping = cloneStringMap(provider.ModelMapping)
 		next.ModelMappingSchemes = cloneModelMappingSchemes(provider.ModelMappingSchemes)
 		next.RequestBodyReplacements = cloneRequestBodyReplacements(provider.RequestBodyReplacements)
@@ -351,6 +352,15 @@ func cloneStringMap(input map[string]string) map[string]string {
 	for key, value := range input {
 		cloned[key] = value
 	}
+	return cloned
+}
+
+func cloneProviderAPIKeys(input []domain.ProviderAPIKey) []domain.ProviderAPIKey {
+	if input == nil {
+		return nil
+	}
+	cloned := make([]domain.ProviderAPIKey, len(input))
+	copy(cloned, input)
 	return cloned
 }
 

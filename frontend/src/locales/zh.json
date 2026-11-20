@@ -469,8 +469,6 @@
       "back": "返回供应商",
       "create": "新增供应商",
       "edit": "编辑配置",
-      "test": "测试连接",
-      "testing": "测试中…",
       "restore": "恢复供应商",
       "restoring": "恢复中…",
       "setCurrent": "设为当前",
@@ -487,9 +485,6 @@
     },
     "status": {
       "active": "当前生效",
-      "verified": "已验证",
-      "failed": "检测失败",
-      "unverified": "未验证",
       "archived": "已归档"
     },
     "detail": {
@@ -497,11 +492,31 @@
       "baseUrl": "API BASE URL",
       "apiKey": "API Key · 本地明文",
       "copy": "复制",
-      "lastTest": "最近验证",
-      "neverTested": "尚未测试",
-      "testOk": "连接成功 · {ms} ms · 今天 {time}",
-      "testErr": "连接失败 · {error} · 今天 {time}",
       "privacyNote": "本地 Key 明文可见；分享屏幕前请注意隐私。"
+    },
+    "keys": {
+      "count": "{count} 个 Key",
+      "manage": "管理 Key",
+      "switch": "切换 API Key",
+      "current": "当前使用",
+      "default": "默认使用",
+      "pending": "保存后使用",
+      "setCurrent": "设为当前",
+      "edit": "编辑",
+      "add": "添加 Key",
+      "addTitle": "新增 Key",
+      "addToList": "加入列表",
+      "cancelAdd": "取消添加",
+      "editTitle": "编辑 Key",
+      "cancelEdit": "取消编辑",
+      "finishEdit": "完成编辑",
+      "value": "API Key",
+      "note": "备注（选填）",
+      "notePlaceholder": "例如：团队额度",
+      "tail": "尾号 {tail}",
+      "localSummary": "{count} 个 · 本地明文",
+      "saveHint": "每次使用一个 Key。这里的改动会在保存配置后生效。",
+      "immediateHint": "即刻应用到该供应商"
     },
     "menu": {
       "open": "供应商操作",
@@ -549,9 +564,7 @@
       "platform": "服务类型",
       "apiUrl": "API Base URL",
       "officialSite": "官方站点（可选）",
-      "apiKey": "API Key · 本地明文",
-      "keyHint": "Key 在本地直接显示，支持复制和编辑。",
-      "copyKey": "复制 Key",
+      "apiKey": "API Key",
       "save": "保存配置"
     },
     "advanced": {
@@ -596,9 +609,9 @@
           "status": "需确认目标协议"
         },
         "apiKey": {
-          "field": "API Key",
-          "action": "复制凭证",
-          "status": "仅当目标端兼容时"
+          "field": "API Keys",
+          "action": "复制全部 Key 与备注",
+          "status": "保留当前使用项"
         },
         "model": {
           "field": "默认模型",
@@ -622,7 +635,7 @@
         }
       },
       "warnTitle": "Claude Messages 与 Codex Responses 协议并不天然兼容。",
-      "warnBody": "若上游是兼容网关，请确认目标端点支持对应协议；生成草稿后先测试连接。",
+      "warnBody": "若上游是兼容网关，请确认目标端点支持对应协议；生成草稿后请复核端点与模型配置。",
       "note": "方向可切换；源配置始终保留。",
       "confirm": "生成目标草稿"
     },
@@ -630,12 +643,14 @@
       "loadFailed": "加载供应商失败",
       "saveFailed": "保存失败",
       "saved": "已保存",
+      "savedWithKeys": "供应商配置已保存，共 {count} 个 Key",
       "deleted": "已删除",
       "deleteFailed": "删除失败",
       "applied": "已将「{name}」设为当前",
       "copied": "已复制",
       "copyFailed": "复制失败",
-      "testFailed": "测试连接失败",
+      "keyApplied": "已切换至「{name}」",
+      "keyApplyFailed": "切换 API Key 失败",
       "archived": "已归档「{name}」",
       "restored": "已恢复「{name}」",
       "archiveBlockedBecauseDefault": "默认供应商不能归档，请先切换默认配置"
@@ -645,6 +660,7 @@
         "nameRequired": "请输入配置名称",
         "duplicateName": "同名配置已存在",
         "invalidUrl": "请输入合法的 http(s) URL",
+        "keyRequired": "请输入 API Key（仅填写备注无法保存）",
         "proxyUrlRequired": "自定义代理模式下必须填写代理地址",
         "invalidProxyUrl": "代理地址必须以 http://、https://、socks5:// 或 socks5h:// 开头"
       }

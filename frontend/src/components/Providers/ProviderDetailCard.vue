@@ -1,24 +1,35 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { DirectoryEntry } from './useProviderDirectory'
+import ProviderAPIKeyMenu from './ProviderAPIKeyMenu.vue'
+import { activeProviderAPIKey, providerAPIKeys } from './providerAPIKeys'
 import { getErrorMessage } from '../../utils/errors'
 import { showToast } from '../../utils/toast'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     entry: DirectoryEntry
     title: string
-    statusTone: 'success' | 'warning' | 'danger' | 'brand' | 'muted'
-    statusLabel: string
-    metaLabel: string
-    metaValue: string
+    statusTone?: 'success' | 'warning' | 'danger' | 'brand' | 'muted'
+    statusLabel?: string
+    metaLabel?: string
+    metaValue?: string
     note?: string
     feedback?: string
+    keyBusy?: boolean
   }>(),
-  { note: '', feedback: '' },
+  { statusTone: 'muted', statusLabel: '', metaLabel: '', metaValue: '', note: '', feedback: '', keyBusy: false },
 )
 
+const emit = defineEmits<{
+  (event: 'select-key', keyID: string): void
+  (event: 'manage-key'): void
+}>()
+
 const { t } = useI18n()
+const keys = computed(() => providerAPIKeys(props.entry.provider))
+const activeKey = computed(() => activeProviderAPIKey(props.entry.provider))
 
 const copyApiKey = async (value: string) => {
   try {
@@ -36,30 +47,43 @@ const copyApiKey = async (value: string) => {
     <p class="cs-section-sub">{{ entry.platformLabel }}</p>
 
     <p class="prov-detail-name">{{ entry.provider.name }}</p>
-    <span class="cs-pill" :class="`cs-pill--${statusTone}`">{{ statusLabel }}</span>
+    <span v-if="statusLabel" class="cs-pill" :class="`cs-pill--${statusTone}`">{{ statusLabel }}</span>
 
     <p class="prov-detail-label">{{ t('providersPage.detail.baseUrl') }}</p>
     <p class="prov-detail-value cs-mono">{{ entry.provider.apiUrl }}</p>
 
     <hr class="cs-divider" />
 
-    <p class="prov-detail-label">{{ t('providersPage.detail.apiKey') }}</p>
+    <div class="prov-key-heading">
+      <p class="prov-detail-label">{{ t('providersPage.detail.apiKey') }}</p>
+      <span>{{ t('providersPage.keys.count', { count: keys.length }) }}</span>
+      <button type="button" @click="emit('manage-key')">{{ t('providersPage.keys.manage') }}</button>
+    </div>
+
+    <ProviderAPIKeyMenu
+      :provider="entry.provider"
+      :busy="keyBusy"
+      @select="emit('select-key', $event)"
+      @manage="emit('manage-key')"
+    />
+
     <div class="prov-key-row">
-      <span class="prov-key-value cs-mono">{{ entry.provider.apiKey || '—' }}</span>
+      <span class="prov-key-value cs-mono" :title="activeKey?.value || ''">{{ activeKey?.value || '—' }}</span>
       <button
         type="button"
         class="cs-btn"
-        :disabled="!entry.provider.apiKey"
-        @click="copyApiKey(entry.provider.apiKey)"
+        :disabled="!activeKey?.value"
+        @click="activeKey && copyApiKey(activeKey.value)"
       >
         {{ t('providersPage.detail.copy') }}
       </button>
     </div>
 
-    <hr class="cs-divider" />
-
-    <p class="prov-detail-label">{{ metaLabel }}</p>
-    <p class="prov-detail-probe">{{ metaValue }}</p>
+    <template v-if="metaLabel || metaValue">
+      <hr class="cs-divider" />
+      <p class="prov-detail-label">{{ metaLabel }}</p>
+      <p class="prov-detail-meta">{{ metaValue }}</p>
+    </template>
 
     <div class="prov-detail-actions">
       <slot name="actions" />
@@ -106,6 +130,32 @@ const copyApiKey = async (value: string) => {
   user-select: text;
 }
 
+.prov-key-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.prov-key-heading .prov-detail-label {
+  flex: 1;
+  margin: 0;
+}
+
+.prov-key-heading > span {
+  color: var(--cs-text-secondary);
+  font-size: 11px;
+}
+
+.prov-key-heading > button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cs-brand);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
 .prov-key-row {
   display: flex;
   align-items: center;
@@ -127,7 +177,7 @@ const copyApiKey = async (value: string) => {
   user-select: text;
 }
 
-.prov-detail-probe {
+.prov-detail-meta {
   margin: 0;
   font-size: 12px;
   color: var(--cs-text);

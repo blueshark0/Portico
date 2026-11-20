@@ -182,3 +182,72 @@ func TestSQLiteStoreSaveProfilePersistsModelMappingSchemes(t *testing.T) {
 		t.Fatalf("deactivated scheme persistence failed: %+v", provider)
 	}
 }
+
+func TestSQLiteStoreAPIKeysRoundTripAndClear(t *testing.T) {
+	dbName := "routing_test_" + t.Name()
+	dbPath := filepath.Join(t.TempDir(), "app.db")
+	db := openRoutingTestDB(t, dbName, dbPath)
+	store := NewSQLiteStoreWithDBName(dbName)
+	if err := store.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+	ctx := context.Background()
+	profile := domain.RouteProfile{
+		Platform:          kernel.PlatformClaude,
+		DefaultProviderID: intPtr(1),
+		Providers: []domain.Provider{{
+			ID: 1, Name: "alpha", APIURL: "https://alpha.example", Position: 1, APIKey: "stale",
+			APIKeys: []domain.ProviderAPIKey{
+				{ID: " first ", Value: " first-secret ", Note: " daily "},
+				{ID: "second", Value: "second-secret", Note: "backup"},
+			},
+			ActiveAPIKeyID: "second",
+		}},
+	}
+	saved, err := store.SaveProfile(ctx, profile)
+	if err != nil {
+		t.Fatalf("SaveProfile: %v", err)
+	}
+	provider := saved.Providers[0]
+	if len(provider.APIKeys) != 2 || provider.APIKeys[0].ID != "first" || provider.APIKeys[0].Value != "first-secret" ||
+		provider.APIKeys[0].Note != "daily" || provider.ActiveAPIKeyID != "second" || provider.APIKey != "second-secret" {
+		t.Fatalf("API key save round trip failed: %+v", provider)
+	}
+
+	// ReplaceAll 与 SaveProfile 共用事务写入，恢复快照时也必须同步兼容镜像。
+	provider.ActiveAPIKeyID = "first"
+	provider.APIKey = "stale-again"
+	saved.Providers[0] = provider
+	if err := store.ReplaceAll(ctx, domain.DefaultAppPreferences(), []domain.RouteProfile{saved}); err != nil {
+		t.Fatalf("ReplaceAll: %v", err)
+	}
+	loaded, err := store.GetProfile(ctx, kernel.PlatformClaude)
+	if err != nil {
+		t.Fatalf("GetProfile after ReplaceAll: %v", err)
+	}
+	provider = loaded.Providers[0]
+	if provider.ActiveAPIKeyID != "first" || provider.APIKey != "first-secret" || provider.EffectiveAPIKey() != "first-secret" {
+		t.Fatalf("ReplaceAll did not persist active API key atomically: %+v", provider)
+	}
+
+	provider.APIKeys = []domain.ProviderAPIKey{}
+	provider.ActiveAPIKeyID = "first"
+	provider.APIKey = "deleted-secret"
+	loaded.Providers[0] = provider
+	cleared, err := store.SaveProfile(ctx, loaded)
+	if err != nil {
+		t.Fatalf("SaveProfile clear API keys: %v", err)
+	}
+	provider = cleared.Providers[0]
+	if provider.APIKeys == nil || len(provider.APIKeys) != 0 || provider.ActiveAPIKeyID != "" || provider.APIKey != "" {
+		t.Fatalf("clearing API keys failed: %+v", provider)
+	}
+	var apiKey, activeID, apiKeysJSON string
+	if err := db.QueryRow(`SELECT api_key, active_api_key_id, api_keys_json FROM providers
+		WHERE platform = 'claude' AND id = 1`).Scan(&apiKey, &activeID, &apiKeysJSON); err != nil {
+		t.Fatalf("query cleared API key columns: %v", err)
+	}
+	if apiKey != "" || activeID != "" || apiKeysJSON != "[]" {
+		t.Fatalf("API key columns were not cleared atomically: api_key=%q active=%q json=%q", apiKey, activeID, apiKeysJSON)
+	}
+}

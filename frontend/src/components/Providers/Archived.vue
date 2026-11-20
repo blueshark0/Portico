@@ -28,8 +28,7 @@ const {
   entryKey,
   editorState,
   deleteState,
-  probeResults,
-  probing,
+  switchingKey,
   restoringKey,
 } = directory
 
@@ -68,12 +67,6 @@ const archivedTime = computed(() => {
     formatArchivedAt(selectedEntry.value.provider.archivedAt, true) ||
     t('providersPage.archivedPage.unknownTime')
   )
-})
-
-const probeFeedback = computed(() => {
-  const entry = selectedEntry.value
-  if (!entry || !probeResults[entryKey(entry)]) return ''
-  return directory.probeSummary(entry)
 })
 
 const deleteTarget = computed(() =>
@@ -159,20 +152,14 @@ const deleteTarget = computed(() =>
         :status-label="t('providersPage.status.archived')"
         :meta-label="t('providersPage.archivedPage.archivedAt')"
         :meta-value="archivedTime"
-        :feedback="probeFeedback"
         :note="t('providersPage.archivedPage.restoreNote')"
+        :key-busy="switchingKey === entryKey(selectedEntry)"
+        @select-key="directory.setActiveAPIKey(selectedEntry, $event)"
+        @manage-key="directory.openEdit(selectedEntry)"
       >
         <template #actions>
           <button type="button" class="cs-btn" @click="directory.openEdit(selectedEntry)">
             {{ t('providersPage.actions.edit') }}
-          </button>
-          <button
-            type="button"
-            class="cs-btn"
-            :disabled="probing === entryKey(selectedEntry)"
-            @click="directory.testConnection(selectedEntry)"
-          >
-            {{ probing === entryKey(selectedEntry) ? t('providersPage.actions.testing') : t('providersPage.actions.test') }}
           </button>
           <button
             type="button"

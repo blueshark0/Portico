@@ -114,18 +114,19 @@ func stripInboundCredentialHeaders(headers map[string]string) {
 // 会既不注入供应商 key、又把用户真实 key 原样发给第三方。
 func applyProviderCredentials(headers map[string]string, platform kernel.Platform, provider *routingdomain.Provider) {
 	stripInboundCredentialHeaders(headers)
-	if provider.APIKey == "" {
+	apiKey := provider.EffectiveAPIKey()
+	if apiKey == "" {
 		return
 	}
 	switch platform {
 	case kernel.PlatformGemini:
-		headers["X-Goog-Api-Key"] = provider.APIKey
+		headers["X-Goog-Api-Key"] = apiKey
 	case kernel.PlatformClaude:
 		// Anthropic 官方 API 认 x-api-key，多数中转商认 Authorization：同时提供。
-		headers["Authorization"] = "Bearer " + provider.APIKey
-		headers["X-Api-Key"] = provider.APIKey
+		headers["Authorization"] = "Bearer " + apiKey
+		headers["X-Api-Key"] = apiKey
 	default:
-		headers["Authorization"] = "Bearer " + provider.APIKey
+		headers["Authorization"] = "Bearer " + apiKey
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 const (
 	legacyImportMetaKey           = "routing.legacy_imported"
 	mappingSchemesMigratedMetaKey = "routing.model_mapping_schemes_migrated"
+	apiKeysMigratedMetaKey        = "routing.api_keys_migrated"
 )
 
 type SQLiteStore struct {
@@ -45,6 +46,8 @@ func (s *SQLiteStore) EnsureSchema() error {
 				name TEXT NOT NULL,
 				api_url TEXT NOT NULL DEFAULT '',
 				api_key TEXT NOT NULL DEFAULT '',
+				api_keys_json TEXT NOT NULL DEFAULT '[]',
+				active_api_key_id TEXT NOT NULL DEFAULT '',
 				official_site TEXT NOT NULL DEFAULT '',
 				tint TEXT NOT NULL DEFAULT '',
 				accent TEXT NOT NULL DEFAULT '',
@@ -83,6 +86,9 @@ func (s *SQLiteStore) EnsureSchema() error {
 	if err := ensureProviderColumns(db); err != nil {
 		return err
 	}
+	if err := migrateAPIKeys(db); err != nil {
+		return err
+	}
 	if err := migrateModelMappingSchemes(db); err != nil {
 		return err
 	}
@@ -116,6 +122,8 @@ func ensureProviderColumns(db *sql.DB) error {
 		{Name: "insecure_skip_verify", Definition: "INTEGER NOT NULL DEFAULT 0"},
 		{Name: "archived", Definition: "INTEGER NOT NULL DEFAULT 0"},
 		{Name: "archived_at", Definition: "DATETIME NULL"},
+		{Name: "api_keys_json", Definition: "TEXT NOT NULL DEFAULT '[]'"},
+		{Name: "active_api_key_id", Definition: "TEXT NOT NULL DEFAULT ''"},
 		{Name: "model_mapping_schemes_json", Definition: "TEXT NOT NULL DEFAULT '[]'"},
 		{Name: "active_model_mapping_scheme", Definition: "TEXT NOT NULL DEFAULT ''"},
 	})

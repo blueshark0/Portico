@@ -35,8 +35,7 @@ const {
   deleteState,
   copyState,
   archiveState,
-  probeResults,
-  probing,
+  switchingKey,
 } = directory
 
 const filterTabs = computed(() => [
@@ -56,19 +55,23 @@ onMounted(async () => {
   if ((providerTabs.map((tab) => tab.id) as string[]).includes(rawPlatform)) {
     filter.value = rawPlatform as ProviderTab
   }
+  if (route.query.edit === '1' && rawPlatform) {
+    const providerID = Number(route.query.providerId)
+    const entry = directory.findEntry(`${rawPlatform}:${providerID}`)
+    if (entry) {
+      selectedKey.value = entryKey(entry)
+      directory.openEdit(entry)
+    }
+    await router.replace({ query: rawPlatform ? { platform: rawPlatform } : {} })
+  }
 })
 
 type ProviderStatus = { tone: 'success' | 'warning' | 'danger'; label: string }
 
-const statusOf = (entry: DirectoryEntry): ProviderStatus => {
+const statusOf = (entry: DirectoryEntry): ProviderStatus | null => {
   if (isDefault(entry)) return { tone: 'success', label: t('providersPage.status.active') }
-  const probe = probeResults[entryKey(entry)]
-  if (probe?.success) return { tone: 'success', label: t('providersPage.status.verified') }
-  if (probe && !probe.success) return { tone: 'danger', label: t('providersPage.status.failed') }
-  return { tone: 'warning', label: t('providersPage.status.unverified') }
+  return null
 }
-
-const probeSummary = computed(() => directory.probeSummary(selectedEntry.value))
 
 // ---- 行内菜单 ----
 const menuFor = ref('')
@@ -188,9 +191,9 @@ const manageMapping = () => {
             :selected="!!selectedEntry && entryKey(selectedEntry) === entryKey(entry)"
             @select="selectedKey = entryKey(entry)"
           >
-            <template #status>
-              <span class="cs-pill" :class="`cs-pill--${statusOf(entry).tone}`">
-                {{ statusOf(entry).label }}
+            <template v-if="statusOf(entry)" #status>
+              <span class="cs-pill" :class="`cs-pill--${statusOf(entry)?.tone}`">
+                {{ statusOf(entry)?.label }}
               </span>
             </template>
 
@@ -243,23 +246,16 @@ const manageMapping = () => {
         v-if="selectedEntry"
         :entry="selectedEntry"
         :title="t('providersPage.detail.title')"
-        :status-tone="statusOf(selectedEntry).tone"
-        :status-label="statusOf(selectedEntry).label"
-        :meta-label="t('providersPage.detail.lastTest')"
-        :meta-value="probeSummary"
+        :status-tone="statusOf(selectedEntry)?.tone ?? 'muted'"
+        :status-label="statusOf(selectedEntry)?.label ?? ''"
         :note="t('providersPage.detail.privacyNote')"
+        :key-busy="switchingKey === entryKey(selectedEntry)"
+        @select-key="directory.setActiveAPIKey(selectedEntry, $event)"
+        @manage-key="directory.openEdit(selectedEntry)"
       >
         <template #actions>
           <button type="button" class="cs-btn" @click="directory.openEdit(selectedEntry)">
             {{ t('providersPage.actions.edit') }}
-          </button>
-          <button
-            type="button"
-            class="cs-btn"
-            :disabled="probing === entryKey(selectedEntry)"
-            @click="directory.testConnection(selectedEntry)"
-          >
-            {{ probing === entryKey(selectedEntry) ? t('providersPage.actions.testing') : t('providersPage.actions.test') }}
           </button>
           <button
             type="button"

@@ -257,3 +257,29 @@ func TestServiceDefaultProviderSwitchPreservesPerProviderSchemes(t *testing.T) {
 		t.Fatalf("default switch changed active mirrors: %+v", saved.Providers)
 	}
 }
+
+func TestCloneRouteProfileDeepCopiesAPIKeys(t *testing.T) {
+	profile := domain.RouteProfile{Platform: kernel.PlatformClaude, Providers: []domain.Provider{{
+		ID: 1, Name: "alpha", Position: 1,
+		APIKeys: []domain.ProviderAPIKey{{ID: "daily", Value: "secret", Note: "note"}},
+	}}}
+	cloned := cloneRouteProfile(profile)
+	cloned.Providers[0].APIKeys[0].Value = "changed"
+	cloned.Providers[0].APIKeys[0].Note = "changed"
+	if profile.Providers[0].APIKeys[0].Value != "secret" || profile.Providers[0].APIKeys[0].Note != "note" {
+		t.Fatalf("clone aliases source API keys: %+v", profile.Providers[0].APIKeys)
+	}
+	profile.Providers[0].APIKeys[0].ID = "changed"
+	if cloned.Providers[0].APIKeys[0].ID != "daily" {
+		t.Fatalf("source mutation leaked into clone: %+v", cloned.Providers[0].APIKeys)
+	}
+
+	profile.Providers[0].APIKeys = []domain.ProviderAPIKey{}
+	if cloned := cloneRouteProfile(profile); cloned.Providers[0].APIKeys == nil {
+		t.Fatal("clone must preserve an explicitly empty API key collection")
+	}
+	profile.Providers[0].APIKeys = nil
+	if cloned := cloneRouteProfile(profile); cloned.Providers[0].APIKeys != nil {
+		t.Fatal("clone must preserve a legacy nil API key collection")
+	}
+}

@@ -1,6 +1,8 @@
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { providerTabs, type ProviderTab } from '../../constants/platforms'
-import { fetchRouteProfile, type RouteProfile } from '../../services/routing'
+import { fetchRouteProfile, type ProviderRecord, type RouteProfile } from '../../services/routing'
+import { saveActiveProviderAPIKey } from '../../services/providers'
+import { activeProviderAPIKey } from '../Providers/providerAPIKeys'
 import { disableProxy, enableProxy, fetchProxyStatus } from '../../services/claudeSettings'
 import { fetchRecentSessions } from '../../services/sessions'
 import {
@@ -21,6 +23,7 @@ export type DashboardClient = {
   proxyEnabled: boolean
   providerName: string
   providerId: number
+  provider: ProviderRecord | null
   activeMappingScheme: string
   model: string
 }
@@ -43,6 +46,7 @@ const providerFields = (profile: RouteProfile) => {
   return {
     providerName: current?.name ?? '',
     providerId: current?.id ?? 0,
+    provider: current ?? null,
     activeMappingScheme: current?.activeModelMappingScheme ?? '',
     model: current ? modelOf(current.supportedModels) : '',
   }
@@ -50,6 +54,12 @@ const providerFields = (profile: RouteProfile) => {
 
 export const useDashboard = () => {
   const clients = ref<DashboardClient[]>([])
+  const profiles = reactive<Record<ProviderTab, RouteProfile | null>>({
+    claude: null,
+    codex: null,
+    gemini: null,
+  })
+  const keyBusy = ref<Record<string, boolean>>({})
   const recentSessions = ref<RecentSession[]>([])
   const mcpEndpoint = ref('')
   const mcpServers = ref<McpServerRecord[]>([])
@@ -135,6 +145,7 @@ export const useDashboard = () => {
           proxyEnabled: Boolean(proxyStatus?.enabled),
           ...providerFields(profile),
         }
+        profiles[tab.id] = profile
         return clientRow
       }),
     )
@@ -152,29 +163,47 @@ export const useDashboard = () => {
 
   // 快捷切换面板改完默认供应商后，就地刷新卡片的当前供应商/模型（不触发整页 loading）。
   const refreshClients = async () => {
-    const profiles = await Promise.all(providerTabs.map((tab) => fetchRouteProfile(tab.id)))
-    const nameModelByPlatform = new Map(
+    const latestProfiles = await Promise.all(providerTabs.map((tab) => fetchRouteProfile(tab.id)))
+    const fieldsByPlatform = new Map(
       providerTabs.map((tab, index) => {
-        const profile = profiles[index]
+        const profile = latestProfiles[index]
+        profiles[tab.id] = profile
         return [tab.id, providerFields(profile)] as const
       }),
     )
     clients.value = clients.value.map((client) => ({
       ...client,
-      ...(nameModelByPlatform.get(client.platform) ?? {}),
+      ...(fieldsByPlatform.get(client.platform) ?? {}),
     }))
   }
 
   const applyMappingProfile = (profile: RouteProfile) => {
     const platform = profile.platform as ProviderTab
+    profiles[platform] = profile
     clients.value = clients.value.map((client) =>
       client.platform === platform ? { ...client, ...providerFields(profile) } : client,
     )
   }
 
-  const { profileRevision } = useQuickSwitch()
+  const { profileRevision, notifyProfileChanged } = useQuickSwitch()
+  const setActiveAPIKey = async (client: DashboardClient, keyID: string) => {
+    const profile = profiles[client.platform]
+    if (!profile || keyBusy.value[client.platform]) return null
+    keyBusy.value = { ...keyBusy.value, [client.platform]: true }
+    try {
+      const saved = await saveActiveProviderAPIKey(client.platform, client.providerId, keyID)
+      applyMappingProfile(saved)
+      const provider = saved.providers.find((item) => item.id === client.providerId)
+      const selected = provider ? activeProviderAPIKey(provider) : null
+      notifyProfileChanged()
+      return selected
+    } finally {
+      keyBusy.value = { ...keyBusy.value, [client.platform]: false }
+    }
+  }
+
   watch(profileRevision, () => {
-    void refreshClients()
+    void refreshClients().catch((error) => console.error('failed to refresh dashboard clients', error))
   })
 
   onMounted(() => {
@@ -192,7 +221,9 @@ export const useDashboard = () => {
     totalToolCount,
     loading,
     proxyBusy,
+    keyBusy,
     toggleClientProxy,
+    setActiveAPIKey,
     applyMappingProfile,
     reload: load,
   }

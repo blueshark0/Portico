@@ -4,10 +4,13 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { Sparkles, Command, ChevronDown, ChevronRight } from 'lucide-vue-next'
 import MappingSchemeSwitchModal from '../ModelMapping/SwitchModal.vue'
+import ProviderAPIKeyMenu from '../Providers/ProviderAPIKeyMenu.vue'
 import { useDashboard, type DashboardClient } from './useDashboard'
 import { useQuickSwitch } from '../../composables/useQuickSwitch'
 import { parseDateTime } from '../../utils/dateTime'
 import { shortSessionId } from '../../utils/sessionId'
+import { getErrorMessage } from '../../utils/errors'
+import { showToast } from '../../utils/toast'
 import brandClaude from '../../assets/icons/brand-claude.svg'
 import brandCodex from '../../assets/icons/brand-codex.svg'
 import brandGemini from '../../assets/icons/brand-gemini.svg'
@@ -23,7 +26,9 @@ const {
   enabledServerCount,
   totalToolCount,
   proxyBusy,
+  keyBusy,
   toggleClientProxy,
+  setActiveAPIKey,
   applyMappingProfile,
 } = useDashboard()
 const mappingClient = ref<DashboardClient | null>(null)
@@ -50,6 +55,26 @@ const goToMcp = () => {
 
 const goToSessions = () => {
   void router.push('/sessions')
+}
+
+const manageKeys = (client: DashboardClient) => {
+  if (!client.providerId) return
+  void router.push({
+    path: '/providers',
+    query: { platform: client.platform, providerId: String(client.providerId), edit: '1' },
+  })
+}
+
+const switchAPIKey = async (client: DashboardClient, keyID: string) => {
+  try {
+    const selected = await setActiveAPIKey(client, keyID)
+    if (!selected) return
+    const label = selected.note?.trim() ||
+      t('providersPage.keys.tail', { tail: selected.value.trim().slice(-4) })
+    showToast(t('providersPage.messages.keyApplied', { name: label }))
+  } catch (error) {
+    showToast(getErrorMessage(error, t('providersPage.messages.keyApplyFailed')), 'error')
+  }
 }
 
 const copyEndpoint = async () => {
@@ -103,19 +128,29 @@ const copyEndpoint = async () => {
           <p class="dash-client-label">{{ t('dashboard.clients.currentProvider') }}</p>
           <p class="dash-client-provider">{{ client.providerName || t('dashboard.clients.none') }}</p>
           <p class="dash-client-model cs-mono">{{ client.model || '—' }}</p>
-          <button
-            type="button"
-            class="dash-mapping-select"
-            :disabled="!client.providerId"
-            :title="client.providerId ? t('modelMapping.switchTitle') : t('modelMapping.providerMissing')"
-            @click="mappingClient = client"
-          >
-            <span class="dash-mapping-label">{{ t('modelMapping.label') }}</span>
-            <span class="dash-mapping-value">
-              {{ client.activeMappingScheme || t('modelMapping.noMapping') }}
-              <ChevronDown :size="12" :stroke-width="2" />
-            </span>
-          </button>
+          <div class="dash-client-controls">
+            <button
+              type="button"
+              class="dash-mapping-select"
+              :disabled="!client.providerId"
+              :title="client.providerId ? t('modelMapping.switchTitle') : t('modelMapping.providerMissing')"
+              @click="mappingClient = client"
+            >
+              <span class="dash-mapping-label">{{ t('modelMapping.label') }}</span>
+              <span class="dash-mapping-value">
+                {{ client.activeMappingScheme || t('modelMapping.noMapping') }}
+                <ChevronDown :size="12" :stroke-width="2" />
+              </span>
+            </button>
+            <ProviderAPIKeyMenu
+              v-if="client.provider"
+              :provider="client.provider"
+              variant="inline"
+              :busy="!!keyBusy[client.platform]"
+              @select="switchAPIKey(client, $event)"
+              @manage="manageKeys(client)"
+            />
+          </div>
           <hr class="cs-divider" />
           <div class="dash-client-foot">
             <label class="dash-client-relay">
@@ -332,17 +367,32 @@ const copyEndpoint = async () => {
   color: var(--cs-text-secondary);
 }
 
+.dash-client-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 0.85fr);
+  align-items: center;
+  width: 100%;
+  min-height: 39px;
+  margin: 0 0 12px;
+  border-radius: 8px;
+  background: var(--cs-canvas);
+}
+
+.dash-client-controls:hover {
+  background: var(--cs-brand-tint);
+}
+
 .dash-mapping-select {
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
   min-height: 39px;
-  margin: 0 0 12px;
+  margin: 0;
   padding: 9px 10px;
   border: 0;
   border-radius: 8px;
-  background: var(--cs-canvas);
+  background: transparent;
   font-family: inherit;
   text-align: left;
   cursor: pointer;

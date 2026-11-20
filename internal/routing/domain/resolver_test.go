@@ -59,6 +59,31 @@ func TestResolveProvider(t *testing.T) {
 	}
 }
 
+func TestResolveProviderUsesEffectiveAPIKey(t *testing.T) {
+	defaultID := 1
+	profile := RouteProfile{
+		Platform:          kernel.PlatformClaude,
+		DefaultProviderID: &defaultID,
+		Providers: []Provider{{
+			ID: 1, Name: "multi-key", APIURL: "https://a.example.com", APIKey: "stale", Position: 1,
+			APIKeys: []ProviderAPIKey{{ID: "one", Value: "first"}, {ID: "two", Value: "selected"}}, ActiveAPIKeyID: "two",
+		}},
+	}
+	provider, err := profile.ResolveProvider("", "any")
+	if err != nil {
+		t.Fatalf("ResolveProvider with selected key: %v", err)
+	}
+	if got := provider.EffectiveAPIKey(); got != "selected" {
+		t.Fatalf("EffectiveAPIKey() = %q, want selected", got)
+	}
+
+	profile.Providers[0].APIKeys = []ProviderAPIKey{}
+	profile.Providers[0].ActiveAPIKeyID = ""
+	if _, err := profile.ResolveProvider("", "any"); err == nil || !strings.Contains(err.Error(), "配置不完整") {
+		t.Fatalf("empty key collection must not use stale APIKey mirror, got %v", err)
+	}
+}
+
 func TestResolveProviderWithoutDefault(t *testing.T) {
 	profile := RouteProfile{Platform: kernel.PlatformClaude}
 	if _, err := profile.ResolveProvider("", "any"); err == nil || !strings.Contains(err.Error(), "默认供应商") {

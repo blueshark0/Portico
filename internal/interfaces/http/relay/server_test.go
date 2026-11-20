@@ -458,11 +458,16 @@ func TestRouteToManualProviderRewritesMappedModelAndInjectsCredentials(t *testin
 			DefaultProviderID: intPtr(1),
 			Providers: []routingdomain.Provider{
 				{
-					ID:       1,
-					Name:     "mapped-provider",
-					APIURL:   upstream.URL,
-					APIKey:   "sk-provider",
-					Position: 1,
+					ID:     1,
+					Name:   "mapped-provider",
+					APIURL: upstream.URL,
+					APIKey: "sk-stale",
+					APIKeys: []routingdomain.ProviderAPIKey{
+						{ID: "other", Value: "sk-other"},
+						{ID: "active", Value: "sk-provider"},
+					},
+					ActiveAPIKeyID: "active",
+					Position:       1,
 					ModelMapping: map[string]string{
 						"claude-*": "vendor/claude-*",
 					},
