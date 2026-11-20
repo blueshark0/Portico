@@ -97,9 +97,12 @@ export const useSessionTrace = () => {
     status.value = 'all'
   })
 
-  const sourceRequest = computed(() => logs.value.find((item) => item.id === sourceRequestId.value) ?? logs.value[0] ?? null)
-  const selectedRequest = computed(() => logs.value.find((item) => item.id === selectedRequestId.value) ?? sourceRequest.value)
-  const referenceDay = computed(() => requestDayKey(sourceRequest.value))
+  const sourceRequest = computed(() => sourceRequestId.value > 0
+    ? logs.value.find((item) => item.id === sourceRequestId.value) ?? null
+    : null)
+  const anchorRequest = computed(() => sourceRequest.value ?? logs.value[0] ?? null)
+  const selectedRequest = computed(() => logs.value.find((item) => item.id === selectedRequestId.value) ?? anchorRequest.value)
+  const referenceDay = computed(() => requestDayKey(anchorRequest.value))
   const scopedLogs = computed(() => range.value === 'day'
     ? logs.value.filter((item) => requestDayKey(item) === referenceDay.value)
     : logs.value)

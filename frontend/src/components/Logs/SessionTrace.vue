@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ChevronRight } from 'lucide-vue-next'
 import { providerTabs } from '../../constants/platforms'
 import { formatLocalDateTime } from '../../utils/dateTime'
@@ -9,6 +9,7 @@ import { formatUsdPrecise } from '../../utils/currency'
 import { useSessionTrace } from './useSessionTrace'
 
 const { t } = useI18n()
+const route = useRoute()
 const router = useRouter()
 const {
   fullMetrics,
@@ -100,7 +101,14 @@ const statusOptions = computed(() => [
   { value: 'failed', label: t('sessionTrace.filters.failed') },
 ])
 
-const backToRequests = () => void router.push({ path: '/logs', query: { view: 'requests' } })
+const isSessionsRoute = computed(() => route.meta.nav === 'sessions')
+const backToParent = () => {
+  if (isSessionsRoute.value) {
+    void router.push({ path: '/sessions' })
+    return
+  }
+  void router.push({ path: '/logs', query: { view: 'requests' } })
+}
 </script>
 
 <template>
@@ -108,10 +116,10 @@ const backToRequests = () => void router.push({ path: '/logs', query: { view: 'r
     <div class="cs-page-head">
       <div>
         <h1 class="cs-page-title">{{ t('sessionTrace.title') }}</h1>
-        <p class="cs-page-sub">{{ t('sessionTrace.subtitle') }}</p>
+        <p class="cs-page-sub">{{ t(isSessionsRoute ? 'sessionTrace.sessionsSubtitle' : 'sessionTrace.subtitle') }}</p>
       </div>
       <div class="cs-page-actions">
-        <button type="button" class="cs-btn trace-back" @click="backToRequests">{{ t('sessionTrace.back') }}</button>
+        <button type="button" class="cs-btn trace-back" @click="backToParent">{{ t(isSessionsRoute ? 'sessionTrace.backToSessions' : 'sessionTrace.back') }}</button>
       </div>
     </div>
 

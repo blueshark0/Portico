@@ -24,8 +24,17 @@ const routes = [
     meta: { nav: 'providers', crumb: 'modelMapping' },
   },
   { path: '/logs', component: () => import('../components/Logs/Index.vue'), meta: { nav: 'logs' } },
-  { path: '/logs/session', component: () => import('../components/Logs/SessionTrace.vue'), meta: { nav: 'logs' } },
+  {
+    path: '/logs/session',
+    component: () => import('../components/Logs/SessionTrace.vue'),
+    meta: { nav: 'logs', crumb: 'sessionTrace' },
+  },
   { path: '/sessions', component: () => import('../components/Session/Index.vue'), meta: { nav: 'sessions' } },
+  {
+    path: '/sessions/trace',
+    component: () => import('../components/Logs/SessionTrace.vue'),
+    meta: { nav: 'sessions', crumb: 'sessionTrace' },
+  },
   { path: '/mcp', component: () => import('../components/Mcp/Index.vue'), meta: { nav: 'mcp' } },
   {
     path: '/mcp/diagnostics',
