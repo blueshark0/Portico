@@ -36,6 +36,7 @@ const {
   copyState,
   archiveState,
   switchingKey,
+  switchingMappingKey,
 } = directory
 
 const filterTabs = computed(() => [
@@ -123,11 +124,11 @@ const advancedTarget = computed(() =>
   advancedState.entryKey ? directory.findEntry(advancedState.entryKey) : null,
 )
 const mappingSwitchOpen = ref(false)
-const manageMapping = () => {
-  if (!advancedTarget.value) return
+const manageMapping = (entry: DirectoryEntry | null) => {
+  if (!entry) return
   advancedState.open = false
   mappingSwitchOpen.value = false
-  void router.push(mappingManagerPath(advancedTarget.value.platform, advancedTarget.value.provider.id))
+  void router.push(mappingManagerPath(entry.platform, entry.provider.id))
 }
 </script>
 
@@ -249,18 +250,26 @@ const manageMapping = () => {
         :status-tone="statusOf(selectedEntry)?.tone ?? 'muted'"
         :status-label="statusOf(selectedEntry)?.label ?? ''"
         :note="t('providersPage.detail.privacyNote')"
-        :key-busy="switchingKey === entryKey(selectedEntry)"
+        :key-busy="!!switchingKey || !!switchingMappingKey"
+        :mapping-busy="!!switchingKey || !!switchingMappingKey"
         @select-key="directory.setActiveAPIKey(selectedEntry, $event)"
         @manage-key="directory.openEdit(selectedEntry)"
+        @select-mapping="directory.setActiveMappingScheme(selectedEntry, $event)"
+        @manage-mapping="manageMapping(selectedEntry)"
       >
         <template #actions>
-          <button type="button" class="cs-btn" @click="directory.openEdit(selectedEntry)">
+          <button
+            type="button"
+            class="cs-btn"
+            :disabled="!!switchingKey || !!switchingMappingKey"
+            @click="directory.openEdit(selectedEntry)"
+          >
             {{ t('providersPage.actions.edit') }}
           </button>
           <button
             type="button"
             class="cs-btn cs-btn--primary"
-            :disabled="isDefault(selectedEntry)"
+            :disabled="isDefault(selectedEntry) || !!switchingKey || !!switchingMappingKey"
             @click="directory.setDefault(selectedEntry)"
           >
             {{ isDefault(selectedEntry) ? t('providersPage.actions.current') : t('providersPage.actions.setCurrent') }}
@@ -279,7 +288,7 @@ const manageMapping = () => {
       :entry="advancedTarget"
       @close="advancedState.open = false"
       @submit="directory.submitAdvanced"
-      @manage-mapping="manageMapping"
+      @manage-mapping="manageMapping(advancedTarget)"
       @switch-mapping="mappingSwitchOpen = true"
     />
     <MappingSchemeSwitchModal

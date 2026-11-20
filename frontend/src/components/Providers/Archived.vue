@@ -154,6 +154,7 @@ const deleteTarget = computed(() =>
         :meta-value="archivedTime"
         :note="t('providersPage.archivedPage.restoreNote')"
         :key-busy="switchingKey === entryKey(selectedEntry)"
+        mapping-disabled
         @select-key="directory.setActiveAPIKey(selectedEntry, $event)"
         @manage-key="directory.openEdit(selectedEntry)"
       >
