@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { ChevronRight, Search } from 'lucide-vue-next'
 import { providerTabs, type ProviderTab } from '../../constants/platforms'
 import {
@@ -18,6 +19,7 @@ import { showToast } from '../../utils/toast'
 type SessionRow = SessionBinding & { platformLabel: string }
 
 const { t } = useI18n()
+const router = useRouter()
 
 const tabs = computed(() => [
   { id: 'all' as const, label: t('sessionsPage.filters.all') },
@@ -112,6 +114,17 @@ const closeMenu = () => {
   menuFor.value = ''
 }
 
+const traceSession = (row: SessionRow) => {
+  closeMenu()
+  void router.push({
+    path: '/sessions/trace',
+    query: {
+      platform: row.platform,
+      session: row.session_id,
+    },
+  })
+}
+
 const unbind = async (row: SessionRow) => {
   closeMenu()
   try {
@@ -189,6 +202,9 @@ onUnmounted(() => {
             <ChevronRight :size="15" :stroke-width="2" />
           </button>
           <div v-if="menuFor === `${row.platform}:${row.session_id}`" class="cs-menu">
+            <button type="button" class="cs-menu-item" @click="traceSession(row)">
+              {{ t('sessionsPage.trace') }}
+            </button>
             <button type="button" class="cs-menu-item cs-menu-item--danger" @click="unbind(row)">
               {{ t('sessionsPage.unbind') }}
             </button>
