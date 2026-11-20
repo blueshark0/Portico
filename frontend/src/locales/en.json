@@ -469,8 +469,6 @@
       "back": "Back to providers",
       "create": "Add provider",
       "edit": "Edit",
-      "test": "Test connection",
-      "testing": "Testing…",
       "restore": "Restore provider",
       "restoring": "Restoring…",
       "setCurrent": "Set as current",
@@ -487,9 +485,6 @@
     },
     "status": {
       "active": "Active",
-      "verified": "Verified",
-      "failed": "Failed",
-      "unverified": "Unverified",
       "archived": "Archived"
     },
     "detail": {
@@ -497,11 +492,31 @@
       "baseUrl": "API BASE URL",
       "apiKey": "API Key · local plaintext",
       "copy": "Copy",
-      "lastTest": "Last verified",
-      "neverTested": "Never tested",
-      "testOk": "Connected · {ms} ms · today {time}",
-      "testErr": "Failed · {error} · today {time}",
       "privacyNote": "Keys are shown in plaintext locally; mind your screen before sharing."
+    },
+    "keys": {
+      "count": "{count} keys",
+      "manage": "Manage keys",
+      "switch": "Switch API key",
+      "current": "In use",
+      "default": "Default",
+      "pending": "Use after save",
+      "setCurrent": "Set as current",
+      "edit": "Edit",
+      "add": "Add key",
+      "addTitle": "New key",
+      "addToList": "Add to list",
+      "cancelAdd": "Cancel add",
+      "editTitle": "Edit key",
+      "cancelEdit": "Cancel edit",
+      "finishEdit": "Done",
+      "value": "API Key",
+      "note": "Note (optional)",
+      "notePlaceholder": "e.g. Team quota",
+      "tail": "Ending in {tail}",
+      "localSummary": "{count} · local plaintext",
+      "saveHint": "Only one key is used at a time. These changes take effect after you save.",
+      "immediateHint": "Applies immediately to this provider"
     },
     "menu": {
       "open": "Provider actions",
@@ -549,9 +564,7 @@
       "platform": "Service type",
       "apiUrl": "API Base URL",
       "officialSite": "Official site (optional)",
-      "apiKey": "API Key · local plaintext",
-      "keyHint": "The key is shown locally in plaintext; you can copy and edit it.",
-      "copyKey": "Copy key",
+      "apiKey": "API Keys",
       "save": "Save"
     },
     "advanced": {
@@ -596,9 +609,9 @@
           "status": "Confirm target protocol"
         },
         "apiKey": {
-          "field": "API Key",
-          "action": "Credential copied",
-          "status": "Only if target is compatible"
+          "field": "API Keys",
+          "action": "All keys and notes copied",
+          "status": "Current selection preserved"
         },
         "model": {
           "field": "Default model",
@@ -622,7 +635,7 @@
         }
       },
       "warnTitle": "Claude Messages and Codex Responses protocols are not inherently compatible.",
-      "warnBody": "If the upstream is a compatibility gateway, confirm the target endpoint supports the protocol; test the connection after generating the draft.",
+      "warnBody": "If the upstream is a compatibility gateway, confirm the target endpoint supports the protocol; review the endpoint and models after generating the draft.",
       "note": "Direction can be switched; the source is always kept.",
       "confirm": "Generate draft"
     },
@@ -630,12 +643,14 @@
       "loadFailed": "Failed to load providers",
       "saveFailed": "Save failed",
       "saved": "Saved",
+      "savedWithKeys": "Provider saved with {count} keys",
       "deleted": "Deleted",
       "deleteFailed": "Delete failed",
       "applied": "\"{name}\" is now active",
       "copied": "Copied",
       "copyFailed": "Copy failed",
-      "testFailed": "Connection test failed",
+      "keyApplied": "Switched to \"{name}\"",
+      "keyApplyFailed": "Failed to switch API key",
       "archived": "\"{name}\" archived",
       "restored": "\"{name}\" restored",
       "archiveBlockedBecauseDefault": "The default provider cannot be archived; switch the default first"
@@ -645,6 +660,7 @@
         "nameRequired": "Please enter a profile name",
         "duplicateName": "A profile with the same name exists",
         "invalidUrl": "Please enter a valid http(s) URL",
+        "keyRequired": "Enter an API key; a note cannot be saved by itself",
         "proxyUrlRequired": "Proxy URL is required in custom proxy mode",
         "invalidProxyUrl": "Proxy URL must start with http://, https://, socks5:// or socks5h://"
       }

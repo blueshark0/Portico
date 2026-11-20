@@ -6,12 +6,20 @@ import {
   type ModelMappingScheme,
   type RouteProfile,
 } from '../../services/routing'
-import { testProviderConnection, type ProviderProbeResult } from '../../services/providers'
+import { saveActiveProviderAPIKey } from '../../services/providers'
 import type { ProviderRecord } from '../../services/providers'
+import {
+  activeProviderAPIKey,
+  createProviderAPIKey,
+  providerAPIKeys,
+  providerAPIKeyTail,
+  type ProviderAPIKeyDraft,
+} from './providerAPIKeys'
 import { getErrorMessage } from '../../utils/errors'
 import { showToast } from '../../utils/toast'
 import type { TranslateFn } from '../../types/i18n'
 import { formatDateTime, parseDateTime } from '../../utils/dateTime'
+import { useQuickSwitch } from '../../composables/useQuickSwitch'
 
 export type DirectoryEntry = {
   platform: ProviderTab
@@ -50,6 +58,9 @@ export type ProviderForm = {
   name: string
   apiUrl: string
   apiKey: string
+  apiKeys: ProviderAPIKeyDraft[]
+  activeApiKeyId: string
+  persistedActiveApiKeyId: string
   officialSite: string
   supportedModels: Record<string, boolean>
   modelMapping: Record<string, string>
@@ -61,71 +72,98 @@ export type ProviderForm = {
   insecureSkipVerify: boolean
 }
 
-export const emptyProviderForm = (): ProviderForm => ({
-  name: '',
-  apiUrl: '',
-  apiKey: '',
-  officialSite: '',
-  supportedModels: {},
-  modelMapping: {},
-  modelMappingSchemes: [],
-  activeModelMappingScheme: '',
-  requestBodyReplacements: [],
-  proxyMode: '',
-  proxyUrl: '',
-  insecureSkipVerify: false,
-})
+export const emptyProviderForm = (): ProviderForm => {
+  const firstKey = createProviderAPIKey()
+  return {
+    name: '',
+    apiUrl: '',
+    apiKey: '',
+    apiKeys: [firstKey],
+    activeApiKeyId: firstKey.id,
+    persistedActiveApiKeyId: '',
+    officialSite: '',
+    supportedModels: {},
+    modelMapping: {},
+    modelMappingSchemes: [],
+    activeModelMappingScheme: '',
+    requestBodyReplacements: [],
+    proxyMode: '',
+    proxyUrl: '',
+    insecureSkipVerify: false,
+  }
+}
 
-export const providerToForm = (provider: ProviderRecord): ProviderForm => ({
-  name: provider.name,
-  apiUrl: provider.apiUrl,
-  apiKey: provider.apiKey,
-  officialSite: provider.officialSite ?? '',
-  supportedModels: Object.fromEntries(
-    Object.entries(provider.supportedModels ?? {}).map(([key, value]) => [key, value ?? false]),
-  ),
-  modelMapping: Object.fromEntries(
-    Object.entries(provider.modelMapping ?? {}).map(([key, value]) => [key, value ?? '']),
-  ),
-  modelMappingSchemes: (provider.modelMappingSchemes ?? []).map((scheme) => ({
-    name: scheme.name,
-    mapping: Object.fromEntries(
-      Object.entries(scheme.mapping ?? {}).map(([key, value]) => [key, value ?? '']),
+export const providerToForm = (provider: ProviderRecord): ProviderForm => {
+  const keys = providerAPIKeys(provider).map((key) => ({ ...key }))
+  const activeID = activeProviderAPIKey(provider)?.id ?? ''
+  return {
+    name: provider.name,
+    apiUrl: provider.apiUrl,
+    apiKey: provider.apiKey,
+    apiKeys: keys,
+    activeApiKeyId: activeID,
+    persistedActiveApiKeyId: activeID,
+    officialSite: provider.officialSite ?? '',
+    supportedModels: Object.fromEntries(
+      Object.entries(provider.supportedModels ?? {}).map(([key, value]) => [key, value ?? false]),
     ),
-  })),
-  activeModelMappingScheme: provider.activeModelMappingScheme ?? '',
-  requestBodyReplacements: (provider.requestBodyReplacements ?? []).map((r) => ({
-    path: r.path,
-    matchValue: r.matchValue,
-    value: r.value,
-  })),
-  proxyMode: provider.proxyMode ?? '',
-  proxyUrl: provider.proxyUrl ?? '',
-  insecureSkipVerify: provider.insecureSkipVerify ?? false,
-})
+    modelMapping: Object.fromEntries(
+      Object.entries(provider.modelMapping ?? {}).map(([key, value]) => [key, value ?? '']),
+    ),
+    modelMappingSchemes: (provider.modelMappingSchemes ?? []).map((scheme) => ({
+      name: scheme.name,
+      mapping: Object.fromEntries(
+        Object.entries(scheme.mapping ?? {}).map(([key, value]) => [key, value ?? '']),
+      ),
+    })),
+    activeModelMappingScheme: provider.activeModelMappingScheme ?? '',
+    requestBodyReplacements: (provider.requestBodyReplacements ?? []).map((r) => ({
+      path: r.path,
+      matchValue: r.matchValue,
+      value: r.value,
+    })),
+    proxyMode: provider.proxyMode ?? '',
+    proxyUrl: provider.proxyUrl ?? '',
+    insecureSkipVerify: provider.insecureSkipVerify ?? false,
+  }
+}
 
-export const formToProviderPatch = (form: ProviderForm) => ({
-  apiUrl: form.apiUrl.trim(),
-  apiKey: form.apiKey.trim(),
-  officialSite: form.officialSite.trim(),
-  supportedModels: { ...(form.supportedModels ?? {}) },
-  modelMapping: { ...(form.modelMapping ?? {}) },
-  modelMappingSchemes: (form.modelMappingSchemes ?? []).map((scheme) => ({
-    name: scheme.name,
-    mapping: { ...(scheme.mapping ?? {}) },
-  })),
-  activeModelMappingScheme: form.activeModelMappingScheme ?? '',
-  requestBodyReplacements: (form.requestBodyReplacements ?? [])
-    .map((r) => ({
-      path: r.path.trim(),
-      matchValue: r.matchValue?.trim() || undefined,
-      value: r.value.trim(),
+export const formToProviderPatch = (form: ProviderForm) => {
+  const keys = form.apiKeys
+    .map((key) => ({
+      id: key.id.trim(),
+      value: key.value.trim(),
+      note: key.note?.trim() ?? '',
     }))
-    .filter((r) => r.path && r.value),
-  proxyMode: form.proxyMode ?? '',
-  proxyUrl: (form.proxyUrl ?? '').trim(),
-  insecureSkipVerify: form.insecureSkipVerify ?? false,
-})
+    .filter((key) => key.value || key.note)
+  const active = keys.find((key) => key.id === form.activeApiKeyId) ?? keys[0]
+  return {
+    apiUrl: form.apiUrl.trim(),
+    apiKey: active?.value ?? '',
+    apiKeys: keys,
+    activeApiKeyId: active?.id ?? '',
+    officialSite: form.officialSite.trim(),
+    supportedModels: { ...(form.supportedModels ?? {}) },
+    modelMapping: { ...(form.modelMapping ?? {}) },
+    modelMappingSchemes: (form.modelMappingSchemes ?? []).map((scheme) => ({
+      name: scheme.name,
+      mapping: { ...(scheme.mapping ?? {}) },
+    })),
+    activeModelMappingScheme: form.activeModelMappingScheme ?? '',
+    requestBodyReplacements: (form.requestBodyReplacements ?? [])
+      .map((r) => ({
+        path: r.path.trim(),
+        matchValue: r.matchValue?.trim() || undefined,
+        value: r.value.trim(),
+      }))
+      .filter((r) => r.path && r.value),
+    proxyMode: form.proxyMode ?? '',
+    proxyUrl: (form.proxyUrl ?? '').trim(),
+    insecureSkipVerify: form.insecureSkipVerify ?? false,
+  }
+}
+
+const emptyProviderErrors = () => ({ name: '', apiUrl: '', proxyUrl: '', apiKeys: '' })
 
 const PROXY_PREFIXES = ['http://', 'https://', 'socks5://', 'socks5h://']
 
@@ -138,9 +176,8 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
   const loading = ref(false)
   const filter = ref<'all' | ProviderTab>('all')
   const selectedKey = ref('')
-  // 连接探测结果只在会话内保留（不落库）：key = `${platform}:${id}`
-  const probeResults = reactive<Record<string, ProviderProbeResult & { at: number }>>({})
-  const probing = ref('')
+  const switchingKey = ref('')
+  const { notifyProfileChanged } = useQuickSwitch()
 
   const editorState = reactive({
     open: false,
@@ -148,7 +185,7 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
     platform: 'claude' as ProviderTab,
     providerId: 0,
     form: emptyProviderForm(),
-    errors: { name: '', apiUrl: '', proxyUrl: '' },
+    errors: emptyProviderErrors(),
     saving: false,
   })
 
@@ -266,7 +303,7 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
     editorState.platform = platform ?? (filter.value === 'all' ? 'claude' : filter.value)
     editorState.providerId = 0
     editorState.form = emptyProviderForm()
-    editorState.errors = { name: '', apiUrl: '', proxyUrl: '' }
+    editorState.errors = emptyProviderErrors()
   }
 
   const openEdit = (entry: DirectoryEntry) => {
@@ -275,7 +312,7 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
     editorState.platform = entry.platform
     editorState.providerId = entry.provider.id
     editorState.form = providerToForm(entry.provider)
-    editorState.errors = { name: '', apiUrl: '', proxyUrl: '' }
+    editorState.errors = emptyProviderErrors()
   }
 
   const validateForm = (): boolean => {
@@ -284,6 +321,7 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
     editorState.errors.name = ''
     editorState.errors.apiUrl = ''
     editorState.errors.proxyUrl = ''
+    editorState.errors.apiKeys = ''
 
     let ok = true
     if (!name) {
@@ -306,6 +344,11 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
       if (!/^https?:/.test(parsed.protocol)) throw new Error('protocol')
     } catch {
       editorState.errors.apiUrl = t('providersPage.form.errors.invalidUrl')
+      ok = false
+    }
+
+    if (form.apiKeys.some((key) => !key.value.trim() && key.note?.trim())) {
+      editorState.errors.apiKeys = t('providersPage.form.errors.keyRequired')
       ok = false
     }
 
@@ -354,7 +397,7 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
       )
       if (ok) {
         editorState.open = false
-        showToast(t('providersPage.messages.saved'))
+        showToast(t('providersPage.messages.savedWithKeys', { count: patch.apiKeys.length }))
       }
     } finally {
       editorState.saving = false
@@ -412,36 +455,29 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
     }
   }
 
-  const testConnection = async (entry: DirectoryEntry) => {
-    const key = entryKey(entry)
-    if (probing.value) return
-    probing.value = key
-    try {
-      const result = await testProviderConnection(entry.provider)
-      probeResults[key] = { ...result, at: Date.now() }
-    } catch (error) {
-      probeResults[key] = {
-        success: false,
-        httpStatus: 0,
-        durationMs: 0,
-        error: getErrorMessage(error, t('providersPage.messages.testFailed')),
-        at: Date.now(),
-      }
-    } finally {
-      probing.value = ''
-    }
-  }
+  const setActiveAPIKey = async (entry: DirectoryEntry, keyID: string) => {
+    const profile = profiles[entry.platform]
+    if (!profile || switchingKey.value) return false
+    const currentID = activeProviderAPIKey(entry.provider)?.id ?? ''
+    if (currentID === keyID) return true
 
-  const probeSummary = (entry: DirectoryEntry | null) => {
-    if (!entry) return ''
-    const probe = probeResults[entryKey(entry)]
-    if (!probe) return t('providersPage.detail.neverTested')
-    const time = new Date(probe.at)
-    const hhmm = `${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}`
-    if (probe.success) {
-      return t('providersPage.detail.testOk', { ms: probe.durationMs, time: hhmm })
+    switchingKey.value = entryKey(entry)
+    try {
+      const saved = await saveActiveProviderAPIKey(entry.platform, entry.provider.id, keyID)
+      profiles[entry.platform] = saved
+      const provider = saved.providers.find((item) => item.id === entry.provider.id)
+      const selected = provider ? activeProviderAPIKey(provider) : null
+      const label = selected?.note?.trim() ||
+        t('providersPage.keys.tail', { tail: providerAPIKeyTail(selected) })
+      showToast(t('providersPage.messages.keyApplied', { name: label }))
+      notifyProfileChanged()
+      return true
+    } catch (error) {
+      showToast(getErrorMessage(error, t('providersPage.messages.keyApplyFailed')), 'error')
+      return false
+    } finally {
+      switchingKey.value = ''
     }
-    return t('providersPage.detail.testErr', { error: probe.error ?? '', time: hhmm })
   }
 
   const requestDelete = (entry: DirectoryEntry) => {
@@ -580,15 +616,14 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
     editorState.platform = targetPlatform
     editorState.providerId = 0
     editorState.form = form
-    editorState.errors = { name: '', apiUrl: '', proxyUrl: '' }
+    editorState.errors = emptyProviderErrors()
   }
 
   return {
     profiles,
     loading,
     filter,
-    probeResults,
-    probing,
+    switchingKey,
     editorState,
     advancedState,
     deleteState,
@@ -610,8 +645,7 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
     openAdvanced,
     submitAdvanced,
     setDefault,
-    testConnection,
-    probeSummary,
+    setActiveAPIKey,
     requestDelete,
     confirmDelete,
     closeArchive,

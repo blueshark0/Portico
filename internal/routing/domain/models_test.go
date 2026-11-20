@@ -397,3 +397,114 @@ func TestRouteProfileValidateRejectsInvalidMappingSchemes(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderEffectiveAPIKey(t *testing.T) {
+	tests := []struct {
+		name     string
+		provider Provider
+		want     string
+	}{
+		{name: "legacy mirror", provider: Provider{APIKey: "legacy-secret"}, want: "legacy-secret"},
+		{name: "selected collection entry", provider: Provider{
+			APIKey: "stale", ActiveAPIKeyID: "second",
+			APIKeys: []ProviderAPIKey{{ID: "first", Value: "one"}, {ID: "second", Value: "two"}},
+		}, want: "two"},
+		{name: "blank active id uses first", provider: Provider{
+			APIKey: "stale", APIKeys: []ProviderAPIKey{{ID: "first", Value: "one"}, {ID: "second", Value: "two"}},
+		}, want: "one"},
+		{name: "missing active id does not fall back", provider: Provider{
+			APIKey: "stale", ActiveAPIKeyID: "missing", APIKeys: []ProviderAPIKey{{ID: "first", Value: "one"}},
+		}, want: ""},
+		{name: "explicit empty collection never uses legacy mirror", provider: Provider{
+			APIKey: "stale", APIKeys: []ProviderAPIKey{},
+		}, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.provider.EffectiveAPIKey(); got != tt.want {
+				t.Fatalf("EffectiveAPIKey() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRouteProfileNormalizeAPIKeys(t *testing.T) {
+	legacy := RouteProfile{Platform: kernel.PlatformClaude, Providers: []Provider{{
+		ID: 1, Name: "Alpha", Position: 1, APIKey: "  legacy-secret  ",
+	}}}.Normalize().Providers[0]
+	if len(legacy.APIKeys) != 1 || legacy.APIKeys[0].ID != "legacy" || legacy.APIKeys[0].Value != "legacy-secret" ||
+		legacy.ActiveAPIKeyID != "legacy" || legacy.APIKey != "legacy-secret" {
+		t.Fatalf("legacy API key was not normalized: %+v", legacy)
+	}
+
+	original := []ProviderAPIKey{
+		{ID: " first ", Value: " one ", Note: " daily "},
+		{ID: " second ", Value: " two ", Note: " backup "},
+	}
+	profile := RouteProfile{Platform: kernel.PlatformClaude, Providers: []Provider{{
+		ID: 1, Name: "Alpha", Position: 1, APIKey: "stale", APIKeys: original, ActiveAPIKeyID: " second ",
+	}}}
+	provider := profile.Normalize().Providers[0]
+	if provider.ActiveAPIKeyID != "second" || provider.APIKey != "two" || provider.EffectiveAPIKey() != "two" {
+		t.Fatalf("active API key was not mirrored: %+v", provider)
+	}
+	if provider.APIKeys[0].ID != "first" || provider.APIKeys[0].Value != "one" || provider.APIKeys[0].Note != "daily" {
+		t.Fatalf("API key fields were not trimmed: %+v", provider.APIKeys[0])
+	}
+	provider.APIKeys[0].Value = "mutated"
+	provider.APIKeys[0].Note = "mutated"
+	if original[0].Value != " one " || original[0].Note != " daily " {
+		t.Fatalf("Normalize must deep-copy API keys: %+v", original[0])
+	}
+
+	profile.Providers[0].ActiveAPIKeyID = ""
+	firstActive := profile.Normalize().Providers[0]
+	if firstActive.ActiveAPIKeyID != "first" || firstActive.APIKey != "one" {
+		t.Fatalf("blank active ID must select the first key: %+v", firstActive)
+	}
+}
+
+func TestRouteProfileNormalizeDoesNotResurrectExplicitlyEmptyAPIKeys(t *testing.T) {
+	provider := RouteProfile{Platform: kernel.PlatformClaude, Providers: []Provider{{
+		ID: 1, Name: "Alpha", Position: 1, APIKey: "deleted-secret", APIKeys: []ProviderAPIKey{}, ActiveAPIKeyID: "legacy",
+	}}}.Normalize().Providers[0]
+	if provider.APIKeys == nil || len(provider.APIKeys) != 0 || provider.ActiveAPIKeyID != "" || provider.APIKey != "" {
+		t.Fatalf("explicitly empty API keys must stay empty: %+v", provider)
+	}
+}
+
+func TestRouteProfileValidateAPIKeys(t *testing.T) {
+	tests := []struct {
+		name     string
+		provider Provider
+		want     string
+	}{
+		{name: "empty id", provider: Provider{APIKeys: []ProviderAPIKey{{Value: "secret"}}}, want: "ID 不能为空"},
+		{name: "duplicate id", provider: Provider{APIKeys: []ProviderAPIKey{
+			{ID: "same", Value: "one"}, {ID: " same ", Value: "two"},
+		}}, want: "ID 重复"},
+		{name: "empty value", provider: Provider{APIKeys: []ProviderAPIKey{{ID: "key", Value: " "}}}, want: "值不能为空"},
+		{name: "dangling active id", provider: Provider{
+			APIKeys: []ProviderAPIKey{{ID: "key", Value: "secret"}}, ActiveAPIKeyID: "missing",
+		}, want: "当前 API Key 不存在"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.provider.ID = 1
+			tt.provider.Name = "Alpha"
+			tt.provider.Position = 1
+			profile := RouteProfile{Platform: kernel.PlatformClaude, Providers: []Provider{tt.provider}}
+			err := profile.Normalize().Validate()
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("expected error containing %q, got %v", tt.want, err)
+			}
+		})
+	}
+
+	emptyCredentialProfile := RouteProfile{Platform: kernel.PlatformClaude, Providers: []Provider{{
+		ID: 1, Name: "No Credential", Position: 1, APIURL: "https://local.example",
+	}}}
+	if err := emptyCredentialProfile.Normalize().Validate(); err != nil {
+		t.Fatalf("empty-credential provider should remain valid: %v", err)
+	}
+}

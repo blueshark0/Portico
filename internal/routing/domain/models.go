@@ -56,11 +56,19 @@ type ModelMappingScheme struct {
 	Mapping map[string]string `json:"mapping"`
 }
 
+type ProviderAPIKey struct {
+	ID    string `json:"id"`
+	Value string `json:"value"`
+	Note  string `json:"note,omitempty"`
+}
+
 type Provider struct {
 	ID                       int                      `json:"id"`
 	Name                     string                   `json:"name"`
 	APIURL                   string                   `json:"apiUrl"`
 	APIKey                   string                   `json:"apiKey"`
+	APIKeys                  []ProviderAPIKey         `json:"apiKeys,omitempty"`
+	ActiveAPIKeyID           string                   `json:"activeApiKeyId,omitempty"`
 	OfficialSite             string                   `json:"officialSite"`
 	Tint                     string                   `json:"tint"`
 	Accent                   string                   `json:"accent"`
@@ -80,6 +88,26 @@ type Provider struct {
 	Archived bool `json:"archived,omitempty"`
 	// ArchivedAt 记录最近一次归档时间；历史数据可能为空。
 	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
+}
+
+// EffectiveAPIKey 返回当前生效的凭证。APIKeys 非 nil 时集合是唯一事实来源，
+// 即使集合为空也不能回退到兼容字段 APIKey，避免已删除的密钥被复活。
+func (p Provider) EffectiveAPIKey() string {
+	if p.APIKeys == nil {
+		return p.APIKey
+	}
+	if len(p.APIKeys) == 0 {
+		return ""
+	}
+	if p.ActiveAPIKeyID == "" {
+		return p.APIKeys[0].Value
+	}
+	for _, key := range p.APIKeys {
+		if key.ID == p.ActiveAPIKeyID {
+			return key.Value
+		}
+	}
+	return ""
 }
 
 func (p *Provider) ResolveProxyURL(globalEnabled bool, globalURL string) string {
@@ -133,6 +161,7 @@ func (p RouteProfile) Normalize() RouteProfile {
 			next.ArchivedAt = &archivedAt
 		}
 		next.SupportedModels = cloneBoolMap(next.SupportedModels)
+		normalizeAPIKeys(&next)
 		normalizeModelMappingSchemes(&next)
 		next.RequestBodyReplacements = normalizeRequestBodyReplacements(next.RequestBodyReplacements)
 		cloned.Providers = append(cloned.Providers, next)
@@ -167,6 +196,41 @@ func cloneModelMapping(input map[string]string) map[string]string {
 		cloned[key] = value
 	}
 	return cloned
+}
+
+// normalizeAPIKeys 将旧版单密钥配置升级为稳定的 legacy 条目，并始终让
+// APIKey 镜像当前选中项。显式空集合保持为空，表示供应商不配置凭证。
+func normalizeAPIKeys(provider *Provider) {
+	legacyAPIKey := strings.TrimSpace(provider.APIKey)
+	if provider.APIKeys == nil {
+		provider.APIKeys = []ProviderAPIKey{}
+		if legacyAPIKey != "" {
+			provider.APIKeys = append(provider.APIKeys, ProviderAPIKey{
+				ID:    "legacy",
+				Value: legacyAPIKey,
+			})
+		}
+	} else {
+		keys := make([]ProviderAPIKey, 0, len(provider.APIKeys))
+		for _, key := range provider.APIKeys {
+			key.ID = strings.TrimSpace(key.ID)
+			key.Value = strings.TrimSpace(key.Value)
+			key.Note = strings.TrimSpace(key.Note)
+			keys = append(keys, key)
+		}
+		provider.APIKeys = keys
+	}
+
+	provider.ActiveAPIKeyID = strings.TrimSpace(provider.ActiveAPIKeyID)
+	if len(provider.APIKeys) == 0 {
+		provider.ActiveAPIKeyID = ""
+		provider.APIKey = ""
+		return
+	}
+	if provider.ActiveAPIKeyID == "" {
+		provider.ActiveAPIKeyID = provider.APIKeys[0].ID
+	}
+	provider.APIKey = provider.EffectiveAPIKey()
 }
 
 // normalizeModelMappingSchemes keeps ModelMapping as the compatibility mirror of
@@ -381,6 +445,30 @@ func wildcardMoreSpecific(a, b string) bool {
 
 func (p *Provider) ValidateConfiguration() []string {
 	errors := make([]string, 0)
+	seenAPIKeys := make(map[string]struct{}, len(p.APIKeys))
+	activeAPIKeyID := strings.TrimSpace(p.ActiveAPIKeyID)
+	activeAPIKeyFound := activeAPIKeyID == ""
+	for _, key := range p.APIKeys {
+		id := strings.TrimSpace(key.ID)
+		if id == "" {
+			errors = append(errors, "API Key ID 不能为空")
+		} else {
+			if _, exists := seenAPIKeys[id]; exists {
+				errors = append(errors, fmt.Sprintf("API Key ID 重复：%s", id))
+			}
+			seenAPIKeys[id] = struct{}{}
+		}
+		if strings.TrimSpace(key.Value) == "" {
+			errors = append(errors, "API Key 值不能为空")
+		}
+		if id != "" && id == activeAPIKeyID {
+			activeAPIKeyFound = true
+		}
+	}
+	if !activeAPIKeyFound {
+		errors = append(errors, fmt.Sprintf("当前 API Key 不存在：%s", activeAPIKeyID))
+	}
+
 	seenSchemes := make(map[string]struct{}, len(p.ModelMappingSchemes))
 	activeSchemeFound := p.ActiveModelMappingScheme == ""
 	for _, scheme := range p.ModelMappingSchemes {

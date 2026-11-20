@@ -78,6 +78,31 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 	}
 }
 
+func TestEncryptDecryptRoundTripAPIKeys(t *testing.T) {
+	snapshot := sampleSnapshot()
+	provider := &snapshot.Backend.ClaudeProfile.Providers[0]
+	provider.APIKeys = []routingdomain.ProviderAPIKey{
+		{ID: "daily", Value: "sk-daily", Note: "Daily use"},
+		{ID: "backup", Value: "sk-backup", Note: "Backup"},
+	}
+	provider.ActiveAPIKeyID = "backup"
+	provider.APIKey = "sk-backup"
+
+	payload, _, err := EncryptSnapshot(snapshot, "correct horse", "device-a", "1.0.0", time.Now())
+	if err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+	decrypted, _, err := DecryptSnapshot(payload, "correct horse")
+	if err != nil {
+		t.Fatalf("decrypt: %v", err)
+	}
+	got := decrypted.Backend.ClaudeProfile.Providers[0]
+	if len(got.APIKeys) != 2 || got.APIKeys[0] != provider.APIKeys[0] || got.APIKeys[1] != provider.APIKeys[1] ||
+		got.ActiveAPIKeyID != "backup" || got.APIKey != "sk-backup" || got.EffectiveAPIKey() != "sk-backup" {
+		t.Fatalf("API keys lost in snapshot round trip: %+v", got)
+	}
+}
+
 func TestDecryptSnapshotRejectsWrongPassphrase(t *testing.T) {
 	payload, _, err := EncryptSnapshot(sampleSnapshot(), "correct horse", "device-a", "1.0.0", time.Now())
 	if err != nil {

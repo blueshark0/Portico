@@ -21,7 +21,7 @@ func (p RouteProfile) ResolveProvider(providerName, requestedModel string) (*Pro
 	if provider.Archived {
 		return nil, fmt.Errorf("供应商 %s 已归档", provider.Name)
 	}
-	if provider.APIURL == "" || provider.APIKey == "" {
+	if provider.APIURL == "" || provider.EffectiveAPIKey() == "" {
 		return nil, fmt.Errorf("供应商 %s 配置不完整", provider.Name)
 	}
 	if requestedModel != "" && !provider.IsModelSupported(requestedModel) {

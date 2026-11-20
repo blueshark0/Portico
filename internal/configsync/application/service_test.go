@@ -151,6 +151,23 @@ func TestPushThenPullSnapshotEndToEnd(t *testing.T) {
 	}
 }
 
+func TestValidateSnapshotAcceptsLegacyAPIKeyFormat(t *testing.T) {
+	snapshot := sampleSnapshot()
+	provider := snapshot.Backend.ClaudeProfile.Providers[0]
+	if provider.APIKeys != nil || provider.ActiveAPIKeyID != "" {
+		t.Fatalf("legacy fixture unexpectedly contains API key collection: %+v", provider)
+	}
+	validated, err := validateSnapshot(snapshot)
+	if err != nil {
+		t.Fatalf("validate legacy snapshot: %v", err)
+	}
+	provider = validated.Backend.ClaudeProfile.Providers[0]
+	if len(provider.APIKeys) != 1 || provider.APIKeys[0].ID != "legacy" || provider.APIKeys[0].Value != "sk-alpha" ||
+		provider.ActiveAPIKeyID != "legacy" || provider.APIKey != "sk-alpha" {
+		t.Fatalf("legacy snapshot API key was not preserved: %+v", provider)
+	}
+}
+
 func TestPullSnapshotFailsWithWrongPassphrase(t *testing.T) {
 	remote := newFakeRemote()
 	service, _ := newSyncTestService(t, remote)

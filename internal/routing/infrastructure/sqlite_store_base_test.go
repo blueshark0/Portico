@@ -136,7 +136,7 @@ func TestSQLiteStoreEnsureSchema_MigratesLegacyProviderColumns(t *testing.T) {
 		t.Fatalf("EnsureSchema: %v", err)
 	}
 
-	for _, column := range []string{"request_body_replacements_json", "archived", "archived_at"} {
+	for _, column := range []string{"request_body_replacements_json", "archived", "archived_at", "api_keys_json", "active_api_key_id"} {
 		var count int
 		if err := db.QueryRow(
 			"SELECT COUNT(*) FROM pragma_table_info('providers') WHERE name = ?",
@@ -223,5 +223,66 @@ func TestSQLiteStoreEnsureSchema_MigratesModelMappingSchemesOnce(t *testing.T) {
 	}
 	if len(profile.Providers[0].ModelMappingSchemes) != 0 || profile.Providers[0].ActiveModelMappingScheme != "" {
 		t.Fatalf("deleted schemes were resurrected: %+v", profile.Providers[0])
+	}
+}
+
+func TestSQLiteStoreEnsureSchema_MigratesAPIKeysOnce(t *testing.T) {
+	dbName := "routing_test_" + t.Name()
+	dbPath := filepath.Join(t.TempDir(), "app.db")
+	db := openRoutingTestDB(t, dbName, dbPath)
+
+	if _, err := db.Exec(`
+		CREATE TABLE providers (
+			platform TEXT NOT NULL,
+			id INTEGER NOT NULL,
+			name TEXT NOT NULL,
+			api_url TEXT NOT NULL DEFAULT '',
+			api_key TEXT NOT NULL DEFAULT '',
+			official_site TEXT NOT NULL DEFAULT '',
+			tint TEXT NOT NULL DEFAULT '',
+			accent TEXT NOT NULL DEFAULT '',
+			enabled INTEGER NOT NULL DEFAULT 0,
+			position INTEGER NOT NULL,
+			supported_models_json TEXT NOT NULL DEFAULT '{}',
+			model_mapping_json TEXT NOT NULL DEFAULT '{}',
+			PRIMARY KEY(platform, id),
+			UNIQUE(platform, name)
+		);
+		INSERT INTO providers(platform, id, name, position, api_key)
+		VALUES ('claude', 1, 'legacy', 1, '  legacy-secret  ');
+	`); err != nil {
+		t.Fatalf("seed legacy API key: %v", err)
+	}
+
+	store := NewSQLiteStoreWithDBName(dbName)
+	if err := store.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+	profile, err := store.GetProfile(context.Background(), "claude")
+	if err != nil {
+		t.Fatalf("GetProfile after migration: %v", err)
+	}
+	provider := profile.Providers[0]
+	if len(provider.APIKeys) != 1 || provider.APIKeys[0].ID != "legacy" || provider.APIKeys[0].Value != "legacy-secret" ||
+		provider.ActiveAPIKeyID != "legacy" || provider.APIKey != "legacy-secret" {
+		t.Fatalf("unexpected migrated API keys: %+v", provider)
+	}
+
+	// 模拟用户清空集合；兼容列即使残留旧值，完成标记也禁止再次回填。
+	if _, err := db.Exec(`UPDATE providers SET api_keys_json = '[]', active_api_key_id = '',
+		api_key = 'deleted-secret' WHERE platform = 'claude' AND id = 1`); err != nil {
+		t.Fatalf("clear migrated API keys: %v", err)
+	}
+	if err := store.EnsureSchema(); err != nil {
+		t.Fatalf("second EnsureSchema: %v", err)
+	}
+	profile, err = store.GetProfile(context.Background(), "claude")
+	if err != nil {
+		t.Fatalf("GetProfile after second migration: %v", err)
+	}
+	provider = profile.Providers[0]
+	if provider.APIKeys == nil || len(provider.APIKeys) != 0 || provider.ActiveAPIKeyID != "" ||
+		provider.APIKey != "" || provider.EffectiveAPIKey() != "" {
+		t.Fatalf("deleted API keys were resurrected: %+v", provider)
 	}
 }

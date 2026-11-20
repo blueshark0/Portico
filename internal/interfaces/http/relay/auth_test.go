@@ -63,7 +63,10 @@ func TestStripInboundCredentialHeaders(t *testing.T) {
 }
 
 func TestApplyProviderCredentialsInjectsUnconditionally(t *testing.T) {
-	provider := &routingdomain.Provider{APIKey: "sk-provider"}
+	provider := &routingdomain.Provider{
+		APIKey: "sk-stale", ActiveAPIKeyID: "active",
+		APIKeys: []routingdomain.ProviderAPIKey{{ID: "other", Value: "sk-other"}, {ID: "active", Value: "sk-provider"}},
+	}
 
 	// 客户端只带 x-api-key（未带 Authorization）时：旧实现既不注入供应商
 	// key、又把用户真实 key 透传给第三方——新实现必须两者都纠正。
@@ -87,8 +90,8 @@ func TestApplyProviderCredentialsInjectsUnconditionally(t *testing.T) {
 		t.Fatal("gemini must not receive Authorization header")
 	}
 
-	// 供应商未配置 key：仅剥离客户端凭证，不注入空值。
-	emptyProvider := &routingdomain.Provider{}
+	// 供应商未配置 key：仅剥离客户端凭证，不注入空值；显式空集合不能回退到旧镜像。
+	emptyProvider := &routingdomain.Provider{APIKey: "sk-stale", APIKeys: []routingdomain.ProviderAPIKey{}}
 	headers := map[string]string{"Authorization": "Bearer portico"}
 	applyProviderCredentials(headers, kernel.PlatformCodex, emptyProvider)
 	if len(headers) != 0 {

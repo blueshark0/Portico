@@ -28,7 +28,7 @@ func (s *SQLiteStore) GetProfile(ctx context.Context, platform kernel.Platform) 
 		profile.DefaultProviderID = &value
 	}
 
-	rows, err := db.QueryContext(ctx, `SELECT id, name, api_url, api_key, official_site, tint, accent,
+	rows, err := db.QueryContext(ctx, `SELECT id, name, api_url, api_key, api_keys_json, active_api_key_id, official_site, tint, accent,
 		position, supported_models_json, model_mapping_json, model_mapping_schemes_json, active_model_mapping_scheme, request_body_replacements_json, proxy_mode, proxy_url, insecure_skip_verify, archived, archived_at
 		FROM providers
 		WHERE platform = ?
@@ -41,6 +41,7 @@ func (s *SQLiteStore) GetProfile(ctx context.Context, platform kernel.Platform) 
 	for rows.Next() {
 		var provider domain.Provider
 		var supportedModelsJSON string
+		var apiKeysJSON string
 		var modelMappingJSON string
 		var modelMappingSchemesJSON string
 		var requestBodyReplacementsJSON string
@@ -52,6 +53,8 @@ func (s *SQLiteStore) GetProfile(ctx context.Context, platform kernel.Platform) 
 			&provider.Name,
 			&provider.APIURL,
 			&provider.APIKey,
+			&apiKeysJSON,
+			&provider.ActiveAPIKeyID,
 			&provider.OfficialSite,
 			&provider.Tint,
 			&provider.Accent,
@@ -76,9 +79,13 @@ func (s *SQLiteStore) GetProfile(ctx context.Context, platform kernel.Platform) 
 			provider.ArchivedAt = &value
 		}
 		provider.SupportedModels = map[string]bool{}
+		provider.APIKeys = []domain.ProviderAPIKey{}
 		provider.ModelMapping = map[string]string{}
 		provider.ModelMappingSchemes = []domain.ModelMappingScheme{}
 		if err := decodeJSONMap(supportedModelsJSON, &provider.SupportedModels); err != nil {
+			return domain.RouteProfile{}, err
+		}
+		if err := decodeJSONMap(apiKeysJSON, &provider.APIKeys); err != nil {
 			return domain.RouteProfile{}, err
 		}
 		if err := decodeJSONMap(modelMappingJSON, &provider.ModelMapping); err != nil {
@@ -193,6 +200,10 @@ func saveProfileTx(ctx context.Context, tx *sql.Tx, profile domain.RouteProfile)
 		if err != nil {
 			return err
 		}
+		apiKeysJSON, err := encodeJSONMap(provider.APIKeys)
+		if err != nil {
+			return err
+		}
 		modelMappingJSON, err := encodeJSONMap(provider.ModelMapping)
 		if err != nil {
 			return err
@@ -210,13 +221,15 @@ func saveProfileTx(ctx context.Context, tx *sql.Tx, profile domain.RouteProfile)
 			archivedAt = provider.ArchivedAt.UTC()
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO providers(
-			platform, id, name, api_url, api_key, official_site, tint, accent, position,
+			platform, id, name, api_url, api_key, api_keys_json, active_api_key_id, official_site, tint, accent, position,
 			supported_models_json, model_mapping_json, model_mapping_schemes_json, active_model_mapping_scheme, request_body_replacements_json, proxy_mode, proxy_url, insecure_skip_verify, archived, archived_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(platform, id) DO UPDATE SET
 			name = excluded.name,
 			api_url = excluded.api_url,
 			api_key = excluded.api_key,
+			api_keys_json = excluded.api_keys_json,
+			active_api_key_id = excluded.active_api_key_id,
 			official_site = excluded.official_site,
 			tint = excluded.tint,
 			accent = excluded.accent,
@@ -240,6 +253,8 @@ func saveProfileTx(ctx context.Context, tx *sql.Tx, profile domain.RouteProfile)
 			provider.Name,
 			provider.APIURL,
 			provider.APIKey,
+			apiKeysJSON,
+			provider.ActiveAPIKeyID,
 			provider.OfficialSite,
 			provider.Tint,
 			provider.Accent,

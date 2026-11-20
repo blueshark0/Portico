@@ -3,8 +3,8 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../common/BaseModal.vue'
 import BaseInput from '../common/BaseInput.vue'
+import ProviderAPIKeysEditor from './ProviderAPIKeysEditor.vue'
 import { providerTabs } from '../../constants/platforms'
-import { showToast } from '../../utils/toast'
 import type { ProviderForm } from './useProviderDirectory'
 
 const props = defineProps<{
@@ -14,7 +14,7 @@ const props = defineProps<{
     platform: string
     providerId: number
     form: ProviderForm
-    errors: { name: string; apiUrl: string; proxyUrl: string }
+    errors: { name: string; apiUrl: string; proxyUrl: string; apiKeys: string }
     saving: boolean
   }
 }>()
@@ -27,15 +27,6 @@ const title = computed(() =>
   props.state.editing ? t('providersPage.editor.titleEdit') : t('providersPage.editor.titleNew'),
 )
 
-const copyKey = async () => {
-  if (!props.state.form.apiKey) return
-  try {
-    await navigator.clipboard.writeText(props.state.form.apiKey)
-    showToast(t('providersPage.messages.copied'))
-  } catch (error) {
-    console.error('copy api key failed', error)
-  }
-}
 </script>
 
 <template>
@@ -75,16 +66,11 @@ const copyKey = async () => {
         <BaseInput v-model="state.form.officialSite" class="cs-mono" placeholder="https://" />
       </div>
 
-      <div class="pedit-field">
-        <label class="cs-label">{{ t('providersPage.editor.apiKey') }}</label>
-        <BaseInput v-model="state.form.apiKey" class="cs-mono" placeholder="sk-..." />
-        <p class="cs-field-hint">{{ t('providersPage.editor.keyHint') }}</p>
-        <div>
-          <button type="button" class="cs-btn" :disabled="!state.form.apiKey" @click="copyKey">
-            {{ t('providersPage.editor.copyKey') }}
-          </button>
-        </div>
-      </div>
+      <ProviderAPIKeysEditor
+        :form="state.form"
+        :editing="state.editing"
+        :error="state.errors.apiKeys"
+      />
     </div>
 
     <template #footer>

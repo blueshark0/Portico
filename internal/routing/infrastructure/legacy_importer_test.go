@@ -134,6 +134,10 @@ func TestLegacyImporterEnsureImported_MigratesLegacyFiles(t *testing.T) {
 		alpha.ActiveModelMappingScheme != "默认方案" || alpha.ModelMappingSchemes[0].Mapping["claude-*"] != "alpha/claude-*" {
 		t.Fatalf("legacy mapping was not migrated to an active default scheme: %+v", alpha)
 	}
+	if len(alpha.APIKeys) != 1 || alpha.APIKeys[0].ID != "legacy" || alpha.APIKeys[0].Value != "sk-alpha" ||
+		alpha.ActiveAPIKeyID != "legacy" || alpha.EffectiveAPIKey() != "sk-alpha" {
+		t.Fatalf("legacy API key was not normalized during import: %+v", alpha)
+	}
 
 	// 迁移语义锁定：旧 enabled 字段被丢弃，落库列保持默认 0。
 	var enabledCount int
