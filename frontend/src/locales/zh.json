@@ -742,8 +742,8 @@
     },
     "recent": {
       "title": "详细请求日志",
-      "subtitle": "Token 按「输入 / 输出」与「缓存读取 / 写入」双行展示",
-      "tokenHint": "输入 / 输出与缓存读取 / 写入采用双行展示；推理 Token 可能已计入输出。"
+      "subtitle": "按时间、模型、耗时、Token、费用与结果查看每次请求",
+      "tokenHint": "输入、输出、缓存读取与缓存写入按四条紧凑行展示；推理 Token 可能已计入输出。"
     },
     "filteredSummary": {
       "title": "筛选结果汇总",
@@ -758,22 +758,24 @@
       "reasoning": "推理 Token"
     },
     "columns": {
-      "time": "时间",
+      "time": "时间 / 客户端",
       "client": "客户端",
       "provider": "供应商",
-      "model": "模型",
+      "model": "模型 / 供应商",
       "tokens": "Token 用量",
-      "cost": "金额",
-      "ttft": "首响应",
+      "cost": "费用",
+      "ttft": "首字耗时",
       "ttftHint": "首个 data 事件或 JSON body 的到达耗时；历史记录暂无数据",
-      "duration": "总耗时",
-      "status": "状态",
-      "actions": "操作"
+      "duration": "耗时",
+      "durationTotal": "总耗时",
+      "status": "结果",
+      "actions": "会话"
     },
     "model": {
       "target": "目标模型：{model}",
-      "upstream": "上游返回：{model}",
-      "mismatch": "目标模型 {target} 与上游返回模型 {upstream} 不一致"
+      "provider": "供应商：{provider}",
+      "upstream": "上游返回不同：{model}",
+      "mismatch": "目标模型 {target}（供应商 {provider}）与上游返回模型 {upstream} 不一致"
     },
     "filters": {
       "platform": "客户端",
@@ -811,10 +813,10 @@
       "traceUnavailable": "该请求没有会话 ID"
     },
     "tokens": {
-      "inputShort": "入",
-      "outputShort": "出",
-      "cacheReadShort": "缓存读",
-      "cacheWriteShort": "写"
+      "input": "输入",
+      "output": "输出",
+      "cacheRead": "缓存读取",
+      "cacheWrite": "缓存写入"
     },
     "loading": "正在加载请求记录…",
     "empty": "当前条件下暂无请求记录",
