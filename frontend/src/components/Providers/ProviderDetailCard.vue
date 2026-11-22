@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { ChevronDown } from 'lucide-vue-next'
 import type { DirectoryEntry } from './useProviderDirectory'
 import ProviderAPIKeyMenu from './ProviderAPIKeyMenu.vue'
 import { activeProviderAPIKey, providerAPIKeys } from './providerAPIKeys'
+import { activeSchemeOf, schemesOf } from '../../utils/modelMapping'
 import { getErrorMessage } from '../../utils/errors'
 import { showToast } from '../../utils/toast'
 
@@ -18,18 +20,43 @@ const props = withDefaults(
     note?: string
     feedback?: string
     keyBusy?: boolean
+    mappingBusy?: boolean
+    mappingDisabled?: boolean
   }>(),
-  { statusTone: 'muted', statusLabel: '', metaLabel: '', metaValue: '', note: '', feedback: '', keyBusy: false },
+  {
+    statusTone: 'muted',
+    statusLabel: '',
+    metaLabel: '',
+    metaValue: '',
+    note: '',
+    feedback: '',
+    keyBusy: false,
+    mappingBusy: false,
+    mappingDisabled: false,
+  },
 )
 
 const emit = defineEmits<{
   (event: 'select-key', keyID: string): void
   (event: 'manage-key'): void
+  (event: 'select-mapping', name: string): void
+  (event: 'manage-mapping'): void
 }>()
 
 const { t } = useI18n()
 const keys = computed(() => providerAPIKeys(props.entry.provider))
 const activeKey = computed(() => activeProviderAPIKey(props.entry.provider))
+const mappingSchemes = computed(() => schemesOf(props.entry.provider))
+const activeMappingName = computed(() => activeSchemeOf(props.entry.provider)?.name ?? '')
+
+const selectMapping = (event: Event) => {
+  const select = event.target as HTMLSelectElement
+  const name = select.value
+  // 受控展示已保存值；只有保存成功并回填 Provider 后才切换显示。
+  select.value = activeMappingName.value
+  if (props.mappingBusy || props.mappingDisabled || name === activeMappingName.value) return
+  emit('select-mapping', name)
+}
 
 const copyApiKey = async (value: string) => {
   try {
@@ -54,10 +81,41 @@ const copyApiKey = async (value: string) => {
 
     <hr class="cs-divider" />
 
-    <div class="prov-key-heading">
+    <div class="prov-detail-heading">
+      <p class="prov-detail-label">{{ t('modelMapping.title') }}</p>
+      <button
+        v-if="!mappingDisabled"
+        type="button"
+        :disabled="mappingBusy"
+        @click="emit('manage-mapping')"
+      >
+        {{ t('providersPage.detail.manageMapping') }}
+      </button>
+    </div>
+
+    <div class="prov-mapping-select">
+      <select
+        class="cs-select"
+        :value="activeMappingName"
+        :disabled="mappingBusy || mappingDisabled || mappingSchemes.length === 0"
+        :aria-label="t('modelMapping.title')"
+        :aria-busy="mappingBusy"
+        @change="selectMapping"
+      >
+        <option value="">{{ t('modelMapping.noMapping') }}</option>
+        <option v-for="scheme in mappingSchemes" :key="scheme.name" :value="scheme.name">
+          {{ scheme.name }}
+        </option>
+      </select>
+      <ChevronDown :size="14" :stroke-width="2" aria-hidden="true" />
+    </div>
+
+    <div class="prov-detail-heading">
       <p class="prov-detail-label">{{ t('providersPage.detail.apiKey') }}</p>
       <span>{{ t('providersPage.keys.count', { count: keys.length }) }}</span>
-      <button type="button" @click="emit('manage-key')">{{ t('providersPage.keys.manage') }}</button>
+      <button type="button" :disabled="keyBusy" @click="emit('manage-key')">
+        {{ t('providersPage.keys.manage') }}
+      </button>
     </div>
 
     <ProviderAPIKeyMenu
@@ -84,6 +142,7 @@ const copyApiKey = async (value: string) => {
       <p class="prov-detail-label">{{ metaLabel }}</p>
       <p class="prov-detail-meta">{{ metaValue }}</p>
     </template>
+    <hr v-else class="cs-divider" />
 
     <div class="prov-detail-actions">
       <slot name="actions" />
@@ -114,6 +173,7 @@ const copyApiKey = async (value: string) => {
 
 .prov-detail .cs-pill {
   align-self: flex-start;
+  min-width: 90px;
 }
 
 .prov-detail-label {
@@ -130,23 +190,26 @@ const copyApiKey = async (value: string) => {
   user-select: text;
 }
 
-.prov-key-heading {
+.prov-detail-heading {
   display: flex;
   align-items: center;
   gap: 10px;
 }
 
-.prov-key-heading .prov-detail-label {
+.prov-detail-heading .prov-detail-label {
   flex: 1;
   margin: 0;
+  font-size: 11px;
+  font-weight: 500;
 }
 
-.prov-key-heading > span {
+.prov-detail-heading > span {
   color: var(--cs-text-secondary);
   font-size: 11px;
 }
 
-.prov-key-heading > button {
+.prov-detail-heading > button {
+  flex-shrink: 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -156,14 +219,53 @@ const copyApiKey = async (value: string) => {
   cursor: pointer;
 }
 
+.prov-detail-heading > button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.prov-mapping-select {
+  position: relative;
+  min-width: 0;
+}
+
+.prov-mapping-select .cs-select {
+  height: 37px;
+  min-height: 37px;
+  padding: 0 32px 0 10px;
+  overflow: hidden;
+  background-color: var(--cs-surface);
+  background-image: none;
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prov-mapping-select > svg {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  color: var(--cs-text-secondary);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
 .prov-key-row {
   display: flex;
   align-items: center;
   gap: 8px;
+  height: 39px;
   background: var(--cs-field);
   border: 1px solid var(--cs-border);
   border-radius: var(--cs-r-field);
   padding: 2px 2px 2px 10px;
+}
+
+.prov-key-row .cs-btn {
+  flex-shrink: 0;
+  height: 33px;
+  padding: 0 12px;
 }
 
 .prov-key-value {
@@ -185,10 +287,15 @@ const copyApiKey = async (value: string) => {
 }
 
 .prov-detail-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 9px;
-  margin-top: 6px;
-  flex-wrap: wrap;
+}
+
+.prov-detail-actions :deep(.cs-btn) {
+  width: 100%;
+  min-width: 0;
+  padding: 0 8px;
 }
 
 .prov-detail-feedback,

@@ -492,8 +492,9 @@
       "title": "当前配置详情",
       "baseUrl": "API BASE URL",
       "apiKey": "API Key · 本地明文",
+      "manageMapping": "管理方案",
       "copy": "复制",
-      "privacyNote": "本地 Key 明文可见；分享屏幕前请注意隐私。"
+      "privacyNote": "本地明文会显示当前使用的 Key。"
     },
     "keys": {
       "count": "{count} 个 Key",

@@ -201,6 +201,14 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 
+.api-key-menu--inline .api-key-trigger-value {
+  flex: 0 1 auto;
+}
+
+.api-key-menu--inline .api-key-trigger > svg {
+  flex-shrink: 0;
+}
+
 .api-key-current-pill {
   flex-shrink: 0;
   font-size: 10px;

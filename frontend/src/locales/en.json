@@ -492,8 +492,9 @@
       "title": "Current profile details",
       "baseUrl": "API BASE URL",
       "apiKey": "API Key · local plaintext",
+      "manageMapping": "Manage schemes",
       "copy": "Copy",
-      "privacyNote": "Keys are shown in plaintext locally; mind your screen before sharing."
+      "privacyNote": "Local plaintext view shows the API key currently in use."
     },
     "keys": {
       "count": "{count} keys",

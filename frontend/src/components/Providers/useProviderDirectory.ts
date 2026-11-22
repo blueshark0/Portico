@@ -3,11 +3,13 @@ import { providerTabIds, providerTabs, type ProviderTab } from '../../constants/
 import {
   fetchRouteProfile,
   saveRouteProfile,
+  setActiveModelMappingScheme,
   type ModelMappingScheme,
   type RouteProfile,
 } from '../../services/routing'
 import { saveActiveProviderAPIKey } from '../../services/providers'
 import type { ProviderRecord } from '../../services/providers'
+import { activeSchemeOf } from '../../utils/modelMapping'
 import {
   activeProviderAPIKey,
   createProviderAPIKey,
@@ -177,6 +179,7 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
   const filter = ref<'all' | ProviderTab>('all')
   const selectedKey = ref('')
   const switchingKey = ref('')
+  const switchingMappingKey = ref('')
   const { notifyProfileChanged } = useQuickSwitch()
 
   const editorState = reactive({
@@ -455,9 +458,30 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
     }
   }
 
+  const setActiveMappingScheme = async (entry: DirectoryEntry, name: string) => {
+    const profile = profiles[entry.platform]
+    if (!profile || entry.provider.archived || switchingKey.value || switchingMappingKey.value) return false
+    const currentName = activeSchemeOf(entry.provider)?.name ?? ''
+    if (currentName === name) return true
+
+    switchingMappingKey.value = entryKey(entry)
+    try {
+      const saved = await setActiveModelMappingScheme(entry.platform, entry.provider.id, name)
+      applyMappingProfile(saved)
+      showToast(name ? t('modelMapping.activated', { name }) : t('modelMapping.deactivated'))
+      notifyProfileChanged()
+      return true
+    } catch (error) {
+      showToast(getErrorMessage(error, t('modelMapping.switchFailedHint')), 'error')
+      return false
+    } finally {
+      switchingMappingKey.value = ''
+    }
+  }
+
   const setActiveAPIKey = async (entry: DirectoryEntry, keyID: string) => {
     const profile = profiles[entry.platform]
-    if (!profile || switchingKey.value) return false
+    if (!profile || switchingKey.value || switchingMappingKey.value) return false
     const currentID = activeProviderAPIKey(entry.provider)?.id ?? ''
     if (currentID === keyID) return true
 
@@ -624,6 +648,7 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
     loading,
     filter,
     switchingKey,
+    switchingMappingKey,
     editorState,
     advancedState,
     deleteState,
@@ -645,6 +670,7 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
     openAdvanced,
     submitAdvanced,
     setDefault,
+    setActiveMappingScheme,
     setActiveAPIKey,
     requestDelete,
     confirmDelete,
