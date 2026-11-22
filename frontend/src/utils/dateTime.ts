@@ -60,6 +60,19 @@ export const formatLocalDateTime = (value?: unknown): string => {
   return formatDateTime(date)
 }
 
+export const formatLocalDate = (value?: unknown): string => {
+  const date = parseDateTime(value, { assumeUTC: true })
+  return date ? formatDateTime(date).slice(0, 10) : ''
+}
+
+export const formatLocalTime = (value?: unknown): string => {
+  const date = parseDateTime(value, { assumeUTC: true })
+  if (date) {
+    return formatDateTime(date).slice(11)
+  }
+  return typeof value === 'string' ? value : ''
+}
+
 export const formatHourBucketLabel = (value?: string) => {
   if (!value) return ''
 

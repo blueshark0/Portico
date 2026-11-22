@@ -742,8 +742,8 @@
     },
     "recent": {
       "title": "Detailed request logs",
-      "subtitle": "Input / output and cache read / write Tokens appear on two lines",
-      "tokenHint": "Input / output and cache read / write use two rows; reasoning Tokens may already be included in output."
+      "subtitle": "Review each request by time, model, latency, Tokens, cost, and result",
+      "tokenHint": "Input, output, cache read, and cache write appear on four compact rows; reasoning Tokens may already be included in output."
     },
     "filteredSummary": {
       "title": "Filtered results",
@@ -758,22 +758,24 @@
       "reasoning": "Reasoning Tokens"
     },
     "columns": {
-      "time": "Time",
+      "time": "Time / client",
       "client": "Client",
       "provider": "Provider",
-      "model": "Model",
+      "model": "Model / provider",
       "tokens": "Token usage",
       "cost": "Cost",
-      "ttft": "First response",
+      "ttft": "TTFT",
       "ttftHint": "Time to the first data event or JSON body; unavailable for historical entries",
-      "duration": "Duration",
-      "status": "Status",
-      "actions": "Actions"
+      "duration": "Latency",
+      "durationTotal": "Total",
+      "status": "Result",
+      "actions": "Session"
     },
     "model": {
       "target": "Target: {model}",
-      "upstream": "Upstream: {model}",
-      "mismatch": "Target model {target} differs from upstream model {upstream}"
+      "provider": "Provider: {provider}",
+      "upstream": "Upstream returned a different model: {model}",
+      "mismatch": "Target model {target} (provider {provider}) differs from upstream model {upstream}"
     },
     "filters": {
       "platform": "Client",
@@ -811,10 +813,10 @@
       "traceUnavailable": "This request has no session ID"
     },
     "tokens": {
-      "inputShort": "In",
-      "outputShort": "Out",
-      "cacheReadShort": "Cache R",
-      "cacheWriteShort": "W"
+      "input": "Input",
+      "output": "Output",
+      "cacheRead": "Cache read",
+      "cacheWrite": "Cache write"
     },
     "loading": "Loading request records…",
     "empty": "No requests under current filters",

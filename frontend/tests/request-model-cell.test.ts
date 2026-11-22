@@ -12,36 +12,54 @@ const i18n = createI18n({
       logsPage: {
         model: {
           target: 'Target: {model}',
-          upstream: 'Upstream: {model}',
-          mismatch: 'Target model {target} differs from upstream model {upstream}',
+          provider: 'Provider: {provider}',
+          upstream: 'Upstream returned a different model: {model}',
+          mismatch: 'Target model {target} (provider {provider}) differs from upstream model {upstream}',
         },
       },
     },
   },
 })
 
-const mountCell = (model: string, responseModel?: string) => mount(RequestModelCell, {
-  props: { model, responseModel },
+const mountCell = (model: string, responseModel?: string, provider = 'Anthropic') => mount(RequestModelCell, {
+  props: { model, provider, responseModel },
   global: { plugins: [i18n] },
 })
 
 describe('request model cell', () => {
-  it('keeps a single line when the upstream model matches or is unavailable', () => {
+  it('shows the target and provider without a warning when upstream matches or is unavailable', () => {
     for (const responseModel of ['claude-sonnet-4-5', '', undefined, '   ']) {
       const wrapper = mountCell('claude-sonnet-4-5', responseModel)
       expect(wrapper.find('.request-model-cell__warning').exists()).toBe(false)
-      expect(wrapper.text()).toBe('claude-sonnet-4-5')
-      expect(wrapper.attributes('title')).toBe('Target: claude-sonnet-4-5')
+      expect(wrapper.find('.request-model-cell__target').text()).toBe('claude-sonnet-4-5')
+      expect(wrapper.find('.request-model-cell__provider').text()).toBe('Anthropic')
+      expect(wrapper.attributes('title')).toBe('Target: claude-sonnet-4-5\nProvider: Anthropic')
     }
   })
 
-  it('shows both complete model names when the upstream model differs', () => {
+  it('places the mismatch warning after the target and provider with complete accessible labels', () => {
     const wrapper = mountCell('claude-sonnet-4-5', 'claude-3-5-haiku-20241022')
-    expect(wrapper.text()).toContain('claude-sonnet-4-5')
-    expect(wrapper.text()).toContain('Upstream: claude-3-5-haiku-20241022')
-    expect(wrapper.find('.request-model-cell__warning').exists()).toBe(true)
-    expect(wrapper.attributes('title')).toBe('Target: claude-sonnet-4-5\nUpstream: claude-3-5-haiku-20241022')
+    const children = Array.from(wrapper.find('.request-model-cell').element.children)
+    expect(children.map((child) => child.className)).toEqual([
+      'request-model-cell__target',
+      'request-model-cell__provider',
+      'request-model-cell__warning',
+    ])
+    expect(wrapper.find('.request-model-cell__provider').text()).toBe('Anthropic')
+    expect(wrapper.text()).toContain('Upstream returned a different model: claude-3-5-haiku-20241022')
+    expect(wrapper.attributes('title')).toBe([
+      'Target: claude-sonnet-4-5',
+      'Provider: Anthropic',
+      'Upstream returned a different model: claude-3-5-haiku-20241022',
+    ].join('\n'))
+    expect(wrapper.attributes('aria-label')).toContain('Anthropic')
     expect(wrapper.attributes('aria-label')).toContain('claude-3-5-haiku-20241022')
+  })
+
+  it('uses an empty-value marker for a missing provider', () => {
+    const wrapper = mountCell('k3', 'k3', '')
+    expect(wrapper.find('.request-model-cell__provider').text()).toBe('—')
+    expect(wrapper.attributes('title')).toContain('Provider: —')
   })
 })
 
