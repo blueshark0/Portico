@@ -120,16 +120,21 @@ const traceSession = (log: RequestLog) => {
       <RequestLogSummary :stats="summaryStats" :loading="loading" />
 
       <RequestLogTable :logs="pagedLogs" :loading="loading" @trace="traceSession" />
+      <div v-if="pagedLogs.length === 0" class="cs-empty logs-request-empty" role="status">
+        {{ loading ? t('logsPage.loading') : t('logsPage.empty') }}
+      </div>
 
       <div class="logs-request-pager">
         <span class="logs-pager-info">{{ t('logsPage.pager.range', { start: pageStart, end: pageEnd, total: totalLogs.toLocaleString() }) }}</span>
-        <button type="button" class="cs-btn logs-page-prev" :disabled="page <= 1 || loading" @click="prevPage">
-          {{ t('logsPage.pager.prev') }}
-        </button>
-        <span class="cs-pill cs-pill--brand logs-page-current">{{ t('logsPage.pager.current', { page, total: totalPages }) }}</span>
-        <button type="button" class="cs-btn logs-page-next" :disabled="page >= totalPages || loading" @click="nextPage">
-          {{ t('logsPage.pager.next') }}
-        </button>
+        <div class="logs-pager-controls">
+          <button type="button" class="cs-btn" :disabled="page <= 1 || loading" @click="prevPage">
+            {{ t('logsPage.pager.prev') }}
+          </button>
+          <span class="cs-pill cs-pill--brand logs-page-current">{{ t('logsPage.pager.current', { page, total: totalPages }) }}</span>
+          <button type="button" class="cs-btn" :disabled="page >= totalPages || loading" @click="nextPage">
+            {{ t('logsPage.pager.next') }}
+          </button>
+        </div>
       </div>
     </section>
   </div>
@@ -143,8 +148,6 @@ const traceSession = (log: RequestLog) => {
 .logs-request-panel {
   display: flex;
   flex-direction: column;
-  height: 649px;
-  overflow: hidden;
   border-radius: 13px;
 }
 
@@ -260,30 +263,36 @@ const traceSession = (log: RequestLog) => {
   white-space: nowrap;
 }
 
+.logs-request-empty {
+  min-height: 104px;
+  margin-inline: 17px;
+}
+
 .logs-request-pager {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  flex-shrink: 0;
-  gap: 10px;
-  height: 46px;
-  margin: 0 17px 16px;
+  gap: 8px 12px;
+  margin: 8px 17px 12px;
+  padding-top: 8px;
   border-top: 1px solid var(--cs-border);
 }
 
 .logs-pager-info {
-  margin-right: auto;
   color: var(--cs-text-secondary);
   font-size: 11px;
 }
 
-.logs-page-prev {
-  width: 76px;
-  height: 34px;
+.logs-pager-controls {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+  margin-left: auto;
 }
 
-.logs-page-next {
-  width: 106px;
-  height: 34px;
+.logs-pager-controls .cs-btn {
+  height: 32px;
 }
 
 .logs-page-current {
@@ -306,10 +315,6 @@ const traceSession = (log: RequestLog) => {
 }
 
 @media (max-width: 980px) {
-  .logs-request-panel {
-    height: 758px;
-  }
-
   .logs-request-filters {
     height: 132px;
   }
