@@ -4,166 +4,24 @@ import {
   fetchRouteProfile,
   saveRouteProfile,
   setActiveModelMappingScheme,
-  type ModelMappingScheme,
   type RouteProfile,
 } from '../../services/routing'
 import { saveActiveProviderAPIKey } from '../../services/providers'
 import type { ProviderRecord } from '../../services/providers'
 import { activeSchemeOf } from '../../utils/modelMapping'
-import {
-  activeProviderAPIKey,
-  createProviderAPIKey,
-  providerAPIKeys,
-  providerAPIKeyTail,
-  type ProviderAPIKeyDraft,
-} from './providerAPIKeys'
+import { activeProviderAPIKey, providerAPIKeyTail } from './providerAPIKeys'
 import { getErrorMessage } from '../../utils/errors'
 import { showToast } from '../../utils/toast'
 import type { TranslateFn } from '../../types/i18n'
-import { formatDateTime, parseDateTime } from '../../utils/dateTime'
 import { useQuickSwitch } from '../../composables/useQuickSwitch'
+import { entryKey, type DirectoryEntry, type ProviderDirectoryView } from './directoryEntry'
+import { emptyProviderForm, formToProviderPatch, providerToForm } from './providerForm'
 
-export type DirectoryEntry = {
-  platform: ProviderTab
-  platformLabel: string
-  provider: ProviderRecord
-}
-
-export type ProviderDirectoryView = 'active' | 'archived'
-
-export const hostOf = (apiUrl: string) => {
-  try {
-    return new URL(apiUrl).host
-  } catch {
-    return apiUrl
-  }
-}
-
-export const modelOf = (entry: DirectoryEntry) => {
-  const models = Object.keys(entry.provider.supportedModels ?? {}).filter(
-    (key) => entry.provider.supportedModels?.[key] !== false,
-  )
-  return models[0] ?? ''
-}
-
-export const entrySubtitle = (entry: DirectoryEntry) =>
-  [entry.platformLabel, modelOf(entry) || hostOf(entry.provider.apiUrl)].filter(Boolean).join(' · ')
-
-export const formatArchivedAt = (value: unknown, includeTime = false) => {
-  const parsed = parseDateTime(value)
-  if (!parsed) return ''
-  const formatted = formatDateTime(parsed)
-  return includeTime ? formatted.slice(0, 16) : formatted.slice(0, 10)
-}
-
-export type ProviderForm = {
-  name: string
-  apiUrl: string
-  apiKey: string
-  apiKeys: ProviderAPIKeyDraft[]
-  activeApiKeyId: string
-  persistedActiveApiKeyId: string
-  officialSite: string
-  supportedModels: Record<string, boolean>
-  modelMapping: Record<string, string>
-  modelMappingSchemes: ModelMappingScheme[]
-  activeModelMappingScheme: string
-  requestBodyReplacements: { path: string; matchValue?: string; value: string }[]
-  proxyMode: string
-  proxyUrl: string
-  insecureSkipVerify: boolean
-}
-
-export const emptyProviderForm = (): ProviderForm => {
-  const firstKey = createProviderAPIKey()
-  return {
-    name: '',
-    apiUrl: '',
-    apiKey: '',
-    apiKeys: [firstKey],
-    activeApiKeyId: firstKey.id,
-    persistedActiveApiKeyId: '',
-    officialSite: '',
-    supportedModels: {},
-    modelMapping: {},
-    modelMappingSchemes: [],
-    activeModelMappingScheme: '',
-    requestBodyReplacements: [],
-    proxyMode: '',
-    proxyUrl: '',
-    insecureSkipVerify: false,
-  }
-}
-
-export const providerToForm = (provider: ProviderRecord): ProviderForm => {
-  const keys = providerAPIKeys(provider).map((key) => ({ ...key }))
-  const activeID = activeProviderAPIKey(provider)?.id ?? ''
-  return {
-    name: provider.name,
-    apiUrl: provider.apiUrl,
-    apiKey: provider.apiKey,
-    apiKeys: keys,
-    activeApiKeyId: activeID,
-    persistedActiveApiKeyId: activeID,
-    officialSite: provider.officialSite ?? '',
-    supportedModels: Object.fromEntries(
-      Object.entries(provider.supportedModels ?? {}).map(([key, value]) => [key, value ?? false]),
-    ),
-    modelMapping: Object.fromEntries(
-      Object.entries(provider.modelMapping ?? {}).map(([key, value]) => [key, value ?? '']),
-    ),
-    modelMappingSchemes: (provider.modelMappingSchemes ?? []).map((scheme) => ({
-      name: scheme.name,
-      mapping: Object.fromEntries(
-        Object.entries(scheme.mapping ?? {}).map(([key, value]) => [key, value ?? '']),
-      ),
-    })),
-    activeModelMappingScheme: provider.activeModelMappingScheme ?? '',
-    requestBodyReplacements: (provider.requestBodyReplacements ?? []).map((r) => ({
-      path: r.path,
-      matchValue: r.matchValue,
-      value: r.value,
-    })),
-    proxyMode: provider.proxyMode ?? '',
-    proxyUrl: provider.proxyUrl ?? '',
-    insecureSkipVerify: provider.insecureSkipVerify ?? false,
-  }
-}
-
-export const formToProviderPatch = (form: ProviderForm) => {
-  const keys = form.apiKeys
-    .map((key) => ({
-      id: key.id.trim(),
-      value: key.value.trim(),
-      note: key.note?.trim() ?? '',
-    }))
-    .filter((key) => key.value || key.note)
-  const active = keys.find((key) => key.id === form.activeApiKeyId) ?? keys[0]
-  return {
-    apiUrl: form.apiUrl.trim(),
-    apiKey: active?.value ?? '',
-    apiKeys: keys,
-    activeApiKeyId: active?.id ?? '',
-    officialSite: form.officialSite.trim(),
-    supportedModels: { ...(form.supportedModels ?? {}) },
-    modelMapping: { ...(form.modelMapping ?? {}) },
-    modelMappingSchemes: (form.modelMappingSchemes ?? []).map((scheme) => ({
-      name: scheme.name,
-      mapping: { ...(scheme.mapping ?? {}) },
-    })),
-    activeModelMappingScheme: form.activeModelMappingScheme ?? '',
-    requestBodyReplacements: (form.requestBodyReplacements ?? [])
-      .map((r) => ({
-        path: r.path.trim(),
-        matchValue: r.matchValue?.trim() || undefined,
-        value: r.value.trim(),
-      }))
-      .filter((r) => r.path && r.value),
-    proxyMode: form.proxyMode ?? '',
-    proxyUrl: (form.proxyUrl ?? '').trim(),
-    insecureSkipVerify: form.insecureSkipVerify ?? false,
-  }
-}
+// 类型与纯函数已拆到独立模块；这里保留 re-export，调用方的导入路径不变。
+export { entrySubtitle, formatArchivedAt, hostOf, modelOf } from './directoryEntry'
+export type { DirectoryEntry, ProviderDirectoryView } from './directoryEntry'
+export { emptyProviderForm, formToProviderPatch, providerToForm } from './providerForm'
+export type { ProviderForm } from './providerForm'
 
 const emptyProviderErrors = () => ({ name: '', apiUrl: '', proxyUrl: '', apiKeys: '' })
 
@@ -224,8 +82,6 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
     if (filter.value === 'all') return viewEntries.value
     return viewEntries.value.filter((e) => e.platform === filter.value)
   })
-
-  const entryKey = (entry: DirectoryEntry) => `${entry.platform}:${entry.provider.id}`
 
   const findEntry = (key: string): DirectoryEntry | null => {
     return entries.value.find((e) => entryKey(e) === key) ?? null
