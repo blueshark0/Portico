@@ -1,0 +1,97 @@
+/* 诊断页三个视图共用的指标卡、双栏网格与键值表。
+   各视图用 <style scoped src> 引入，规则仍然带各自组件的作用域。 */
+.diag-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.diag-metric {
+  padding: 11px 14px;
+  min-height: 88px;
+}
+
+.diag-metric-label {
+  margin: 0;
+  font-size: 11px;
+  color: var(--cs-text-secondary);
+}
+
+.diag-metric-value {
+  margin: 8px 0 0;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--cs-text);
+}
+
+.diag-metric-value--sm {
+  font-size: 15px;
+  padding-top: 4px;
+}
+
+.diag-metric-value--ok,
+.diag-metric-value--success {
+  color: var(--cs-success);
+}
+
+.diag-metric-value--danger {
+  color: var(--cs-danger);
+}
+
+.diag-metric-value--warning {
+  color: var(--cs-warning);
+}
+
+.diag-metric-sub {
+  margin: 8px 0 0;
+  font-size: 10px;
+  color: var(--cs-text-secondary);
+}
+
+.diag-gw-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.diag-kv {
+  margin: 14px 0 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.diag-kv-row {
+  display: grid;
+  grid-template-columns: 122px minmax(0, 1fr);
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--cs-border);
+  font-size: 10px;
+}
+
+.diag-kv-row:last-child {
+  border-bottom: none;
+}
+
+.diag-kv-row dt {
+  color: var(--cs-text-secondary);
+}
+
+.diag-kv-row dd {
+  margin: 0;
+  color: var(--cs-text);
+  font-weight: 500;
+  word-break: break-all;
+  user-select: text;
+}
+
+@media (max-width: 1100px) {
+  .diag-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .diag-gw-grid {
+    grid-template-columns: 1fr;
+  }
+}
