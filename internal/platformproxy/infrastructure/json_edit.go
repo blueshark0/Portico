@@ -108,10 +108,26 @@ func applyJSONFieldEdits(data []byte, edits []jsonFieldEdit) ([]byte, error) {
 		}
 		current = updated
 	}
+	current = keepJSONTrailingWhitespace(data, current)
 	if err := validateJSONObject(current); err != nil {
 		return nil, fmt.Errorf("JSON 字段补丁校验失败: %w", err)
 	}
 	return current, nil
+}
+
+// keepJSONTrailingWhitespace 让 after 沿用 before 在根对象之后的空白（通常是
+// 结尾的换行）。sjson 往根对象追加新键时会把这段空白丢掉，文件就无法在
+// 撤销编辑后逐字节还原。
+func keepJSONTrailingWhitespace(before, after []byte) []byte {
+	const whitespace = " \t\r\n"
+	tail := before[len(bytes.TrimRight(before, whitespace)):]
+	body := bytes.TrimRight(after, whitespace)
+	if bytes.Equal(after[len(body):], tail) {
+		return after
+	}
+	result := make([]byte, 0, len(body)+len(tail))
+	result = append(result, body...)
+	return append(result, tail...)
 }
 
 // pruneJSONContainers 只删除为空的容器；有用户内容的容器保持不动。
@@ -134,6 +150,7 @@ func pruneJSONContainers(data []byte, paths []string) ([]byte, error) {
 		}
 		current = updated
 	}
+	current = keepJSONTrailingWhitespace(data, current)
 	if err := validateJSONObject(current); err != nil {
 		return nil, err
 	}
