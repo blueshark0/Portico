@@ -2,10 +2,10 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronRight } from 'lucide-vue-next'
 import { providerTabs } from '../../constants/platforms'
 import { formatLocalDateTime } from '../../utils/dateTime'
-import { formatUsdPrecise } from '../../utils/currency'
+import SessionTraceSide from './SessionTraceSide.vue'
+import SessionTraceTimeline from './SessionTraceTimeline.vue'
 import { useSessionTrace } from './useSessionTrace'
 
 const { t } = useI18n()
@@ -34,13 +34,11 @@ const {
 
 const platformLabel = computed(() => providerTabs.find((tab) => tab.id === platform.value)?.label ?? platform.value)
 const fullTime = (value?: string) => value ? formatLocalDateTime(value).replaceAll('-', '/') : '—'
-const timelineTime = (value: string) => formatLocalDateTime(value).slice(5).replace('-', '/')
 const shortDay = (day: string) => day ? day.slice(5).replace('-', '/') : '—'
 const successRate = computed(() => scopeMetrics.value.requests > 0 ? scopeMetrics.value.successful / scopeMetrics.value.requests * 100 : null)
 const failureRate = computed(() => scopeMetrics.value.requests > 0 ? scopeMetrics.value.failed / scopeMetrics.value.requests * 100 : null)
 const cacheShare = computed(() => scopeMetrics.value.requests > 0 ? scopeMetrics.value.cacheHits / scopeMetrics.value.requests * 100 : null)
 const percent = (value: number | null) => value === null ? '—' : `${value.toFixed(1)}%`
-const duration = (value: number) => value > 0 ? `${value >= 10 ? value.toFixed(1) : value.toFixed(2)} s` : '—'
 
 const metrics = computed(() => [
   {
@@ -88,18 +86,6 @@ const rangeSummary = computed(() => {
 const timelineSubtitle = computed(() => range.value === 'day'
   ? t('sessionTrace.timeline.daySubtitle', { date: shortDay(referenceDay.value) })
   : t('sessionTrace.timeline.fullSubtitle', { start: coverageStart.value, end: coverageEnd.value }))
-const usageItems = computed(() => [
-  { key: 'input', label: t('sessionTrace.usage.input'), value: scopeMetrics.value.inputTokens },
-  { key: 'output', label: t('sessionTrace.usage.output'), value: scopeMetrics.value.outputTokens },
-  { key: 'cacheRead', label: t('sessionTrace.usage.cacheRead'), value: scopeMetrics.value.cacheReadTokens },
-  { key: 'cacheCreate', label: t('sessionTrace.usage.cacheCreate'), value: scopeMetrics.value.cacheCreateTokens },
-])
-const selectedIsSuccess = computed(() => !!selectedRequest.value && selectedRequest.value.http_code >= 200 && selectedRequest.value.http_code < 300)
-const statusOptions = computed(() => [
-  { value: 'all', label: t('sessionTrace.filters.all') },
-  { value: 'success', label: t('sessionTrace.filters.success') },
-  { value: 'failed', label: t('sessionTrace.filters.failed') },
-])
 
 const isSessionsRoute = computed(() => route.meta.nav === 'sessions')
 const backToParent = () => {
@@ -178,83 +164,15 @@ const backToParent = () => {
       </div>
 
       <div class="trace-content">
-        <section class="cs-card trace-timeline" aria-labelledby="trace-timeline-title">
-          <div class="trace-timeline-head">
-            <div>
-              <h2 id="trace-timeline-title">{{ t('sessionTrace.timeline.title') }}</h2>
-              <p>{{ timelineSubtitle }}</p>
-            </div>
-            <select v-model="status" class="cs-select trace-status-filter" :aria-label="t('sessionTrace.filters.label')">
-              <option v-for="option in statusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-            </select>
-          </div>
-          <div class="trace-table-head trace-timeline-row">
-            <span>{{ t('sessionTrace.columns.time') }}</span>
-            <span>{{ t('sessionTrace.columns.model') }}</span>
-            <span>{{ t('sessionTrace.columns.status') }}</span>
-            <span>{{ t('sessionTrace.columns.ttft') }}</span>
-            <span>{{ t('sessionTrace.columns.duration') }}</span>
-            <span>{{ t('sessionTrace.columns.cost') }}</span>
-            <span />
-          </div>
-          <div class="trace-request-list">
-            <button
-              v-for="log in visibleLogs"
-              :key="log.id"
-              type="button"
-              class="trace-timeline-row trace-request-row"
-              :class="{ active: selectedRequestId === log.id }"
-              @click="selectedRequestId = log.id"
-            >
-              <span class="trace-time cs-mono" :class="{ 'trace-time--failure': log.http_code >= 400 }">
-                <span class="trace-timeline-dot" />
-                {{ timelineTime(log.created_at) }}
-              </span>
-              <span class="trace-model" :title="log.model">{{ log.model || '—' }}</span>
-              <span><span class="cs-pill trace-status" :class="log.http_code >= 200 && log.http_code < 300 ? 'cs-pill--success' : 'cs-pill--danger'">{{ log.http_code }}</span></span>
-              <span class="cs-mono trace-ttft">{{ duration(log.ttft_sec) }}</span>
-              <span class="cs-mono">{{ duration(log.duration_sec) }}</span>
-              <span class="cs-mono trace-request-cost">{{ log.has_pricing ? formatUsdPrecise(log.total_cost) : '—' }}</span>
-              <ChevronRight v-if="selectedRequestId === log.id" :size="17" :stroke-width="2" class="trace-row-chevron" />
-              <span v-else />
-            </button>
-            <div v-if="visibleLogs.length === 0" class="cs-empty">{{ t('sessionTrace.timeline.empty') }}</div>
-          </div>
-          <p class="trace-timeline-footer">{{ t('sessionTrace.timeline.footer', { filtered: visibleLogs.length, total: scopedLogs.length }) }}</p>
-        </section>
+        <SessionTraceTimeline
+          v-model:selected-id="selectedRequestId"
+          v-model:status="status"
+          :logs="visibleLogs"
+          :scoped-count="scopedLogs.length"
+          :subtitle="timelineSubtitle"
+        />
 
-        <aside class="trace-side">
-          <section class="cs-card trace-usage" aria-labelledby="trace-usage-title">
-            <h2 id="trace-usage-title">{{ t('sessionTrace.usage.title') }}</h2>
-            <p class="trace-usage-scope">{{ t(range === 'day' ? 'sessionTrace.usage.day' : 'sessionTrace.usage.full') }}</p>
-            <div class="trace-usage-grid">
-              <div v-for="item in usageItems" :key="item.key">
-                <p>{{ item.label }}</p>
-                <strong class="cs-mono">{{ item.value.toLocaleString() }}</strong>
-              </div>
-            </div>
-            <div class="trace-total-cost">
-              <span>{{ t('sessionTrace.usage.totalCost') }}</span>
-              <strong>{{ formatUsdPrecise(scopeMetrics.totalCost) }}</strong>
-            </div>
-          </section>
-
-          <section v-if="selectedRequest" class="cs-card trace-source" aria-labelledby="trace-source-title">
-            <div class="trace-source-head">
-              <h2 id="trace-source-title">{{ t('sessionTrace.source.title') }}</h2>
-              <span class="cs-pill" :class="selectedIsSuccess ? 'cs-pill--success' : 'cs-pill--danger'">
-                {{ t(selectedIsSuccess ? 'sessionTrace.source.success' : 'sessionTrace.source.failure', { code: selectedRequest.http_code }) }}
-              </span>
-            </div>
-            <p class="trace-source-id cs-mono">{{ t('sessionTrace.source.id', { id: selectedRequest.id }) }}</p>
-            <div class="trace-source-metrics">
-              <div><p>{{ t('sessionTrace.source.cost') }}</p><strong>{{ selectedRequest.has_pricing ? formatUsdPrecise(selectedRequest.total_cost) : '—' }}</strong></div>
-              <div><p>{{ t('sessionTrace.source.ttft') }}</p><strong class="trace-source-ttft">{{ duration(selectedRequest.ttft_sec) }}</strong></div>
-              <div><p>{{ t('sessionTrace.source.duration') }}</p><strong>{{ duration(selectedRequest.duration_sec) }}</strong></div>
-            </div>
-            <p class="trace-source-note">{{ t('sessionTrace.source.note') }}</p>
-          </section>
-        </aside>
+        <SessionTraceSide :range="range" :metrics="scopeMetrics" :request="selectedRequest" />
       </div>
       <p class="trace-note">{{ t('sessionTrace.note') }}</p>
     </template>
@@ -498,283 +416,6 @@ const backToParent = () => {
   margin-top: 15px;
 }
 
-.trace-timeline {
-  display: flex;
-  flex-direction: column;
-  height: 398px;
-  overflow: hidden;
-  border-radius: 12px;
-}
-
-.trace-timeline-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-shrink: 0;
-  gap: 12px;
-  height: 44px;
-  margin: 14px 17px 0;
-}
-
-.trace-timeline-head h2 {
-  margin: 0;
-  color: var(--cs-text);
-  font-size: 15px;
-  line-height: 18px;
-}
-
-.trace-timeline-head p {
-  margin: 6px 0 0;
-  color: var(--cs-text-secondary);
-  font-size: 10px;
-}
-
-.trace-status-filter {
-  width: 189px;
-  min-height: 28px;
-  height: 28px;
-  padding-top: 4px;
-  padding-bottom: 4px;
-  font-size: 10px;
-}
-
-.trace-timeline-row {
-  display: grid;
-  grid-template-columns: 136px 105px 82px 96px 118px 126px 18px;
-  column-gap: 12px;
-  align-items: center;
-  min-width: 781px;
-  padding: 0 8px 0 20px;
-  font-size: 10px;
-}
-
-.trace-table-head {
-  flex-shrink: 0;
-  height: 46px;
-  margin: 0 17px;
-  border-bottom: 1px solid var(--cs-border);
-  color: var(--cs-text-secondary);
-  font-weight: 500;
-}
-
-.trace-table-head span:first-child {
-  padding-left: 9px;
-}
-
-.trace-request-list {
-  flex: 1;
-  min-height: 0;
-  margin: 9px 13px 0;
-  overflow: auto;
-}
-
-.trace-request-row {
-  width: 100%;
-  height: 34px;
-  margin-bottom: 5px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: var(--cs-surface);
-  color: var(--cs-text);
-  font-family: var(--cs-font);
-  text-align: left;
-  cursor: pointer;
-}
-
-.trace-request-row:nth-child(odd):not(.active) {
-  background: var(--cs-field);
-}
-
-.trace-request-row.active {
-  border-color: var(--cs-brand-tint-border);
-  background: var(--cs-brand-tint);
-}
-
-.trace-time {
-  position: relative;
-  white-space: nowrap;
-}
-
-.trace-timeline-dot {
-  position: absolute;
-  left: -12px;
-  top: 50%;
-  width: 8px;
-  height: 8px;
-  margin-top: -4px;
-  border-radius: 4px;
-  background: var(--cs-success);
-}
-
-.trace-request-row.active .trace-timeline-dot {
-  background: var(--cs-brand);
-}
-
-.trace-time--failure .trace-timeline-dot {
-  background: var(--cs-danger);
-}
-
-.trace-request-row.active .trace-time,
-.trace-request-row.active .trace-request-cost {
-  color: var(--cs-brand);
-  font-weight: 500;
-}
-
-.trace-model {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.trace-status {
-  width: 52px;
-  height: 23px;
-  padding: 0;
-  border-radius: 6px;
-}
-
-.trace-ttft {
-  color: var(--cs-text-secondary);
-}
-
-.trace-request-cost {
-  font-variant-numeric: tabular-nums;
-}
-
-.trace-row-chevron {
-  color: var(--cs-brand);
-}
-
-.trace-timeline-footer {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-  height: 43px;
-  margin: 0 17px;
-  color: var(--cs-text-secondary);
-  font-size: 10px;
-}
-
-.trace-side {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  height: 398px;
-}
-
-.trace-usage {
-  height: 235px;
-  flex-shrink: 0;
-  padding: 12px 15px;
-  border-radius: 12px;
-}
-
-.trace-usage h2 {
-  margin: 0;
-  color: var(--cs-text);
-  font-size: 14px;
-}
-
-.trace-usage-scope {
-  margin: 6px 0 0;
-  color: var(--cs-text-secondary);
-  font-size: 10px;
-}
-
-.trace-usage-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 20px;
-  margin-top: 14px;
-}
-
-.trace-usage-grid p {
-  margin: 0 0 4px;
-  color: var(--cs-text-secondary);
-  font-size: 10px;
-}
-
-.trace-usage-grid strong {
-  color: var(--cs-text);
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.trace-total-cost {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 48px;
-  margin-top: 12px;
-  border-top: 1px solid var(--cs-border);
-  color: var(--cs-text-secondary);
-  font-size: 11px;
-}
-
-.trace-total-cost strong {
-  color: var(--cs-text);
-  font-size: 20px;
-}
-
-.trace-source {
-  height: 149px;
-  flex-shrink: 0;
-  padding: 11px 14px;
-  border-radius: 12px;
-}
-
-.trace-source-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.trace-source-head h2 {
-  margin: 0;
-  color: var(--cs-text);
-  font-size: 13px;
-}
-
-.trace-source-head .cs-pill {
-  height: 23px;
-  border-radius: 6px;
-}
-
-.trace-source-id {
-  margin: 7px 0 0;
-  color: var(--cs-text-secondary);
-  font-size: 11px;
-}
-
-.trace-source-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-top: 13px;
-}
-
-.trace-source-metrics p {
-  margin: 0 0 6px;
-  color: var(--cs-text-secondary);
-  font-size: 10px;
-}
-
-.trace-source-metrics strong {
-  color: var(--cs-text);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.trace-source-metrics .trace-source-ttft {
-  color: var(--cs-brand);
-}
-
-.trace-source-note {
-  margin: 10px 0 0;
-  color: var(--cs-text-secondary);
-  font-size: 9px;
-}
-
 .trace-note {
   margin: 20px 0 0;
   color: var(--cs-text-secondary);
@@ -795,17 +436,6 @@ const backToParent = () => {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
   }
-
-  .trace-side {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    height: auto;
-  }
-
-  .trace-usage,
-  .trace-source {
-    height: 235px;
-  }
 }
 
 @media (max-width: 800px) {
@@ -817,14 +447,6 @@ const backToParent = () => {
   .trace-metrics {
     height: auto;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .trace-side {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .trace-source {
-    height: 170px;
   }
 }
 </style>
