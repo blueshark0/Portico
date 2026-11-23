@@ -5,8 +5,7 @@
   },
   "menus": {
     "about": "About",
-    "general": "General settings",
-    "shortcut": "Shortcut key"
+    "general": "General settings"
   },
   "components": {
     "common": {

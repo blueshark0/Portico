@@ -42,7 +42,7 @@ Build gotchas:
 
 ### Backend layout (DDD-style bounded contexts)
 
-Each context under `internal/` (`routing`, `sessions`, `observability`, `platformproxy`, `mcpgateway`, `configsync`, `hotkeys`) is split into `domain / application / infrastructure`, with dependencies pointing inward. Two adapter layers sit on top:
+Each context under `internal/` (`routing`, `sessions`, `observability`, `platformproxy`, `mcpgateway`, `configsync`) is split into `domain / application / infrastructure`, with dependencies pointing inward. Two adapter layers sit on top:
 - `internal/interfaces/wails/`: `*Facade` types registered as Wails services. Their exported methods become the TS functions in `frontend/bindings/portico/internal/interfaces/wails/<facade>`.
 - `internal/interfaces/http/relay/`: Gin HTTP server for the CLI relay, which also mounts the MCP gateway at `/mcp`.
 
@@ -50,7 +50,7 @@ Each context under `internal/` (`routing`, `sessions`, `observability`, `platfor
 
 ### Storage
 
-SQLite via `modernc.org/sqlite` (pure Go). Connections are registered by name in a global registry (`internal/shared/storage`): `default` (`app.db`), `request_log`, `session`, plus a separate hotkeys DB. Schema creation and lightweight forward migrations (`storage.EnsureColumns`) run in `internal/app/bootstrap/storage_initializer.go` / `storage_migration.go`. Tests open isolated named connections (see `*_test.go` helpers such as `openRoutingTestDB`) and must never touch the real `~/.portico`.
+SQLite via `modernc.org/sqlite` (pure Go). Connections are registered by name in a global registry (`internal/shared/storage`): `default` (`app.db`), `request_log`, `session`. Schema creation and lightweight forward migrations (`storage.EnsureColumns`) run in `internal/app/bootstrap/storage_initializer.go` / `storage_migration.go`. Tests open isolated named connections (see `*_test.go` helpers such as `openRoutingTestDB`) and must never touch the real `~/.portico`.
 
 ### Relay request flow (`internal/interfaces/http/relay`)
 

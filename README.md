@@ -184,7 +184,6 @@ Everything lives in `~/.portico/` on your machine:
 | `app.db` | Provider profiles and API keys, preferences, WebDAV settings, MCP servers and their OAuth tokens |
 | `request_log.db` | Per-request usage records, retained for **30 days** |
 | `session.db` | Session → provider bindings |
-| `hotkeys.db` | Hotkey settings |
 | `platformproxy/<platform>.json` | Previous values of managed CLI config fields (`0600`) |
 | `app.log` | Rotating application log (10 MB, 5 backups, 14 days) |
 | `sync-backups/` | Local snapshots taken before a cloud restore |
@@ -321,7 +320,6 @@ internal/
   platformproxy/                     surgical CLI config edits, MCP injection, restore
   mcpgateway/                        upstream pool, tool registry, aggregation
   configsync/                        encrypted WebDAV config sync
-  hotkeys/                           hotkey storage
   shared/                            kernel types, storage, logging, background worker
 resources/model-pricing/             bundled pricing table and cost calculation
 frontend/                            Vue 3 + TypeScript + Vite + Tailwind UI
