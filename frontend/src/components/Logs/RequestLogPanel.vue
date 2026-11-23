@@ -191,14 +191,11 @@ const traceSession = (log: RequestLog) => {
               {{ t('logsPage.columns.tokens') }}
               <span class="logs-token-info" tabindex="0" :aria-label="t('logsPage.recent.tokenHint')" :title="t('logsPage.recent.tokenHint')">i</span>
             </span>
-            <span role="columnheader">{{ t('logsPage.columns.cost') }}</span>
+            <span class="logs-cost-heading" role="columnheader">{{ t('logsPage.columns.cost') }}</span>
             <span role="columnheader">{{ t('logsPage.columns.status') }}</span>
-            <span role="columnheader">{{ t('logsPage.columns.actions') }}</span>
+            <span class="logs-session-heading" role="columnheader">{{ t('logsPage.columns.actions') }}</span>
           </div>
 
-          <div v-if="pagedLogs.length === 0" class="cs-empty logs-request-empty">
-            {{ loading ? t('logsPage.loading') : t('logsPage.empty') }}
-          </div>
           <div
             v-for="(log, index) in pagedLogs"
             :key="log.id"
@@ -261,6 +258,7 @@ const traceSession = (log: RequestLog) => {
               class="logs-cell-cost cs-mono"
               :class="log.has_pricing ? getCostValueClass(log) : 'logs-cell-muted'"
               role="cell"
+              :title="formatCost(log)"
             >{{ formatCost(log) }}</span>
             <span
               class="logs-result"
@@ -284,16 +282,21 @@ const traceSession = (log: RequestLog) => {
           </div>
         </div>
       </div>
+      <div v-if="pagedLogs.length === 0" class="cs-empty logs-request-empty" role="status">
+        {{ loading ? t('logsPage.loading') : t('logsPage.empty') }}
+      </div>
 
       <div class="logs-request-pager">
         <span class="logs-pager-info">{{ t('logsPage.pager.range', { start: pageStart, end: pageEnd, total: totalLogs.toLocaleString() }) }}</span>
-        <button type="button" class="cs-btn logs-page-prev" :disabled="page <= 1 || loading" @click="prevPage">
-          {{ t('logsPage.pager.prev') }}
-        </button>
-        <span class="cs-pill cs-pill--brand logs-page-current">{{ t('logsPage.pager.current', { page, total: totalPages }) }}</span>
-        <button type="button" class="cs-btn logs-page-next" :disabled="page >= totalPages || loading" @click="nextPage">
-          {{ t('logsPage.pager.next') }}
-        </button>
+        <div class="logs-pager-controls">
+          <button type="button" class="cs-btn" :disabled="page <= 1 || loading" @click="prevPage">
+            {{ t('logsPage.pager.prev') }}
+          </button>
+          <span class="cs-pill cs-pill--brand logs-page-current">{{ t('logsPage.pager.current', { page, total: totalPages }) }}</span>
+          <button type="button" class="cs-btn" :disabled="page >= totalPages || loading" @click="nextPage">
+            {{ t('logsPage.pager.next') }}
+          </button>
+        </div>
       </div>
     </section>
   </div>
@@ -307,8 +310,6 @@ const traceSession = (log: RequestLog) => {
 .logs-request-panel {
   display: flex;
   flex-direction: column;
-  height: 649px;
-  overflow: hidden;
   border-radius: 13px;
 }
 
@@ -510,8 +511,8 @@ const traceSession = (log: RequestLog) => {
 }
 
 .logs-table-scroll {
-  flex: 1;
-  min-height: 0;
+  max-height: clamp(160px, 55vh, 420px);
+  min-width: 0;
   margin: 8px 17px 0;
   overflow: auto;
   transition: opacity 0.15s ease;
@@ -522,23 +523,23 @@ const traceSession = (log: RequestLog) => {
 }
 
 .logs-rows {
-  min-width: 1168px;
+  --logs-columns:
+    minmax(150px, 0.85fr)
+    minmax(154px, 1.3fr)
+    minmax(108px, 0.82fr)
+    minmax(190px, 1.13fr)
+    minmax(100px, 0.7fr)
+    minmax(68px, 0.65fr)
+    minmax(106px, 0.7fr);
+  min-width: 960px;
 }
 
 .logs-request-row {
   display: grid;
-  grid-template-columns:
-    minmax(148px, 1.05fr)
-    minmax(220px, 2.1fr)
-    minmax(130px, 1.1fr)
-    minmax(190px, 1.25fr)
-    minmax(92px, 0.75fr)
-    minmax(72px, 0.65fr)
-    minmax(112px, 0.9fr);
-  column-gap: 12px;
+  grid-template-columns: var(--logs-columns);
+  column-gap: 10px;
   align-items: center;
-  min-width: 1168px;
-  padding: 0 7px 0 12px;
+  padding-inline: 12px;
   color: var(--cs-text);
   font-size: 11px;
 }
@@ -551,9 +552,9 @@ const traceSession = (log: RequestLog) => {
   position: sticky;
   top: 0;
   z-index: 3;
-  height: 42px;
-  margin-bottom: 10px;
-  border-radius: 7px;
+  min-height: 36px;
+  border-bottom: 1px solid var(--cs-border);
+  border-radius: 7px 7px 0 0;
   background: var(--cs-field);
   color: var(--cs-text-secondary);
   font-size: 11px;
@@ -561,9 +562,8 @@ const traceSession = (log: RequestLog) => {
 }
 
 .logs-request-row--data {
-  min-height: 62px;
-  margin-bottom: 5px;
-  border-radius: 8px;
+  min-height: 64px;
+  padding-block: 4px;
 }
 
 .logs-request-row--alt {
@@ -588,7 +588,6 @@ const traceSession = (log: RequestLog) => {
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-  height: 52px;
 }
 
 .logs-cell-time-primary {
@@ -614,8 +613,8 @@ const traceSession = (log: RequestLog) => {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 4px;
-  height: 40px;
+  gap: 2px;
+  width: 108px;
 }
 
 .logs-duration-line {
@@ -681,10 +680,8 @@ const traceSession = (log: RequestLog) => {
 
 .logs-token-cell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: repeat(4, 13px);
-  align-items: center;
-  height: 52px;
+  grid-auto-rows: 14px;
+  width: 190px;
 }
 
 .logs-token-pair {
@@ -692,8 +689,7 @@ const traceSession = (log: RequestLog) => {
   grid-template-columns: 5px minmax(0, 1fr) max-content;
   align-items: center;
   gap: 6px;
-  height: 13px;
-  line-height: 13px;
+  line-height: 14px;
   white-space: nowrap;
 }
 
@@ -735,13 +731,20 @@ const traceSession = (log: RequestLog) => {
   color: var(--cs-metric-cache-create);
 }
 
+.logs-cost-heading,
+.logs-cell-cost {
+  width: 100px;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .logs-cell-cost {
   color: var(--cs-text);
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
 }
 
 .logs-cell-cost.token-cost-low {
@@ -774,14 +777,13 @@ const traceSession = (log: RequestLog) => {
   color: var(--cs-danger);
 }
 
+.logs-session-heading,
 .logs-session-cell {
-  display: flex;
-  align-items: center;
+  justify-self: center;
 }
 
 .logs-trace-button {
-  width: 100%;
-  max-width: 106px;
+  width: 106px;
   height: 29px;
   padding: 0;
   border-radius: 7px;
@@ -790,33 +792,35 @@ const traceSession = (log: RequestLog) => {
 }
 
 .logs-request-empty {
-  min-height: 180px;
+  min-height: 104px;
+  margin-inline: 17px;
 }
 
 .logs-request-pager {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  flex-shrink: 0;
-  gap: 10px;
-  height: 46px;
-  margin: 0 17px 16px;
+  gap: 8px 12px;
+  margin: 8px 17px 12px;
+  padding-top: 8px;
   border-top: 1px solid var(--cs-border);
 }
 
 .logs-pager-info {
-  margin-right: auto;
   color: var(--cs-text-secondary);
   font-size: 11px;
 }
 
-.logs-page-prev {
-  width: 76px;
-  height: 34px;
+.logs-pager-controls {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+  margin-left: auto;
 }
 
-.logs-page-next {
-  width: 106px;
-  height: 34px;
+.logs-pager-controls .cs-btn {
+  height: 32px;
 }
 
 .logs-page-current {
@@ -851,10 +855,6 @@ const traceSession = (log: RequestLog) => {
 }
 
 @media (max-width: 980px) {
-  .logs-request-panel {
-    height: 758px;
-  }
-
   .logs-request-filters {
     height: 132px;
   }
