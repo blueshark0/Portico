@@ -1005,7 +1005,7 @@
     "filters": {
       "all": "All sessions"
     },
-    "searchPlaceholder": "⌕ Search sessions",
+    "searchPlaceholder": "Search sessions",
     "empty": "No active session bindings",
     "dateUnknown": "Unknown time",
     "justNow": "Just now",

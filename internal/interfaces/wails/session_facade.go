@@ -7,12 +7,18 @@ import (
 	observabilitydomain "portico/internal/observability/domain"
 	sessionapp "portico/internal/sessions/application"
 	sessiondomain "portico/internal/sessions/domain"
+	"portico/internal/shared/kernel"
 )
 
 // SessionUsageQuerier 返回指定平台有效会话的 request_log 聚合，见
 // observability/infrastructure.SessionUsageForSessions。
 type SessionUsageQuerier interface {
 	SessionUsageForSessions(platform string, sessionIDs []string) (map[string]observabilitydomain.SessionUsage, error)
+}
+
+// SessionMetadataReader 读取本地 CLI 的展示信息；失败时列表仍返回绑定与用量。
+type SessionMetadataReader interface {
+	ReadClaudeSessionMetadataBatch(sessionIDs []string) (map[string]sessiondomain.SessionMetadata, error)
 }
 
 // SessionSummary 是会话绑定 + 用量聚合的视图模型：前端用它把不可读的
@@ -28,15 +34,19 @@ type SessionSummary struct {
 	OutputTokens  int       `json:"output_tokens"`
 	TotalCost     float64   `json:"total_cost"`
 	Models        []string  `json:"models"`
+	Title         string    `json:"title"`
+	ProjectName   string    `json:"project_name"`
+	GitBranch     string    `json:"git_branch"`
 }
 
 type SessionFacade struct {
-	service *sessionapp.Service
-	usage   SessionUsageQuerier
+	service  *sessionapp.Service
+	usage    SessionUsageQuerier
+	metadata SessionMetadataReader
 }
 
-func NewSessionFacade(service *sessionapp.Service, usage SessionUsageQuerier) *SessionFacade {
-	return &SessionFacade{service: service, usage: usage}
+func NewSessionFacade(service *sessionapp.Service, usage SessionUsageQuerier, metadata SessionMetadataReader) *SessionFacade {
+	return &SessionFacade{service: service, usage: usage, metadata: metadata}
 }
 
 func (f *SessionFacade) ListRecent(limit int) ([]sessiondomain.SessionBinding, error) {
@@ -48,18 +58,31 @@ func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error
 	if err != nil {
 		return nil, err
 	}
-	// 用量查询失败不应拖垮会话列表：绑定信息才是主体，降级为无用量。
-	usageBySession := map[string]observabilitydomain.SessionUsage{}
-	if f.usage != nil && len(bindings) > 0 {
-		sessionIDs := make([]string, 0, len(bindings))
+	readMetadata := f.metadata != nil && platform == kernel.PlatformClaude.String()
+	var sessionIDs []string
+	if len(bindings) > 0 && (f.usage != nil || readMetadata) {
+		sessionIDs = make([]string, 0, len(bindings))
 		for _, binding := range bindings {
 			sessionIDs = append(sessionIDs, binding.SessionID)
 		}
-		if usage, err := f.usage.SessionUsageForSessions(platform, sessionIDs); err != nil {
-			log.Printf("查询会话用量聚合失败: platform=%s err=%v", platform, err)
+	}
+	// 用量与展示信息读取失败时，仍返回会话绑定与已成功读取的信息。
+	var usageBySession map[string]observabilitydomain.SessionUsage
+	if f.usage != nil && len(sessionIDs) > 0 {
+		usage, usageErr := f.usage.SessionUsageForSessions(platform, sessionIDs)
+		if usageErr != nil {
+			log.Printf("查询会话用量聚合失败: platform=%s err=%v", platform, usageErr)
 		} else {
 			usageBySession = usage
 		}
+	}
+	var metadataBySession map[string]sessiondomain.SessionMetadata
+	if readMetadata && len(sessionIDs) > 0 {
+		metadata, metadataErr := f.metadata.ReadClaudeSessionMetadataBatch(sessionIDs)
+		if metadataErr != nil {
+			log.Printf("读取 Claude 会话展示信息失败: %v", metadataErr)
+		}
+		metadataBySession = metadata
 	}
 	summaries := make([]SessionSummary, 0, len(bindings))
 	for _, binding := range bindings {
@@ -68,6 +91,7 @@ func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error
 		if models == nil {
 			models = []string{}
 		}
+		metadata := metadataBySession[binding.SessionID]
 		summaries = append(summaries, SessionSummary{
 			Platform:      binding.Platform,
 			SessionID:     binding.SessionID,
@@ -79,6 +103,9 @@ func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error
 			OutputTokens:  usage.OutputTokens,
 			TotalCost:     usage.TotalCost,
 			Models:        models,
+			Title:         metadata.Title,
+			ProjectName:   metadata.ProjectName,
+			GitBranch:     metadata.GitBranch,
 		})
 	}
 	return summaries, nil

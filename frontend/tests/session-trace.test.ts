@@ -91,12 +91,67 @@ beforeEach(() => {
     output_tokens: 40,
     total_cost: 0.04,
     models: ['older-model', 'newest-model'],
+    title: 'A readable Claude session title',
+    project_name: 'metadata-project',
+    git_branch: 'metadata-branch',
   }] : [])
   api.trace.mockReset().mockResolvedValue([newestLog, olderLog])
   api.unbind.mockReset().mockResolvedValue(undefined)
 })
 
 describe('session-management trace entry', () => {
+  it('renders Claude prompt metadata without models or a UUID copy control', async () => {
+    const router = await makeRouter('/sessions')
+    const wrapper = mount(SessionIndex, { global: { plugins: [router, i18n] } })
+    await flushPromises()
+
+    expect(wrapper.find('.sess-id').text()).toBe('A readable Claude session title')
+    expect(wrapper.find('.sess-sub').text()).toContain('metadata-project · metadata-branch')
+    expect(wrapper.find('.sess-sub').text()).not.toContain('newest-model')
+    expect(wrapper.find('.sess-sub').text()).not.toContain('older-model')
+    expect(wrapper.find('.sess-uuid').exists()).toBe(false)
+    expect(wrapper.find('.sess-search-icon').exists()).toBe(true)
+    expect(wrapper.find('.sess-search').attributes('placeholder')).toBe('Search sessions')
+    wrapper.unmount()
+  })
+
+  it('searches Claude title, project and branch metadata', async () => {
+    const router = await makeRouter('/sessions')
+    const wrapper = mount(SessionIndex, { global: { plugins: [router, i18n] } })
+    await flushPromises()
+    for (const keyword of ['readable Claude', 'metadata-project', 'metadata-branch']) {
+      await wrapper.find('.sess-search').setValue(keyword)
+      expect(wrapper.findAll('.sess-row')).toHaveLength(1)
+    }
+    await wrapper.find('.sess-search').setValue('not-in-any-session')
+    expect(wrapper.findAll('.sess-row')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('falls back to the full UUID when no Claude title is available', async () => {
+    api.list.mockImplementation(async (platform: string) => platform === 'claude' ? [{
+      platform,
+      session_id: rawSessionId,
+      provider_name: 'Provider',
+      last_success_at: newestLog.created_at,
+      created_at: olderLog.created_at,
+      requests: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      total_cost: 0,
+      models: [],
+      title: '',
+      project_name: '',
+      git_branch: '',
+    }] : [])
+    const router = await makeRouter('/sessions')
+    const wrapper = mount(SessionIndex, { global: { plugins: [router, i18n] } })
+    await flushPromises()
+    expect(wrapper.find('.sess-id').text()).toBe('claude-session-uuid')
+    expect(wrapper.find('.sess-uuid').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('navigates with the raw Claude session ID and no source request', async () => {
     const router = await makeRouter('/sessions')
     const wrapper = mount(SessionIndex, { global: { plugins: [router, i18n] } })

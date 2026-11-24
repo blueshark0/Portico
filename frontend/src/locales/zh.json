@@ -1005,7 +1005,7 @@
     "filters": {
       "all": "全部会话"
     },
-    "searchPlaceholder": "⌕ 搜索会话",
+    "searchPlaceholder": "搜索会话",
     "empty": "暂无活跃会话绑定",
     "dateUnknown": "时间未知",
     "justNow": "刚刚",

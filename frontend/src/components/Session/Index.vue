@@ -64,7 +64,7 @@ const visibleRows = computed(() => {
   const query = keyword.value.trim().toLowerCase()
   if (!query) return rows.value
   return rows.value.filter((row) =>
-    `${row.session_id} ${row.provider_name} ${row.platformLabel} ${(row.models ?? []).join(' ')}`
+    `${row.session_id} ${row.title ?? ''} ${row.project_name ?? ''} ${row.git_branch ?? ''} ${row.provider_name} ${row.platformLabel} ${(row.models ?? []).join(' ')}`
       .toLowerCase()
       .includes(query),
   )
@@ -91,12 +91,12 @@ const formatTime = (value: unknown) => {
   }).format(date)
 }
 
-const modelsLabel = (row: SessionRow) => {
-  const models = row.models ?? []
-  if (models.length === 0) return ''
-  if (models.length === 1) return models[0]
-  return `${models[0]} +${models.length - 1}`
-}
+const hasReadableTitle = (row: SessionRow) => Boolean(row.title?.trim())
+const sessionTitle = (row: SessionRow) => row.title?.trim() || displaySessionId(row.session_id)
+const sessionMetadata = (row: SessionRow) =>
+  [row.project_name?.trim(), row.git_branch?.trim(), row.platformLabel, row.provider_name]
+    .filter(Boolean)
+    .join(' · ')
 
 const usageLabel = (row: SessionRow) =>
   t('sessionsPage.usage', {
@@ -189,10 +189,12 @@ onUnmounted(() => {
         class="sess-row"
       >
         <div class="sess-main">
-          <span class="sess-id cs-mono" :title="displaySessionId(row.session_id)">{{ displaySessionId(row.session_id) }}</span>
-          <span class="sess-sub">
-            {{ row.platformLabel }} · {{ row.provider_name }}<template v-if="modelsLabel(row)"> · {{ modelsLabel(row) }}</template>
-          </span>
+          <span
+            class="sess-id"
+            :class="{ 'cs-mono': !hasReadableTitle(row) }"
+            :title="sessionTitle(row)"
+          >{{ sessionTitle(row) }}</span>
+          <span class="sess-sub" :title="sessionMetadata(row)">{{ sessionMetadata(row) }}</span>
           <span v-if="row.requests > 0" class="sess-usage">{{ usageLabel(row) }}</span>
           <span v-else class="sess-usage sess-usage--empty">{{ t('sessionsPage.noUsage') }}</span>
         </div>
@@ -271,15 +273,24 @@ onUnmounted(() => {
 }
 
 .sess-id {
+  display: block;
+  width: 100%;
+  min-width: 0;
   font-size: 13px;
   font-weight: 500;
   color: var(--cs-text);
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sess-sub {
+  display: block;
   font-size: 10px;
   color: var(--cs-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sess-usage {

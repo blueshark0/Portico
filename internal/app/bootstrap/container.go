@@ -119,7 +119,7 @@ func Initialize(appVersion string) (*Container, error) {
 		routingFacade:      facades.NewRoutingFacade(routingService),
 		accountUsageFacade: facades.NewAccountUsageFacade(accountUsageService),
 		syncFacade:         facades.NewConfigSyncFacade(configSyncService),
-		sessionFacade:      facades.NewSessionFacade(sessionService, obsQueries),
+		sessionFacade:      facades.NewSessionFacade(sessionService, obsQueries, sessioninfra.NewClaudeMetadataReader()),
 		obsFacade:          facades.NewObservabilityFacade(obsQueries),
 		appLogFacade:       facades.NewAppLogFacade(observabilityinfra.NewAppLogReader(appLogPath)),
 		proxyFacade:        facades.NewPlatformProxyFacade(platformProxyService),

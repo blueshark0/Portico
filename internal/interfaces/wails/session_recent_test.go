@@ -38,7 +38,7 @@ func TestRecentSessionsSkipUsageAndRespectVisibilityAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	usage := &sessionUsageSpy{}
-	facade := NewSessionFacade(sessionapp.NewService(repo), usage)
+	facade := NewSessionFacade(sessionapp.NewService(repo), usage, nil)
 	items, err := facade.ListRecent(5)
 	if err != nil || len(items) != 2 || usage.calls != 0 {
 		t.Fatalf("recent metadata: items=%+v usage_calls=%d err=%v", items, usage.calls, err)

@@ -373,6 +373,20 @@ export const mockRequestLogs: MockRequestLog[] = buildLogs()
 
 const dayKey = (createdAt: string) => createdAt.slice(0, 10)
 
+const mockClaudeSessionMetadata: Record<string, { title: string; project_name: string; git_branch: string }> = {
+  'a1f42c9e-session-01': {
+    title: '优化 Claude Code 会话管理标题，让会话列表更容易辨认',
+    project_name: 'Portico',
+    git_branch: 'main',
+  },
+  'b8d31107-session-02': {
+    title: '整理 MCP 网关诊断与工具列表，并检查连接失败时的错误提示、恢复路径以及上游 OAuth 授权状态',
+    project_name: 'Portico',
+    git_branch: 'ms/feat/figma-ui-redesign-main',
+  },
+  'c22019fa-session-03': { title: '', project_name: '', git_branch: '' },
+}
+
 export const mockSessions = (platform: string) => {
   const groups = new Map<string, MockRequestLog[]>()
   mockRequestLogs
@@ -394,6 +408,9 @@ export const mockSessions = (platform: string) => {
       output_tokens: logs.reduce((s, l) => s + l.output_tokens, 0),
       total_cost: Number(logs.reduce((s, l) => s + l.total_cost, 0).toFixed(6)),
       models: [...new Set(logs.map((l) => l.model))],
+      title: platform === 'claude' ? mockClaudeSessionMetadata[sessionId]?.title ?? '' : '',
+      project_name: platform === 'claude' ? mockClaudeSessionMetadata[sessionId]?.project_name ?? '' : '',
+      git_branch: platform === 'claude' ? mockClaudeSessionMetadata[sessionId]?.git_branch ?? '' : '',
     }))
     .sort((a, b) => (a.last_success_at < b.last_success_at ? 1 : -1))
 }
