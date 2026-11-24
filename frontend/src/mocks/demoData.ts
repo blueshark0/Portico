@@ -81,6 +81,40 @@ const now = new Date()
 const utcString = (d: Date) =>
   `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}T${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}:${String(d.getUTCSeconds()).padStart(2, '0')}.000Z`
 
+export const mockAccountUsageSnapshot = (variant: 'new' | 'old') => {
+  const fetchedAt = new Date()
+  const after = (milliseconds: number) => new Date(fetchedAt.getTime() + milliseconds).toISOString()
+  const fiveHourReset = after((2 * 60 + 13) * 60 * 1000)
+  if (variant === 'old') {
+    const weekReset = after((3 * 24 + 4) * 60 * 60 * 1000)
+    return {
+      fetchedAt: fetchedAt.toISOString(),
+      summaryMetricId: 'window_7d',
+      ratios: [
+        { id: 'window_5h', usedRatio: 0.468, resetAt: after(66 * 60 * 1000) },
+        { id: 'window_7d', usedRatio: 0.7215, resetAt: weekReset },
+      ],
+      counters: [],
+    }
+  }
+  const monthReset = after(12 * 24 * 60 * 60 * 1000)
+  return {
+    fetchedAt: fetchedAt.toISOString(),
+    summaryMetricId: 'window_5h',
+    ratios: [
+      { id: 'window_5h', usedRatio: 0.3225, resetAt: fiveHourReset },
+      { id: 'month_total', usedRatio: 0.614, resetAt: monthReset },
+      { id: 'month_code', usedRatio: 0.1875, resetAt: monthReset },
+    ],
+    counters: [
+      {
+        id: 'request_count', used: 760, remaining: 1240, limit: 2000,
+        unit: 'requests', windowDuration: 5, windowTimeUnit: 'HOUR', resetAt: fiveHourReset,
+      },
+    ],
+  }
+}
+
 export const mockProfiles: MockProfile[] = [
   {
     platform: 'claude',
@@ -89,7 +123,7 @@ export const mockProfiles: MockProfile[] = [
       {
         id: 1,
         name: 'Kimi Coding',
-        apiUrl: 'https://api.moonshot.cn/anthropic',
+        apiUrl: 'https://api.kimi.com/coding',
         apiKey: 'sk-mockKimiCodingKey9f2c71d8',
         apiKeys: [
           { id: 'mock-kimi-dev', value: 'sk-mockKimiCodingKey9f2c71d8', note: '日常开发' },
