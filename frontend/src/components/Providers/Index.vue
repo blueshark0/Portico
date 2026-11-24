@@ -17,6 +17,7 @@ import ProviderDeleteModal from './ProviderDeleteModal.vue'
 import ProviderCopyModal from './ProviderCopyModal.vue'
 import ProviderArchiveModal from './ProviderArchiveModal.vue'
 import MappingSchemeSwitchModal from '../ModelMapping/SwitchModal.vue'
+import ProviderAccountUsage from '../AccountUsage/ProviderAccountUsage.vue'
 import { mappingManagerPath } from '../../utils/modelMapping'
 
 const { t } = useI18n()
@@ -257,6 +258,9 @@ const manageMapping = (entry: DirectoryEntry | null) => {
         @select-mapping="directory.setActiveMappingScheme(selectedEntry, $event)"
         @manage-mapping="manageMapping(selectedEntry)"
       >
+        <template #account-usage>
+          <ProviderAccountUsage :entry="selectedEntry" />
+        </template>
         <template #actions>
           <button
             type="button"

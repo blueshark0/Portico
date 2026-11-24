@@ -4,6 +4,7 @@
 import { setTransport } from '@wailsio/runtime'
 import {
   mockAppLogEntries,
+  mockAccountUsageSnapshot,
   mockMcpInjection,
   mockMcpServers,
   mockMcpTools,
@@ -116,6 +117,27 @@ const mockMcpAuthorized = new Set<number>()
 
 // methodID → handler；未知 ID 返回 null（与真实运行时「方法存在但零值」行为接近）。
 const handlers: Record<number, (...args: any[]) => any> = {
+  // accountusagefacade：仅在显式点击查询/刷新时执行，不访问真实网络。
+  3666572371: async (platform: string, providerID: number) => {
+    const { provider } = mockProviderFor(platform, providerID)
+    let official = false
+    try {
+      const parsed = new URL(provider.apiUrl)
+      official = parsed.protocol === 'https:' && parsed.hostname === 'api.kimi.com'
+    } catch { /* 非官方演示配置不显示入口，也不会产生配额数据。 */ }
+    if (!official) return { errorCode: 'unsupported_provider' }
+    const keys = provider.apiKeys !== undefined
+      ? provider.apiKeys
+      : provider.apiKey ? [{ id: 'legacy', value: provider.apiKey, note: '' }] : []
+    const activeKey = keys.find((key) => key.id === provider.activeApiKeyId) ?? keys[0]
+    if (!activeKey?.value?.trim()) return { errorCode: 'no_api_key' }
+    await delay(650)
+    if (activeKey.id.includes('spare')) return { errorCode: 'network' }
+    return {
+      snapshot: mockAccountUsageSnapshot(activeKey.id.includes('team') ? 'old' : 'new'),
+    }
+  },
+
   // routingfacade
   3055782468: () => clone(mockPreferences),
   2684023907: (preferences: any) => {

@@ -35,19 +35,20 @@ const defaultSessionCleanupInterval = 5 * time.Minute
 const relayListenAddr = "127.0.0.1:18100"
 
 type Container struct {
-	logFile       io.WriteCloser
-	relayServer   *relayhttp.Server
-	cleanupRunner *sessionapp.CleanupRunner
-	routingFacade *facades.RoutingFacade
-	syncFacade    *facades.ConfigSyncFacade
-	sessionFacade *facades.SessionFacade
-	obsFacade     *facades.ObservabilityFacade
-	appLogFacade  *facades.AppLogFacade
-	proxyFacade   *facades.PlatformProxyFacade
-	mcpFacade     *facades.McpGatewayFacade
-	mcpAggregator *mcpgatewayapp.Aggregator
-	dockService   *dock.DockService
-	shutdownOnce  sync.Once
+	logFile            io.WriteCloser
+	relayServer        *relayhttp.Server
+	cleanupRunner      *sessionapp.CleanupRunner
+	routingFacade      *facades.RoutingFacade
+	accountUsageFacade *facades.AccountUsageFacade
+	syncFacade         *facades.ConfigSyncFacade
+	sessionFacade      *facades.SessionFacade
+	obsFacade          *facades.ObservabilityFacade
+	appLogFacade       *facades.AppLogFacade
+	proxyFacade        *facades.PlatformProxyFacade
+	mcpFacade          *facades.McpGatewayFacade
+	mcpAggregator      *mcpgatewayapp.Aggregator
+	dockService        *dock.DockService
+	shutdownOnce       sync.Once
 }
 
 func Initialize(appVersion string) (*Container, error) {
@@ -62,6 +63,10 @@ func Initialize(appVersion string) (*Container, error) {
 	sessionRepo := sessioninfra.NewSQLiteRepository("")
 	sessionService := sessionapp.NewService(sessionRepo)
 	routingService := routingapp.NewService(routinginfra.NewSQLiteStore())
+	accountUsageService := routingapp.NewAccountUsageService(
+		routingService,
+		routinginfra.NewKimiAccountUsageAdapter(),
+	)
 	// MCP 聚合网关需在 relay 之前构造，经 Options 注入并由 relay 挂载 /mcp。
 	mcpStore := mcpgatewayinfra.NewSQLiteStore()
 	// 上游 MCP 服务的 OAuth 回调落在 relay 上：端口固定，注册给授权服务器的
@@ -108,24 +113,26 @@ func Initialize(appVersion string) (*Container, error) {
 	obsQueries := observabilityinfra.NewSQLiteQueries()
 
 	return &Container{
-		logFile:       logFile,
-		relayServer:   relayServer,
-		cleanupRunner: sessionapp.NewCleanupRunner(sessionService, defaultSessionCleanupInterval),
-		routingFacade: facades.NewRoutingFacade(routingService),
-		syncFacade:    facades.NewConfigSyncFacade(configSyncService),
-		sessionFacade: facades.NewSessionFacade(sessionService, obsQueries),
-		obsFacade:     facades.NewObservabilityFacade(obsQueries),
-		appLogFacade:  facades.NewAppLogFacade(observabilityinfra.NewAppLogReader(appLogPath)),
-		proxyFacade:   facades.NewPlatformProxyFacade(platformProxyService),
-		mcpFacade:     facades.NewMcpGatewayFacade(mcpService, platformProxyService, "http://"+relayServer.Addr()+"/mcp"),
-		mcpAggregator: mcpAggregator,
-		dockService:   dock.New(),
+		logFile:            logFile,
+		relayServer:        relayServer,
+		cleanupRunner:      sessionapp.NewCleanupRunner(sessionService, defaultSessionCleanupInterval),
+		routingFacade:      facades.NewRoutingFacade(routingService),
+		accountUsageFacade: facades.NewAccountUsageFacade(accountUsageService),
+		syncFacade:         facades.NewConfigSyncFacade(configSyncService),
+		sessionFacade:      facades.NewSessionFacade(sessionService, obsQueries),
+		obsFacade:          facades.NewObservabilityFacade(obsQueries),
+		appLogFacade:       facades.NewAppLogFacade(observabilityinfra.NewAppLogReader(appLogPath)),
+		proxyFacade:        facades.NewPlatformProxyFacade(platformProxyService),
+		mcpFacade:          facades.NewMcpGatewayFacade(mcpService, platformProxyService, "http://"+relayServer.Addr()+"/mcp"),
+		mcpAggregator:      mcpAggregator,
+		dockService:        dock.New(),
 	}, nil
 }
 
 func (c *Container) ApplicationServices(extra ...application.Service) []application.Service {
 	services := []application.Service{
 		application.NewService(c.routingFacade),
+		application.NewService(c.accountUsageFacade),
 		application.NewService(c.syncFacade),
 		application.NewService(c.sessionFacade),
 		application.NewService(c.obsFacade),
