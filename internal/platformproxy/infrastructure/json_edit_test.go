@@ -102,3 +102,51 @@ func TestJSONFieldEditsRejectInvalidParentWithoutChangingInput(t *testing.T) {
 		t.Fatalf("失败不得修改原输入: %s", updated)
 	}
 }
+
+// sjson 往根对象追加新键时会丢掉根对象之后的空白。新增再删除必须能逐字节
+// 还原，所以这段空白（通常是结尾换行）要原样保留。
+func TestJSONFieldEditsKeepTrailingWhitespace(t *testing.T) {
+	bodies := map[string]string{
+		"紧凑":  `{"a":1}`,
+		"格式化": "{\n  \"a\": 1\n}",
+		"空对象": `{}`,
+	}
+	tails := map[string]string{"无": "", "LF": "\n", "CRLF": "\r\n", "多个空行": "\n\n"}
+	for bodyName, body := range bodies {
+		for tailName, tail := range tails {
+			t.Run(bodyName+"/"+tailName, func(t *testing.T) {
+				input := []byte(body + tail)
+				added, err := applyJSONFieldEdits(input, []jsonFieldEdit{{Path: "env.KEY", Raw: `"x"`, Present: true}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(added) == string(input) || !strings.HasSuffix(string(added), "}"+tail) ||
+					strings.HasSuffix(strings.TrimSuffix(string(added), tail), "\n") {
+					t.Fatalf("新增根级键后结尾空白应与原文一致: %q", added)
+				}
+				removed, err := applyJSONFieldEdits(added, []jsonFieldEdit{{Path: "env.KEY", Present: false}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				restored, err := pruneJSONContainers(removed, []string{"env"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(restored) != string(input) {
+					t.Fatalf("新增再删除应逐字节还原:\n got: %q\nwant: %q", restored, input)
+				}
+			})
+		}
+	}
+}
+
+func TestJSONFieldEditsWithoutChangeReturnInputUntouched(t *testing.T) {
+	input := []byte("{\n  \"env\": {\"KEY\": \"x\"}\n}\n")
+	updated, err := applyJSONFieldEdits(input, []jsonFieldEdit{{Path: "env.KEY", Raw: `"x"`, Present: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(updated) != string(input) {
+		t.Fatalf("没有实际改动时应原样返回: %q", updated)
+	}
+}
