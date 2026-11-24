@@ -54,6 +54,11 @@ const DefaultModelMappingSchemeName = "默认方案"
 type ModelMappingScheme struct {
 	Name    string            `json:"name"`
 	Mapping map[string]string `json:"mapping"`
+	// CopiedFrom* 记录跨供应商复制时的来源，仅用于界面展示；映射规则保存后
+	// 与来源方案完全独立，后续编辑不会同步回来源供应商。
+	CopiedFromProviderID   int    `json:"copiedFromProviderId,omitempty"`
+	CopiedFromProviderName string `json:"copiedFromProviderName,omitempty"`
+	CopiedFromSchemeName   string `json:"copiedFromSchemeName,omitempty"`
 }
 
 type ProviderAPIKey struct {

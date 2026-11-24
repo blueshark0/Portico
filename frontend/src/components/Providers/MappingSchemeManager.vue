@@ -4,6 +4,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Plus } from 'lucide-vue-next'
 import BaseModal from '../common/BaseModal.vue'
+import CopyFromProviderModal from '../ModelMapping/CopyFromProviderModal.vue'
 import RuleTable from '../ModelMapping/RuleTable.vue'
 import { providerTabs } from '../../constants/platforms'
 import {
@@ -30,6 +31,8 @@ const busy = ref(false)
 const loadError = ref('')
 const selectedName = ref('')
 const deleteTarget = ref('')
+const copyFromProviderOpen = ref(false)
+const actionNotice = ref('')
 let loadSerial = 0
 
 const platform = computed(() => String(route.params.platform ?? ''))
@@ -58,6 +61,7 @@ const load = async () => {
   const serial = ++loadSerial
   loading.value = true
   loadError.value = ''
+  actionNotice.value = ''
   try {
     const loaded = await fetchRouteProfile(platform.value)
     if (serial !== loadSerial) return
@@ -89,6 +93,7 @@ const activate = async (name: string) => {
   try {
     const saved = await setActiveModelMappingScheme(platform.value, providerID.value, name)
     applyProfile(saved)
+    actionNotice.value = t('modelMapping.activatedNotice', { name })
     showToast(t('modelMapping.activated', { name }))
   } catch (error) {
     showToast(getErrorMessage(error, t('modelMapping.switchFailedHint')), 'error')
@@ -103,6 +108,7 @@ const deactivate = async () => {
   try {
     const saved = await setActiveModelMappingScheme(platform.value, providerID.value, '')
     applyProfile(saved)
+    actionNotice.value = ''
     showToast(t('modelMapping.deactivated'))
   } catch (error) {
     showToast(getErrorMessage(error, t('modelMapping.switchFailedHint')), 'error')
@@ -119,6 +125,7 @@ const confirmDelete = async () => {
     const saved = await deleteModelMappingScheme(platform.value, providerID.value, name)
     deleteTarget.value = ''
     applyProfile(saved)
+    actionNotice.value = ''
     showToast(t('modelMapping.deleted'))
   } catch (error) {
     showToast(getErrorMessage(error, t('modelMapping.deleteFailed')), 'error')
@@ -134,6 +141,17 @@ const openCreate = () => {
 const openCopy = () => {
   if (!selectedScheme.value) return
   void router.push(mappingCreatePath(platform.value, providerID.value, selectedScheme.value.name))
+}
+
+const openCopyFromProvider = () => {
+  if (!busy.value) copyFromProviderOpen.value = true
+}
+
+const onCopiedFromProvider = (saved: RouteProfile, name: string) => {
+  applyProfile(saved)
+  selectedName.value = name
+  actionNotice.value = t('modelMapping.copySaved', { name })
+  showToast(actionNotice.value)
 }
 
 const openEdit = () => {
@@ -201,6 +219,9 @@ const schemeMeta = (name: string, count: number) => {
           <Plus :size="14" :stroke-width="2" />
           {{ t('modelMapping.newScheme') }}
         </button>
+        <button type="button" class="cs-btn" :disabled="busy" @click="openCopyFromProvider">
+          {{ t('modelMapping.copyFromProvider') }}
+        </button>
       </div>
 
       <div class="mapping-manager-grid">
@@ -246,6 +267,15 @@ const schemeMeta = (name: string, count: number) => {
             </div>
           </div>
 
+          <p
+            v-if="selectedScheme.copiedFromProviderName && selectedScheme.copiedFromSchemeName"
+            class="mapping-copy-provenance"
+          >
+            {{ t('modelMapping.copiedFrom', {
+              provider: selectedScheme.copiedFromProviderName,
+              scheme: selectedScheme.copiedFromSchemeName,
+            }) }}
+          </p>
           <RuleTable :rules="schemeMapping(selectedScheme)" />
           <p class="mapping-unmatched-hint">{{ t('modelMapping.unmatchedPreview') }}</p>
           <div v-if="selectedScheme.name !== activeName">
@@ -263,8 +293,17 @@ const schemeMeta = (name: string, count: number) => {
         </section>
       </div>
 
-      <p class="mapping-manager-foot">{{ t('modelMapping.previewHint') }}</p>
+      <p class="mapping-manager-foot">{{ actionNotice || t('modelMapping.previewHint') }}</p>
     </template>
+
+    <CopyFromProviderModal
+      :open="copyFromProviderOpen"
+      :platform="platform"
+      :target-provider="provider"
+      :providers="profile?.providers ?? []"
+      @close="copyFromProviderOpen = false"
+      @saved="onCopiedFromProvider"
+    />
 
     <BaseModal
       :open="!!deleteTarget"
@@ -447,6 +486,14 @@ const schemeMeta = (name: string, count: number) => {
 
 .mapping-delete-btn {
   color: var(--cs-danger);
+}
+
+.mapping-copy-provenance {
+  margin: -4px 0 0;
+  color: var(--cs-text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
 }
 
 .mapping-unmatched-hint,

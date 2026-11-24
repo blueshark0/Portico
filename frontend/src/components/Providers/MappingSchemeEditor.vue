@@ -49,11 +49,21 @@ const platformLabel = computed(() =>
 const isActive = computed(() =>
   !creating.value && !!originalName.value && provider.value?.activeModelMappingScheme === originalName.value,
 )
+const editingCopiedFrom = computed(() => {
+  if (creating.value) return ''
+  return schemesOf(provider.value).find((scheme) => scheme.name === sourceName.value)?.copiedFromProviderName ?? ''
+})
 const pageTitle = computed(() =>
   creating.value ? t('modelMapping.createTitle') : t('modelMapping.editTitle'),
 )
 const pageSubtitle = computed(() => {
   if (creating.value) return t('modelMapping.createHint')
+  if (editingCopiedFrom.value) {
+    return t('modelMapping.editCopiedSubtitle', {
+      name: originalName.value,
+      provider: editingCopiedFrom.value,
+    })
+  }
   if (isActive.value) return t('modelMapping.editActiveHint')
   return t('modelMapping.editInactiveHint', { name: originalName.value })
 })

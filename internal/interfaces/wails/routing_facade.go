@@ -33,6 +33,18 @@ func (f *RoutingFacade) SaveModelMappingScheme(
 	return f.service.SaveModelMappingScheme(context.Background(), platform, providerID, originalName, scheme, activate)
 }
 
+func (f *RoutingFacade) CopyModelMappingScheme(
+	platform string,
+	sourceProviderID int,
+	sourceSchemeName string,
+	targetProviderID int,
+	targetSchemeName string,
+) (routingdomain.RouteProfile, error) {
+	return f.service.CopyModelMappingScheme(
+		context.Background(), platform, sourceProviderID, sourceSchemeName, targetProviderID, targetSchemeName,
+	)
+}
+
 func (f *RoutingFacade) DeleteModelMappingScheme(platform string, providerID int, name string) (routingdomain.RouteProfile, error) {
 	return f.service.DeleteModelMappingScheme(context.Background(), platform, providerID, name)
 }

@@ -99,8 +99,17 @@ func (s *Service) SaveModelMappingScheme(
 			}
 		}
 		if index < 0 {
+			// 普通新建/同供应商复制不携带来源信息；跨供应商复制必须走
+			// CopyModelMappingScheme，由后端从当前 profile 写入可信来源。
+			scheme.CopiedFromProviderID = 0
+			scheme.CopiedFromProviderName = ""
+			scheme.CopiedFromSchemeName = ""
 			provider.ModelMappingSchemes = append(provider.ModelMappingSchemes, scheme)
 		} else {
+			original := provider.ModelMappingSchemes[index]
+			scheme.CopiedFromProviderID = original.CopiedFromProviderID
+			scheme.CopiedFromProviderName = original.CopiedFromProviderName
+			scheme.CopiedFromSchemeName = original.CopiedFromSchemeName
 			if strings.EqualFold(provider.ActiveModelMappingScheme, originalName) {
 				provider.ActiveModelMappingScheme = scheme.Name
 			}
@@ -109,6 +118,57 @@ func (s *Service) SaveModelMappingScheme(
 		if activate {
 			provider.ActiveModelMappingScheme = scheme.Name
 		}
+		return nil
+	})
+}
+
+// CopyModelMappingScheme 在同一客户端 profile 内跨供应商复制方案。
+// 来源与目标在一次 modelMappingMu 临界区内读取和保存，副本默认不启用，
+// 且只复制映射规则，不携带来源供应商的模型白名单、凭证或其他配置。
+func (s *Service) CopyModelMappingScheme(
+	ctx context.Context,
+	platform string,
+	sourceProviderID int,
+	sourceSchemeName string,
+	targetProviderID int,
+	targetSchemeName string,
+) (domain.RouteProfile, error) {
+	targetSchemeName = strings.TrimSpace(targetSchemeName)
+	if targetSchemeName == "" {
+		return domain.RouteProfile{}, fmt.Errorf("模型映射方案名称不能为空")
+	}
+	if sourceProviderID == targetProviderID {
+		return domain.RouteProfile{}, fmt.Errorf("跨供应商复制的来源和目标不能相同")
+	}
+
+	return s.mutateModelMappingProfile(ctx, platform, func(profile *domain.RouteProfile) error {
+		target := profile.FindProviderByID(targetProviderID)
+		if target == nil {
+			return fmt.Errorf("provider %d not found", targetProviderID)
+		}
+		source := profile.FindProviderByID(sourceProviderID)
+		if source == nil {
+			return fmt.Errorf("来源供应商不存在：%d", sourceProviderID)
+		}
+		if source.Archived {
+			return fmt.Errorf("不能从已归档供应商复制模型映射方案")
+		}
+		sourceIndex := findModelMappingScheme(source.ModelMappingSchemes, sourceSchemeName)
+		if sourceIndex < 0 {
+			return fmt.Errorf("模型映射方案不存在：%s", strings.TrimSpace(sourceSchemeName))
+		}
+		if findModelMappingScheme(target.ModelMappingSchemes, targetSchemeName) >= 0 {
+			return fmt.Errorf("模型映射方案名称重复：%s", targetSchemeName)
+		}
+
+		sourceScheme := source.ModelMappingSchemes[sourceIndex]
+		target.ModelMappingSchemes = append(target.ModelMappingSchemes, domain.ModelMappingScheme{
+			Name:                   targetSchemeName,
+			Mapping:                cloneStringMap(sourceScheme.Mapping),
+			CopiedFromProviderID:   source.ID,
+			CopiedFromProviderName: source.Name,
+			CopiedFromSchemeName:   sourceScheme.Name,
+		})
 		return nil
 	})
 }
@@ -164,6 +224,20 @@ func (s *Service) mutateModelMapping(
 	providerID int,
 	mutate func(*domain.Provider) error,
 ) (domain.RouteProfile, error) {
+	return s.mutateModelMappingProfile(ctx, platform, func(profile *domain.RouteProfile) error {
+		provider := profile.FindProviderByID(providerID)
+		if provider == nil {
+			return fmt.Errorf("provider %d not found", providerID)
+		}
+		return mutate(provider)
+	})
+}
+
+func (s *Service) mutateModelMappingProfile(
+	ctx context.Context,
+	platform string,
+	mutate func(*domain.RouteProfile) error,
+) (domain.RouteProfile, error) {
 	s.modelMappingMu.Lock()
 	defer s.modelMappingMu.Unlock()
 
@@ -175,11 +249,7 @@ func (s *Service) mutateModelMapping(
 	if err != nil {
 		return domain.RouteProfile{}, err
 	}
-	provider := profile.FindProviderByID(providerID)
-	if provider == nil {
-		return domain.RouteProfile{}, fmt.Errorf("provider %d not found", providerID)
-	}
-	if err := mutate(provider); err != nil {
+	if err := mutate(&profile); err != nil {
 		return domain.RouteProfile{}, err
 	}
 	return s.saveProfile(ctx, profile, true)

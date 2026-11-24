@@ -64,6 +64,7 @@ export const providerToForm = (provider: ProviderRecord): ProviderForm => {
       Object.entries(provider.modelMapping ?? {}).map(([key, value]) => [key, value ?? '']),
     ),
     modelMappingSchemes: (provider.modelMappingSchemes ?? []).map((scheme) => ({
+      ...scheme,
       name: scheme.name,
       mapping: Object.fromEntries(
         Object.entries(scheme.mapping ?? {}).map(([key, value]) => [key, value ?? '']),
@@ -99,6 +100,7 @@ export const formToProviderPatch = (form: ProviderForm) => {
     supportedModels: { ...(form.supportedModels ?? {}) },
     modelMapping: { ...(form.modelMapping ?? {}) },
     modelMappingSchemes: (form.modelMappingSchemes ?? []).map((scheme) => ({
+      ...scheme,
       name: scheme.name,
       mapping: { ...(scheme.mapping ?? {}) },
     })),

@@ -15,8 +15,15 @@ export type MockProvider = {
   position: number
   supportedModels?: Record<string, boolean>
   modelMapping?: Record<string, string>
-  modelMappingSchemes?: { name: string; mapping: Record<string, string> }[]
+  modelMappingSchemes?: {
+    name: string
+    mapping: Record<string, string>
+    copiedFromProviderId?: number
+    copiedFromProviderName?: string
+    copiedFromSchemeName?: string
+  }[]
   activeModelMappingScheme?: string
+  archived?: boolean
 }
 
 export type MockProfile = {
@@ -169,6 +176,19 @@ export const mockProfiles: MockProfile[] = [
           'claude-sonnet-4-5': true,
           'claude-opus-4-1': true,
         },
+        modelMappingSchemes: [
+          {
+            name: '深度推理',
+            mapping: {
+              'claude-sonnet-4-5': 'deepseek-reasoner',
+              'claude-opus-4-1': 'deepseek-reasoner',
+            },
+          },
+          {
+            name: '低延迟',
+            mapping: { 'claude-sonnet-4-5': 'deepseek-chat' },
+          },
+        ],
       },
       {
         id: 3,

@@ -164,7 +164,11 @@ const handlers: Record<number, (...args: any[]) => any> = {
       itemIndex !== index && item.name.toLowerCase() === scheme.name.trim().toLowerCase())) {
       throw new Error('duplicate mapping scheme name (demo)')
     }
-    const savedScheme = { name: scheme.name.trim(), mapping: clone(scheme.mapping ?? {}) }
+    const savedScheme = {
+      ...(index >= 0 ? provider.modelMappingSchemes[index] : {}),
+      name: scheme.name.trim(),
+      mapping: clone(scheme.mapping ?? {}),
+    }
     if (index < 0) provider.modelMappingSchemes.push(savedScheme)
     else {
       if (provider.activeModelMappingScheme?.toLowerCase() === originalName.toLowerCase()) {
@@ -174,6 +178,37 @@ const handlers: Record<number, (...args: any[]) => any> = {
     }
     if (activate) provider.activeModelMappingScheme = savedScheme.name
     syncMockActiveMapping(provider)
+    return clone(profile)
+  },
+  1345572490: (
+    platform: string,
+    sourceProviderID: number,
+    sourceSchemeName: string,
+    targetProviderID: number,
+    targetSchemeName: string,
+  ) => {
+    const trimmedName = targetSchemeName.trim()
+    if (!trimmedName) throw new Error('mapping scheme name required (demo)')
+    if (sourceProviderID === targetProviderID) throw new Error('source and target must differ (demo)')
+    const { profile, provider: target } = mockProviderFor(platform, targetProviderID)
+    const { provider: source } = mockProviderFor(platform, sourceProviderID)
+    if (source.archived) throw new Error('cannot copy from an archived provider (demo)')
+    const sourceScheme = source.modelMappingSchemes?.find(
+      (item) => item.name.toLowerCase() === sourceSchemeName.trim().toLowerCase(),
+    )
+    if (!sourceScheme) throw new Error('mapping scheme not found (demo)')
+    target.modelMappingSchemes ??= []
+    if (target.modelMappingSchemes.some((item) => item.name.toLowerCase() === trimmedName.toLowerCase())) {
+      throw new Error('duplicate mapping scheme name (demo)')
+    }
+    target.modelMappingSchemes.push({
+      name: trimmedName,
+      mapping: clone(sourceScheme.mapping),
+      copiedFromProviderId: source.id,
+      copiedFromProviderName: source.name,
+      copiedFromSchemeName: sourceScheme.name,
+    })
+    syncMockActiveMapping(target)
     return clone(profile)
   },
   2625227036: (platform: string, providerID: number, name: string) => {

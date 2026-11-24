@@ -1,4 +1,5 @@
 import {
+  CopyModelMappingScheme,
   DeleteModelMappingScheme,
   GetAppPreferences,
   GetProfile,
@@ -33,6 +34,22 @@ export const saveModelMappingScheme = async (
   activate: boolean,
 ): Promise<RouteProfile> => {
   return SaveModelMappingScheme(platform, providerID, originalName, scheme, activate)
+}
+
+export const copyModelMappingScheme = async (
+  platform: string,
+  sourceProviderID: number,
+  sourceSchemeName: string,
+  targetProviderID: number,
+  targetSchemeName: string,
+): Promise<RouteProfile> => {
+  return CopyModelMappingScheme(
+    platform,
+    sourceProviderID,
+    sourceSchemeName,
+    targetProviderID,
+    targetSchemeName,
+  )
 }
 
 export const deleteModelMappingScheme = async (

@@ -154,7 +154,8 @@ func TestSQLiteStoreSaveProfilePersistsModelMappingSchemes(t *testing.T) {
 		Providers: []domain.Provider{{
 			ID: 1, Name: "alpha", APIURL: "https://alpha.example", Position: 1,
 			ModelMappingSchemes: []domain.ModelMappingScheme{
-				{Name: "Daily", Mapping: map[string]string{"claude-*": "vendor/claude-*"}},
+				{Name: "Daily", Mapping: map[string]string{"claude-*": "vendor/claude-*"},
+					CopiedFromProviderID: 2, CopiedFromProviderName: "backup", CopiedFromSchemeName: "Source Daily"},
 				{Name: "Deep", Mapping: map[string]string{"claude-sonnet-4-5": "vendor/opus"}},
 			},
 			ActiveModelMappingScheme: "Deep",
@@ -180,6 +181,11 @@ func TestSQLiteStoreSaveProfilePersistsModelMappingSchemes(t *testing.T) {
 	provider := loaded.Providers[0]
 	if provider.ActiveModelMappingScheme != "" || len(provider.ModelMapping) != 0 || len(provider.ModelMappingSchemes) != 2 {
 		t.Fatalf("deactivated scheme persistence failed: %+v", provider)
+	}
+	if provider.ModelMappingSchemes[0].CopiedFromProviderID != 2 ||
+		provider.ModelMappingSchemes[0].CopiedFromProviderName != "backup" ||
+		provider.ModelMappingSchemes[0].CopiedFromSchemeName != "Source Daily" {
+		t.Fatalf("copy provenance did not survive SQLite round trip: %+v", provider.ModelMappingSchemes[0])
 	}
 }
 

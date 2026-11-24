@@ -223,6 +223,103 @@ func TestServiceModelMappingSchemeLifecycle(t *testing.T) {
 	}
 }
 
+func TestServiceCopyModelMappingSchemeAcrossProviders(t *testing.T) {
+	repo := &routingRepoStub{
+		profiles: map[kernel.Platform]domain.RouteProfile{
+			kernel.PlatformClaude: {
+				Platform: kernel.PlatformClaude,
+				Providers: []domain.Provider{
+					{ID: 1, Name: "target", Position: 1, ModelMappingSchemes: []domain.ModelMappingScheme{
+						{Name: "Current", Mapping: map[string]string{"claude-haiku-*": "target/haiku-*"}},
+					}, ActiveModelMappingScheme: "Current"},
+					{ID: 2, Name: "backup", Position: 2, ModelMappingSchemes: []domain.ModelMappingScheme{
+						{Name: "Deep", Mapping: map[string]string{
+							"claude-sonnet-4-5": "backup/opus",
+							"claude-*":          "backup/*",
+						}},
+					}},
+				},
+			},
+		},
+	}
+	service := NewService(repo)
+	ctx := context.Background()
+
+	saved, err := service.CopyModelMappingScheme(ctx, "claude", 2, "Deep", 1, " Deep Copy ")
+	if err != nil {
+		t.Fatalf("copy across providers: %v", err)
+	}
+	target := saved.FindProviderByID(1)
+	source := saved.FindProviderByID(2)
+	if target == nil || source == nil || len(target.ModelMappingSchemes) != 2 {
+		t.Fatalf("unexpected copied profile: %+v", saved)
+	}
+	copied := target.ModelMappingSchemes[1]
+	if copied.Name != "Deep Copy" || copied.Mapping["claude-sonnet-4-5"] != "backup/opus" ||
+		copied.Mapping["claude-*"] != "backup/*" {
+		t.Fatalf("copy did not preserve trimmed name and rules: %+v", copied)
+	}
+	if copied.CopiedFromProviderID != 2 || copied.CopiedFromProviderName != "backup" ||
+		copied.CopiedFromSchemeName != "Deep" {
+		t.Fatalf("copy provenance not recorded: %+v", copied)
+	}
+	if target.ActiveModelMappingScheme != "Current" || target.ModelMapping["claude-haiku-*"] != "target/haiku-*" {
+		t.Fatalf("copy must not change the active target scheme: %+v", target)
+	}
+
+	// 副本和缓存都不能与来源方案共享规则 map。
+	copied.Mapping["claude-*"] = "mutated/*"
+	if got := source.ModelMappingSchemes[0].Mapping["claude-*"]; got != "backup/*" {
+		t.Fatalf("source mapping mutated through copy: %q", got)
+	}
+	cached, err := service.GetProfile(ctx, "claude")
+	if err != nil {
+		t.Fatalf("get cached profile: %v", err)
+	}
+	if got := cached.FindProviderByID(1).ModelMappingSchemes[1].Mapping["claude-*"]; got != "backup/*" {
+		t.Fatalf("cached copy mutated through returned profile: %q", got)
+	}
+
+	// 后续编辑只改副本，并保留最初来源信息。
+	saved, err = service.SaveModelMappingScheme(ctx, "claude", 1, "Deep Copy", domain.ModelMappingScheme{
+		Name: "Renamed Copy", Mapping: map[string]string{"claude-opus-*": "target/opus-*"},
+	}, false)
+	if err != nil {
+		t.Fatalf("edit copied scheme: %v", err)
+	}
+	edited := saved.FindProviderByID(1).ModelMappingSchemes[1]
+	if edited.CopiedFromProviderID != 2 || edited.CopiedFromProviderName != "backup" ||
+		edited.CopiedFromSchemeName != "Deep" || edited.Mapping["claude-opus-*"] != "target/opus-*" {
+		t.Fatalf("editing copy lost provenance or saved wrong rules: %+v", edited)
+	}
+
+	before := repo.saveProfileCalls
+	for _, test := range []struct {
+		name             string
+		sourceProviderID int
+		sourceScheme     string
+		targetProviderID int
+		targetScheme     string
+	}{
+		{name: "same provider", sourceProviderID: 2, sourceScheme: "Deep", targetProviderID: 2, targetScheme: "Copy"},
+		{name: "duplicate", sourceProviderID: 2, sourceScheme: "Deep", targetProviderID: 1, targetScheme: "current"},
+		{name: "missing source scheme", sourceProviderID: 2, sourceScheme: "Missing", targetProviderID: 1, targetScheme: "Copy"},
+		{name: "missing source provider", sourceProviderID: 99, sourceScheme: "Deep", targetProviderID: 1, targetScheme: "Copy"},
+		{name: "empty name", sourceProviderID: 2, sourceScheme: "Deep", targetProviderID: 1, targetScheme: " "},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := service.CopyModelMappingScheme(
+				ctx, "claude", test.sourceProviderID, test.sourceScheme, test.targetProviderID, test.targetScheme,
+			); err == nil {
+				t.Fatal("expected copy to fail")
+			}
+		})
+	}
+	if repo.saveProfileCalls != before {
+		t.Fatalf("failed copies must not persist changes: before=%d after=%d", before, repo.saveProfileCalls)
+	}
+}
+
 func TestServiceDefaultProviderSwitchPreservesPerProviderSchemes(t *testing.T) {
 	repo := &routingRepoStub{
 		profiles: map[kernel.Platform]domain.RouteProfile{
