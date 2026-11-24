@@ -184,7 +184,6 @@ Portico 还能把你的 MCP server 聚合成一个 Streamable HTTP 端点，让�
 | `app.db` | 供应商档案与 API key、偏好设置、WebDAV 设置、MCP server 及其 OAuth 令牌 |
 | `request_log.db` | 逐请求用量记录，保留 **30 天** |
 | `session.db` | 会话 → 供应商绑定 |
-| `hotkeys.db` | 快捷键设置 |
 | `platformproxy/<platform>.json` | 受管 CLI 配置字段的原值（`0600`） |
 | `app.log` | 滚动应用日志（10 MB、5 个备份、14 天） |
 | `sync-backups/` | 云端恢复前的本地快照 |
@@ -321,7 +320,6 @@ internal/
   platformproxy/                     精细化 CLI 配置修改、MCP 注入与恢复
   mcpgateway/                        上游连接池、工具注册表、聚合
   configsync/                        加密的 WebDAV 配置同步
-  hotkeys/                           快捷键存储
   shared/                            kernel 类型、存储、日志、后台 worker
 resources/model-pricing/             内置价格表与成本计算
 frontend/                            Vue 3 + TypeScript + Vite + Tailwind UI

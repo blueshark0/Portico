@@ -9,7 +9,6 @@ import (
 
 	configsyncapp "portico/internal/configsync/application"
 	configsyncinfra "portico/internal/configsync/infrastructure"
-	hotkeyinfra "portico/internal/hotkeys/infrastructure"
 	relayhttp "portico/internal/interfaces/http/relay"
 	facades "portico/internal/interfaces/wails"
 	mcpgatewayapp "portico/internal/mcpgateway/application"
@@ -39,7 +38,6 @@ type Container struct {
 	logFile            io.WriteCloser
 	relayServer        *relayhttp.Server
 	cleanupRunner      *sessionapp.CleanupRunner
-	hotkeyService      *facades.HotkeyFacade
 	routingFacade      *facades.RoutingFacade
 	accountUsageFacade *facades.AccountUsageFacade
 	syncFacade         *facades.ConfigSyncFacade
@@ -56,14 +54,6 @@ type Container struct {
 func Initialize(appVersion string) (*Container, error) {
 	logFile := logging.Setup()
 	if err := NewInitializer().Initialize(); err != nil {
-		if logFile != nil {
-			_ = logFile.Close()
-		}
-		return nil, err
-	}
-
-	hotkeyStore, err := hotkeyinfra.NewSQLiteStore()
-	if err != nil {
 		if logFile != nil {
 			_ = logFile.Close()
 		}
@@ -126,7 +116,6 @@ func Initialize(appVersion string) (*Container, error) {
 		logFile:            logFile,
 		relayServer:        relayServer,
 		cleanupRunner:      sessionapp.NewCleanupRunner(sessionService, defaultSessionCleanupInterval),
-		hotkeyService:      facades.NewHotkeyFacade(hotkeyStore),
 		routingFacade:      facades.NewRoutingFacade(routingService),
 		accountUsageFacade: facades.NewAccountUsageFacade(accountUsageService),
 		syncFacade:         facades.NewConfigSyncFacade(configSyncService),
@@ -142,7 +131,6 @@ func Initialize(appVersion string) (*Container, error) {
 
 func (c *Container) ApplicationServices(extra ...application.Service) []application.Service {
 	services := []application.Service{
-		application.NewService(c.hotkeyService),
 		application.NewService(c.routingFacade),
 		application.NewService(c.accountUsageFacade),
 		application.NewService(c.syncFacade),
@@ -189,9 +177,6 @@ func (c *Container) Shutdown() {
 		}
 		if c.cleanupRunner != nil {
 			c.cleanupRunner.Stop()
-		}
-		if c.hotkeyService != nil {
-			_ = c.hotkeyService.Close()
 		}
 		if err := storage.CloseConnections(); err != nil {
 			log.Printf("关闭数据库连接失败: %v", err)

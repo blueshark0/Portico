@@ -5,11 +5,7 @@ import (
 	"path/filepath"
 )
 
-const (
-	appDirName       = ".portico"
-	legacyHotkeyDir  = "SuiNest"
-	legacyHotkeyFile = "suidemo.db"
-)
+const appDirName = ".portico"
 
 func AppDataDir() (string, error) {
 	home, err := os.UserHomeDir()
@@ -25,12 +21,4 @@ func AppDataPath(name string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, name), nil
-}
-
-func LegacyHotkeyDBPath() (string, error) {
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(configDir, legacyHotkeyDir, legacyHotkeyFile), nil
 }

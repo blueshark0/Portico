@@ -92,7 +92,6 @@
   },
   "menus": {
     "general": "通用设置",
-    "shortcut": "快捷键",
     "about": "关于"
   },
   "components": {

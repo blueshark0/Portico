@@ -405,11 +405,6 @@ const handlers: Record<number, (...args: any[]) => any> = {
     const text = mockAppLogEntries.map((e) => `${e.time} ${e.level} ${e.message}`).join('\n').length
     return { entries: clone(entries), next_offset: text, file_size: text, reset: offset === 0, truncated: false }
   },
-
-  // hotkeyfacade（当前前端未消费，占位）
-  2003331397: () => [],
-  4236411700: () => [],
-  1765084196: () => null,
 }
 
 export const installMockTransport = () => {
