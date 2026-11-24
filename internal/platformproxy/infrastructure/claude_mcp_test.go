@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -189,16 +188,5 @@ func TestClaudeProxyToggleKeepsMcpEntry(t *testing.T) {
 	}
 	if ok, err := m.McpStatus(); err != nil || !ok {
 		t.Fatalf("代理开关不应影响 MCP 条目: %v, %v", ok, err)
-	}
-}
-
-func TestStripRedundantTableHeaders(t *testing.T) {
-	input := "[model_providers]\n[mcp_servers]\n[mcp_servers.portico]\nurl = \"x\"\n[other]\nkey = 1\n"
-	out := string(stripRedundantTableHeaders([]byte(input), "model_providers", "mcp_servers"))
-	if strings.Contains(out, "[model_providers]") || strings.Contains(out, "\n[mcp_servers]\n") {
-		t.Fatalf("冗余父表头未剔除: %q", out)
-	}
-	if !strings.Contains(out, "[mcp_servers.portico]") || !strings.Contains(out, "[other]") {
-		t.Fatalf("正常表头应保留: %q", out)
 	}
 }

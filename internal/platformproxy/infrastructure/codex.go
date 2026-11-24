@@ -453,21 +453,3 @@ type codexConfig struct {
 type codexProvider struct {
 	BaseURL string `toml:"base_url"`
 }
-
-// stripRedundantTableHeaders 剔除 go-toml v2 序列化嵌套 map 时多产生的
-// 空父表头（如裸的 [model_providers] / [mcp_servers] 行）。仅供 MCP 写入使用。
-func stripRedundantTableHeaders(data []byte, tables ...string) []byte {
-	redundant := make(map[string]bool, len(tables))
-	for _, table := range tables {
-		redundant["["+table+"]"] = true
-	}
-	lines := strings.Split(string(data), "\n")
-	result := make([]string, 0, len(lines))
-	for _, line := range lines {
-		if redundant[strings.TrimSpace(line)] {
-			continue
-		}
-		result = append(result, line)
-	}
-	return []byte(strings.Join(result, "\n"))
-}
