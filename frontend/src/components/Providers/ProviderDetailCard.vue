@@ -137,6 +137,8 @@ const copyApiKey = async (value: string) => {
       </button>
     </div>
 
+    <slot name="account-usage" />
+
     <template v-if="metaLabel || metaValue">
       <hr class="cs-divider" />
       <p class="prov-detail-label">{{ metaLabel }}</p>

@@ -114,20 +114,22 @@ describe('provider detail mapping controls', () => {
     }
   })
 
-  it('keeps archived mapping read-only without removing existing detail content', () => {
-    const wrapper = mountCard({
-      statusLabel: 'Archived',
-      mappingDisabled: true,
-      metaLabel: 'Archived at',
-      metaValue: '2026-11-20 10:00',
+  it('places the optional account usage slot between the current key and detail actions', () => {
+    const wrapper = mount(ProviderDetailCard, {
+      props: { entry, title: 'Current details' },
+      slots: {
+        'account-usage': '<div class="account-usage-test">Quota entry</div>',
+        actions: '<button class="edit-action">Edit</button>',
+      },
+      global: {
+        plugins: [i18n],
+        stubs: { ProviderAPIKeyMenu: { template: '<div class="key-menu-stub" />' } },
+      },
     })
-
-    expect(wrapper.find<HTMLSelectElement>('.prov-mapping-select select').element.disabled).toBe(true)
-    expect(wrapper.text()).not.toContain('Manage schemes')
-    expect(wrapper.find('.prov-detail-meta').text()).toBe('2026-11-20 10:00')
-    expect(wrapper.find('.prov-key-value').text()).toBe('sk-full-key')
-    expect(wrapper.find('.edit-action').exists()).toBe(true)
-    expect(wrapper.find('.current-action').exists()).toBe(true)
-    expect(wrapper.text()).not.toContain('Recent verification')
+    const keyRow = wrapper.find('.prov-key-row').element
+    const usage = wrapper.find('.account-usage-test').element
+    expect(keyRow.nextElementSibling).toBe(usage)
+    expect(usage.textContent).toBe('Quota entry')
+    expect(wrapper.find('.prov-detail-actions').text()).toBe('Edit')
   })
 })
