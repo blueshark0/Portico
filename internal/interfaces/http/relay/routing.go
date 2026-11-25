@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -209,7 +210,32 @@ func (s *Server) handleSuccessfulSession(kind, sessionID string, providerID kern
 		relayWarnf("绑定会话失败: %v", err)
 		return
 	}
+	// 写后校验：供应商可能在本次请求转发期间被删除或归档。退役通知只能解除通知时
+	// 已经落库的绑定，所以在写入之后再读一次当前配置。routing 先刷新配置缓存再发通知，
+	// 因此两者必有其一生效：通知晚于写入，就会查到这条绑定；早于写入，这里就会
+	// 读到退役后的配置。
+	if !s.providerStillRoutable(kind, providerID) {
+		relayWarnf("供应商在请求期间已退出路由，解除刚建立的绑定，session=%s provider=%s", sessionID, providerID)
+		s.clearInvalidSessionBinding(kind, sessionID)
+		return
+	}
 	s.recordCodexSessionVisibility(kind, sessionID, backgroundTask, generation)
+}
+
+// providerStillRoutable 判断供应商当前是否仍可被会话绑定（存在且未归档）。
+// 读不到配置时按可路由处理：宁可留下一条会在下次请求时被校验掉的绑定，
+// 也不因读取失败误删有效绑定。
+func (s *Server) providerStillRoutable(kind string, providerID kernel.ProviderID) bool {
+	if s.routingService == nil {
+		return true
+	}
+	profile, err := s.routingService.GetProfile(context.Background(), kind)
+	if err != nil {
+		relayWarnf("写后校验读取配置失败: %v", err)
+		return true
+	}
+	provider := profile.FindProviderByID(providerID)
+	return provider != nil && !provider.Archived
 }
 
 // recordSessionActivity 在已绑定请求转发前续期；即使上游随后失败，本次请求仍算会话活动。

@@ -46,9 +46,9 @@ func TestUnbindProvidersClearsOnlyRetiredProviders(t *testing.T) {
 	assertBinding(t, cache, repo, "codex", "s3", "pa")
 }
 
-// 供应商退役时仍在途的请求：转发前拿到的 generation 已经过期，随后写回的
-// 续期与绑定都必须被丢弃，不能把会话重新绑回已删除的供应商。
-func TestUnbindProvidersDropsInFlightWritesForRetiredProvider(t *testing.T) {
+// 已绑定会话在供应商退役时仍有在途请求：转发前拿到的 generation 已经过期，
+// 随后写回的续期与绑定都必须被丢弃，不能把会话重新绑回已删除的供应商。
+func TestUnbindProvidersDropsStaleWritesOfBoundSessions(t *testing.T) {
 	cache, service, repo := newRetirementTestCache(t)
 	bindForTest(t, cache, "claude", "s1", "pa")
 	provider, generation, err := cache.GetSessionProviderSnapshot("claude", "s1")
@@ -112,4 +112,27 @@ func TestCacheInvalidateProvidersAdvancesGenerationOnlyForMatches(t *testing.T) 
 	if got := cache.SessionGeneration("codex", "other"); got != before["codex:other"] {
 		t.Fatal("entry on another platform must not change")
 	}
+}
+
+// 续期按 60 秒节流落库，过期清理可能先删掉库里的行，而缓存条目仍在有效期内：
+// 这时只有缓存还指向退役的供应商，按库查询列不出它，必须按供应商让缓存失效。
+func TestUnbindProvidersInvalidatesCacheOnlyBindings(t *testing.T) {
+	cache, service, repo := newRetirementTestCache(t)
+	bindForTest(t, cache, "claude", "s1", "pa")
+	bindForTest(t, cache, "claude", "s2", "pb")
+	// 绕过 Service 直接删库，模拟过期清理先于缓存删掉了行。
+	if err := repo.UnbindSession("claude", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := cache.GetSessionProvider("claude", "s1"); got != "pa" {
+		t.Fatalf("precondition: cache should still hold pa, got %q", got)
+	}
+
+	if err := service.UnbindProviders("claude", []kernel.ProviderID{"pa"}); err != nil {
+		t.Fatalf("UnbindProviders: %v", err)
+	}
+	if got, _ := cache.GetSessionProvider("claude", "s1"); got != "" {
+		t.Fatalf("cache-only binding to a retired provider must be invalidated, got %q", got)
+	}
+	assertBinding(t, cache, repo, "claude", "s2", "pb")
 }

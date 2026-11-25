@@ -314,3 +314,60 @@ func (r *failingCodexRoutingRepo) GetProfile(ctx context.Context, platform kerne
 	}
 	return r.relayRoutingRepoStub.GetProfile(ctx, platform)
 }
+
+// 新会话的首个请求仍在途时，它的供应商被删除：退役通知发出时这条绑定还没落库，
+// 请求随后成功也不能把会话绑到已删除的供应商上。
+func TestInFlightFirstRequestDoesNotBindRetiredProvider(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(upstream.Close)
+
+	h := newIdentityHarness(t)
+	ctx := context.Background()
+	saved, err := h.routing.SaveProfile(ctx, routingdomain.RouteProfile{
+		Platform: kernel.PlatformClaude,
+		Providers: []routingdomain.Provider{
+			{Name: "doomed", APIURL: upstream.URL, APIKey: "key-doomed", Position: 1},
+			{Name: "survivor", APIURL: upstream.URL, APIKey: "key-survivor", Position: 2},
+		},
+	})
+	if err != nil {
+		t.Fatalf("save profile: %v", err)
+	}
+	doomedID, survivorID := saved.Providers[0].ID, saved.Providers[1].ID
+	saved.DefaultProviderID = &doomedID
+	if _, err := h.routing.SaveProfile(ctx, saved); err != nil {
+		t.Fatalf("set default: %v", err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.route(t, "fresh")
+	}()
+	<-entered
+
+	// 请求已按旧配置选中 doomed 并在途：删除 doomed，默认改为 survivor。
+	current, err := h.routing.GetProfile(ctx, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.Providers = current.Providers[1:]
+	current.DefaultProviderID = &survivorID
+	if _, err := h.routing.SaveProfile(ctx, current); err != nil {
+		t.Fatalf("delete provider: %v", err)
+	}
+	close(release)
+	<-done
+
+	if got := h.binding(t, "fresh"); got != "" {
+		t.Fatalf("session must not stay bound to the deleted provider, got %q", got)
+	}
+}

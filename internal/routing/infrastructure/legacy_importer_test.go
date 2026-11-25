@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"portico/internal/shared/kernel"
@@ -296,5 +297,29 @@ func TestLegacyImporterEnsureImported_NoLegacyFiles(t *testing.T) {
 	}
 	if !prefs.ShowHeatmap || !prefs.ShowHomeTitle {
 		t.Fatalf("expected default app preferences, got %+v", prefs)
+	}
+}
+
+// 同平台重名会让换算出的标识相同而互相覆盖：导入失败并保持"未导入"，而不是静默合并。
+func TestLegacyImporterEnsureImported_RejectsDuplicateNames(t *testing.T) {
+	store, _ := newLegacyImporterTestStore(t)
+	legacyDir := t.TempDir()
+	ctx := context.Background()
+	writeLegacyFixture(t, legacyDir, "claude-code.json", `{"providers": [
+		{"id": 1, "name": "Alpha", "apiUrl": "https://a.example", "apiKey": "sk-1", "position": 1},
+		{"id": 2, "name": "Alpha", "apiUrl": "https://b.example", "apiKey": "sk-2", "position": 2}
+	]}`)
+
+	err := NewLegacyImporterWithDir(store, legacyDir).EnsureImported(ctx)
+	if err == nil || !strings.Contains(err.Error(), "重名供应商") {
+		t.Fatalf("expected duplicate-name error, got %v", err)
+	}
+	imported, err := store.HasLegacyImport(ctx)
+	if err != nil || imported {
+		t.Fatalf("failed import must not be marked done: imported=%v err=%v", imported, err)
+	}
+	profile, err := store.GetProfile(ctx, kernel.PlatformClaude)
+	if err != nil || len(profile.Providers) != 0 {
+		t.Fatalf("nothing should be imported: %+v err=%v", profile.Providers, err)
 	}
 }

@@ -524,7 +524,8 @@ func TestServiceNotifiesRetiredProviders(t *testing.T) {
 		{name: "delete", mutate: func(p *domain.RouteProfile) { p.Providers = p.Providers[1:] }, want: "claude:p1"},
 		{name: "archive", mutate: func(p *domain.RouteProfile) { p.Providers[1].Archived = true }, want: "claude:p2"},
 		{name: "delete already archived", mutate: func(p *domain.RouteProfile) { p.Providers = p.Providers[:2] }, want: "claude:p3"},
-		{name: "rename keeps bindings", mutate: func(p *domain.RouteProfile) { p.Providers[0].APIURL = "https://changed" }, want: ""},
+		{name: "rename keeps bindings", mutate: func(p *domain.RouteProfile) { p.Providers[0].Name = "alpha renamed" }, want: ""},
+		{name: "config change keeps bindings", mutate: func(p *domain.RouteProfile) { p.Providers[0].APIURL = "https://changed" }, want: ""},
 		{name: "restore is not retirement", mutate: func(p *domain.RouteProfile) { p.Providers[2].Archived = false }, want: ""},
 	}
 	for _, tc := range cases {

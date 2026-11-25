@@ -136,8 +136,13 @@ func TestProviderDailyStatsGroupsByProviderID(t *testing.T) {
 	// ProviderDailyStats 统计的是真实时钟下的"今天"，日志就写在当前时刻。
 	db := setupRangeQueryTestDB(t)
 	now := time.Now()
-	for _, row := range []struct{ id, name string }{
+	alphaID := kernel.LegacyProviderID(kernel.PlatformClaude, "Alpha")
+	for _, row := range []struct {
+		id   any // nil 表示尚未回填标识的旧行
+		name string
+	}{
 		{"p-renamed", "old name"}, {"p-renamed", "new name"}, {"p-a", "same"}, {"p-b", "same"},
+		{nil, "Alpha"}, {nil, "Alpha"}, {alphaID.String(), "Alpha"}, {nil, "Beta"},
 	} {
 		if _, err := db.Exec(`INSERT INTO request_log(platform, provider, provider_id, model, http_code, input_tokens, output_tokens,
 			cache_create_tokens, cache_read_tokens, reasoning_tokens, is_fast, created_at)
@@ -154,7 +159,10 @@ func TestProviderDailyStatsGroupsByProviderID(t *testing.T) {
 	for _, stat := range stats {
 		requests[stat.ProviderID] = stat.TotalRequests
 	}
-	if len(stats) != 3 || requests["p-renamed"] != 2 || requests["p-a"] != 1 || requests["p-b"] != 1 {
+	// 回填前的旧行按回填后的标识归组：Alpha 的两条旧行与一条已回填的行合为一项，Beta 单独一项。
+	betaID := kernel.LegacyProviderID(kernel.PlatformClaude, "Beta")
+	if len(stats) != 5 || requests["p-renamed"] != 2 || requests["p-a"] != 1 || requests["p-b"] != 1 ||
+		requests[alphaID] != 3 || requests[betaID] != 1 {
 		t.Fatalf("unexpected grouping: %+v", stats)
 	}
 }

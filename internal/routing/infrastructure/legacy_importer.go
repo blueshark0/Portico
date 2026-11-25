@@ -73,7 +73,14 @@ func (i *LegacyImporter) EnsureImported(ctx context.Context) error {
 			Platform:  platform,
 			Providers: make([]domain.Provider, 0, len(legacyProviders)),
 		}
+		seenNames := make(map[string]struct{}, len(legacyProviders))
 		for idx, provider := range legacyProviders {
+			// 标识按 (平台, 名称) 换算，同平台重名会得到同一标识而互相覆盖；
+			// 旧版本在这里同样会因 UNIQUE(platform, name) 失败，这里明确报错而不是静默合并。
+			if _, dup := seenNames[provider.Name]; dup {
+				return fmt.Errorf("旧配置 %s 平台存在重名供应商 %q，请修正后重启", platform, provider.Name)
+			}
+			seenNames[provider.Name] = struct{}{}
 			position := provider.Position
 			if position <= 0 {
 				position = idx + 1

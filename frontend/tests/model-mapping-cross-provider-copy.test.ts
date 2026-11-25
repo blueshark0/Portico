@@ -161,3 +161,16 @@ describe('cross-provider model mapping copy', () => {
     })
   })
 })
+
+describe('copied-from provenance', () => {
+  // 来源按标识解析：来源供应商改名后显示新名称，来源已删除时回退到复制时的名称快照。
+  it('shows the source provider current name and falls back to the snapshot', async () => {
+    const { copiedFromProviderLabel } = await import('../src/utils/modelMapping')
+    const scheme = { name: 'Copy', mapping: {}, copiedFromProviderId: 'p2', copiedFromProviderName: 'Backup' }
+    const renamed = { platform: 'claude', defaultProviderId: null, providers: [provider(2, 'Backup Renamed')] } as unknown as RouteProfile
+    expect(copiedFromProviderLabel(renamed, scheme)).toBe('Backup Renamed')
+    const deleted = { platform: 'claude', defaultProviderId: null, providers: [provider(1, 'Target')] } as unknown as RouteProfile
+    expect(copiedFromProviderLabel(deleted, scheme)).toBe('Backup')
+    expect(copiedFromProviderLabel(renamed, { name: 'Plain', mapping: {} })).toBe('')
+  })
+})

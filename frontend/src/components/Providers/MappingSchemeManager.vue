@@ -16,6 +16,7 @@ import {
 import {
   mappingCreatePath,
   mappingEditPath,
+  copiedFromProviderLabel,
   schemeMapping,
   schemesOf,
 } from '../../utils/modelMapping'
@@ -268,11 +269,11 @@ const schemeMeta = (name: string, count: number) => {
           </div>
 
           <p
-            v-if="selectedScheme.copiedFromProviderName && selectedScheme.copiedFromSchemeName"
+            v-if="copiedFromProviderLabel(profile, selectedScheme) && selectedScheme.copiedFromSchemeName"
             class="mapping-copy-provenance"
           >
             {{ t('modelMapping.copiedFrom', {
-              provider: selectedScheme.copiedFromProviderName,
+              provider: copiedFromProviderLabel(profile, selectedScheme),
               scheme: selectedScheme.copiedFromSchemeName,
             }) }}
           </p>

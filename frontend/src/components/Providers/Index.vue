@@ -298,7 +298,7 @@ const manageMapping = (entry: DirectoryEntry | null) => {
     <MappingSchemeSwitchModal
       :open="mappingSwitchOpen && !!advancedTarget"
       :platform="advancedTarget?.platform ?? ''"
-      :provider-id="advancedTarget?.provider.id ?? 0"
+      :provider-id="advancedTarget?.provider.id ?? ''"
       :platform-label="advancedTarget?.platformLabel ?? ''"
       :provider-name="advancedTarget?.provider.name ?? ''"
       :return-label="t('common.close')"

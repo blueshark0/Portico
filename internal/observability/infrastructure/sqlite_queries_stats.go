@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"portico/internal/shared/kernel"
@@ -298,7 +299,8 @@ func (q *SQLiteQueries) ProviderDailyStats(platform string) ([]observabilitydoma
 		args = append(args, platform)
 	}
 
-	// 按标识分组；名称取组内任一快照（末列），展示时由 facade 换成当前名称。
+	// 按标识分组。末尾三列供 Go 侧处理尚未回填标识的旧行，并取名称快照
+	// （展示时由 facade 换成当前名称）；按名称多分出的组在 Go 侧按标识合并。
 	rows, err := db.Query(fmt.Sprintf(`SELECT COALESCE(provider_id, '') AS provider_id,
 		model,
 		COUNT(*) AS total_requests,
@@ -309,10 +311,12 @@ func (q *SQLiteQueries) ProviderDailyStats(platform string) ([]observabilitydoma
 		SUM(cache_create_tokens) AS cache_create_tokens,
 		SUM(cache_read_tokens) AS cache_read_tokens,
 		is_fast,
-		MAX(COALESCE(NULLIF(TRIM(provider), ''), '(unknown)')) AS provider
+		provider_id IS NULL AS pending,
+		COALESCE(platform, '') AS platform,
+		COALESCE(provider, '') AS provider
 		FROM request_log
 		WHERE created_at >= ? AND created_at < ?%s
-		GROUP BY provider_id, model, is_fast`, platformFilter), args...)
+		GROUP BY provider_id, platform, provider, model, is_fast`, platformFilter), args...)
 	if err != nil {
 		if isNoSuchTableErr(err) {
 			return []observabilitydomain.ProviderDailyStat{}, nil
@@ -323,18 +327,32 @@ func (q *SQLiteQueries) ProviderDailyStats(platform string) ([]observabilitydoma
 
 	statMap := map[string]*observabilitydomain.ProviderDailyStat{}
 	for rows.Next() {
-		var providerName string
-		row, ok, err := scanUsageAggRow(rows, true, &providerName)
+		var pending bool
+		var rowPlatform, rawName string
+		row, ok, err := scanUsageAggRow(rows, true, &pending, &rowPlatform, &rawName)
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
 			continue
 		}
-		stat := statMap[row.key]
+		providerID := kernel.ProviderID(row.key)
+		if pending {
+			// 尚未回填标识的旧行按回填将写入的同一换算归组，回填前后的统计结果一致。
+			providerID = ""
+			if rawName != "" {
+				providerID = kernel.LegacyProviderID(kernel.Platform(rowPlatform), rawName)
+			}
+		}
+		key := providerID.String()
+		stat := statMap[key]
 		if stat == nil {
-			stat = &observabilitydomain.ProviderDailyStat{ProviderID: kernel.ProviderID(row.key), Provider: providerName}
-			statMap[row.key] = stat
+			name := strings.TrimSpace(rawName)
+			if name == "" {
+				name = "(unknown)"
+			}
+			stat = &observabilitydomain.ProviderDailyStat{ProviderID: providerID, Provider: name}
+			statMap[key] = stat
 		}
 		stat.TotalRequests += row.totalRequests
 		stat.SuccessfulRequests += row.successfulReqs

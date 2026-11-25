@@ -392,8 +392,9 @@ func (s *Service) RegisterProviderLifecycleSink(sink ProviderLifecycleSink) {
 	s.lifecycleSinkMu.Unlock()
 }
 
-// notifyProvidersRetired 在新配置已落库、缓存已刷新之后调用：此时新请求已解析
-// 不到这些供应商，再解除绑定就不会被并发请求重新绑回去。
+// notifyProvidersRetired 在新配置已落库、缓存已刷新之后调用：此后开始的请求已解析
+// 不到这些供应商。通知发出时仍在途、尚未落库的新绑定由 relay 的写后校验负责：
+// 它在写入后重读这里刷新过的配置缓存，发现供应商已退役就自行解除。
 func (s *Service) notifyProvidersRetired(before, after domain.RouteProfile) {
 	retired := retiredProviderIDs(before, after)
 	if len(retired) == 0 {
