@@ -10,6 +10,7 @@ import {
   mockMcpTools,
   mockPreferences,
   mockProfiles,
+  mockProviderView,
   mockProxyStatus,
   mockRemoteSnapshotMeta,
   mockRequestLogs,
@@ -30,10 +31,17 @@ const inRange = (createdAt: string, rangeKey: string): boolean => {
   return key >= dayKey(cutoff.toISOString())
 }
 
+// 与后端一致：按供应商标识筛选，返回前把名称快照换成当前名称（已删除的保留快照）。
+const withCurrentProviderNames = (logs: typeof mockRequestLogs) =>
+  clone(logs).map((log) => {
+    const view = mockProviderView(log.platform, log.provider_id)
+    return view.provider_removed ? log : { ...log, provider: view.provider_name }
+  })
+
 const filterLogs = (
   logs: typeof mockRequestLogs,
   platform: string,
-  provider: string,
+  providerID: string,
   rangeKey: string,
   costTier: string,
   httpStatus: string,
@@ -41,7 +49,7 @@ const filterLogs = (
   logs.filter(
     (log) =>
       (!platform || log.platform === platform) &&
-      (!provider || log.provider === provider) &&
+      (!providerID || log.provider_id === providerID) &&
       inRange(log.created_at, rangeKey || 'last7days') &&
       (!costTier || costTier === 'all' || log.cost_tier === costTier) &&
       (!httpStatus ||
@@ -94,12 +102,15 @@ const seriesOf = (logs: typeof mockRequestLogs) => {
     })
 }
 
-const mockProviderFor = (platform: string, providerID: number) => {
+const mockProviderFor = (platform: string, providerID: string) => {
   const profile = mockProfiles.find((item) => item.platform === platform)
   const provider = profile?.providers.find((item) => item.id === providerID)
   if (!profile || !provider) throw new Error('provider not found (demo)')
   return { profile, provider }
 }
+
+const mockProviderID = () =>
+  globalThis.crypto?.randomUUID?.() ?? `demo-${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`
 
 const syncMockActiveMapping = (provider: any) => {
   provider.modelMappingSchemes ??= []
@@ -118,7 +129,7 @@ const mockMcpAuthorized = new Set<number>()
 // methodID → handler；未知 ID 返回 null（与真实运行时「方法存在但零值」行为接近）。
 const handlers: Record<number, (...args: any[]) => any> = {
   // accountusagefacade：仅在显式点击查询/刷新时执行，不访问真实网络。
-  3666572371: async (platform: string, providerID: number) => {
+  3666572371: async (platform: string, providerID: string) => {
     const { provider } = mockProviderFor(platform, providerID)
     let official = false
     try {
@@ -149,11 +160,16 @@ const handlers: Record<number, (...args: any[]) => any> = {
     return clone(profile ?? { platform, defaultProviderId: null, providers: [] })
   },
   1086826521: (profile: any) => {
-    const index = mockProfiles.findIndex((p) => p.platform === profile.platform)
-    if (index >= 0) mockProfiles[index] = clone(profile)
-    return clone(profile)
+    // 与后端 SaveProfile 一致：新建供应商提交空标识，由后端分配。
+    const saved = clone(profile)
+    for (const provider of saved.providers ?? []) {
+      if (!provider.id) provider.id = mockProviderID()
+    }
+    const index = mockProfiles.findIndex((p) => p.platform === saved.platform)
+    if (index >= 0) mockProfiles[index] = clone(saved)
+    return saved
   },
-  3025431918: (platform: string, providerID: number, originalName: string, scheme: any, activate: boolean) => {
+  3025431918: (platform: string, providerID: string, originalName: string, scheme: any, activate: boolean) => {
     const { profile, provider } = mockProviderFor(platform, providerID)
     provider.modelMappingSchemes ??= []
     const index = originalName
@@ -182,9 +198,9 @@ const handlers: Record<number, (...args: any[]) => any> = {
   },
   1345572490: (
     platform: string,
-    sourceProviderID: number,
+    sourceProviderID: string,
     sourceSchemeName: string,
-    targetProviderID: number,
+    targetProviderID: string,
     targetSchemeName: string,
   ) => {
     const trimmedName = targetSchemeName.trim()
@@ -211,7 +227,7 @@ const handlers: Record<number, (...args: any[]) => any> = {
     syncMockActiveMapping(target)
     return clone(profile)
   },
-  2625227036: (platform: string, providerID: number, name: string) => {
+  2625227036: (platform: string, providerID: string, name: string) => {
     const { profile, provider } = mockProviderFor(platform, providerID)
     const index = provider.modelMappingSchemes?.findIndex((item: any) => item.name === name) ?? -1
     if (index < 0) throw new Error('mapping scheme not found (demo)')
@@ -220,7 +236,7 @@ const handlers: Record<number, (...args: any[]) => any> = {
     syncMockActiveMapping(provider)
     return clone(profile)
   },
-  2640447551: (platform: string, providerID: number, name: string) => {
+  2640447551: (platform: string, providerID: string, name: string) => {
     const { profile, provider } = mockProviderFor(platform, providerID)
     if (name && !provider.modelMappingSchemes?.some((item: any) => item.name === name)) {
       throw new Error('mapping scheme not found (demo)')
@@ -238,31 +254,47 @@ const handlers: Record<number, (...args: any[]) => any> = {
   },
 
   // observabilityfacade
-  1692049370: (platform: string, provider: string, rangeKey: string, costTier: string, httpStatus: string, page: number, pageSize: number) => {
-    const filtered = filterLogs(mockRequestLogs, platform, provider, rangeKey || 'last7days', costTier, httpStatus)
+  1692049370: (platform: string, providerID: string, rangeKey: string, costTier: string, httpStatus: string, page: number, pageSize: number) => {
+    const filtered = filterLogs(mockRequestLogs, platform, providerID, rangeKey || 'last7days', costTier, httpStatus)
     const p = Math.max(1, page || 1)
     const size = pageSize || 200
-    return { items: clone(filtered.slice((p - 1) * size, p * size)), total: filtered.length, page: p, page_size: size }
+    return { items: withCurrentProviderNames(filtered.slice((p - 1) * size, p * size)), total: filtered.length, page: p, page_size: size }
   },
-  3036209520: (platform: string, provider: string, rangeKey: string, costTier: string, httpStatus: string) =>
-    clone(filterLogs(mockRequestLogs, platform, provider, rangeKey || 'last7days', costTier, httpStatus).slice(0, 5000)),
-  2012320427: (platform: string, provider: string, rangeKey: string, costTier: string, httpStatus: string) => ({
-    ...statsOf(filterLogs(mockRequestLogs, platform, provider, rangeKey || 'last7days', costTier, httpStatus)),
-    series: seriesOf(filterLogs(mockRequestLogs, platform, provider, rangeKey || 'last7days', costTier, httpStatus)),
+  3036209520: (platform: string, providerID: string, rangeKey: string, costTier: string, httpStatus: string) =>
+    withCurrentProviderNames(filterLogs(mockRequestLogs, platform, providerID, rangeKey || 'last7days', costTier, httpStatus).slice(0, 5000)),
+  2012320427: (platform: string, providerID: string, rangeKey: string, costTier: string, httpStatus: string) => ({
+    ...statsOf(filterLogs(mockRequestLogs, platform, providerID, rangeKey || 'last7days', costTier, httpStatus)),
+    series: seriesOf(filterLogs(mockRequestLogs, platform, providerID, rangeKey || 'last7days', costTier, httpStatus)),
   }),
   2260435430: (platform: string, sessionID: string) =>
-    clone(mockRequestLogs.filter((l) => l.platform === platform && l.session_id === sessionID)),
+    withCurrentProviderNames(mockRequestLogs.filter((l) => l.platform === platform && l.session_id === sessionID)),
   3709587354: (platform: string) => {
-    const names = new Set(mockRequestLogs.filter((l) => !platform || l.platform === platform).map((l) => l.provider))
-    return [...names]
+    const latest = new Map<string, (typeof mockRequestLogs)[number]>()
+    mockRequestLogs
+      .filter((l) => l.provider_id && (!platform || l.platform === platform))
+      .forEach((l) => {
+        const seen = latest.get(l.provider_id)
+        if (!seen || seen.created_at < l.created_at) latest.set(l.provider_id, l)
+      })
+    return [...latest.values()].map((log) => {
+      const view = mockProviderView(log.platform, log.provider_id)
+      return {
+        provider_id: log.provider_id,
+        platform: log.platform,
+        name: view.provider_removed ? log.provider : view.provider_name,
+        removed: view.provider_removed,
+      }
+    })
   },
   720220581: (platform: string) => {
-    const names = new Set(mockRequestLogs.filter((l) => !platform || l.platform === platform).map((l) => l.provider))
-    return [...names].map((name) => {
-      const logs = mockRequestLogs.filter((l) => l.provider === name && (!platform || l.platform === platform))
+    const ids = new Set(mockRequestLogs.filter((l) => !platform || l.platform === platform).map((l) => l.provider_id))
+    return [...ids].map((providerID) => {
+      const logs = mockRequestLogs.filter((l) => l.provider_id === providerID && (!platform || l.platform === platform))
       const okCount = logs.filter((l) => l.http_code < 400).length
+      const view = mockProviderView(logs[0].platform, providerID)
       return {
-        provider: name,
+        provider_id: providerID,
+        provider: view.provider_removed ? logs[0].provider : view.provider_name,
         total_requests: logs.length,
         successful_requests: okCount,
         failed_requests: logs.length - okCount,
@@ -300,8 +332,8 @@ const handlers: Record<number, (...args: any[]) => any> = {
     ['claude', 'codex', 'gemini'].flatMap((platform) => mockSessions(platform))
       .sort((a, b) => new Date(b.last_success_at).getTime() - new Date(a.last_success_at).getTime())
       .slice(0, Math.min(limit > 0 ? limit : 5, 50))
-      .map(({ platform, session_id, provider_name, last_success_at, created_at }) =>
-        ({ platform, session_id, provider_name, last_success_at, created_at })),
+      .map(({ platform, session_id, provider_id, provider_name, provider_removed, last_success_at, created_at }) =>
+        ({ platform, session_id, provider_id, provider_name, provider_removed, last_success_at, created_at })),
   ),
   2856418829: (platform: string) => clone(mockSessions(platform)),
   2191426179: (platform: string, sessionID: string) => {

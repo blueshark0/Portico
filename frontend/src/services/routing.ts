@@ -16,6 +16,9 @@ import type {
 } from '../../bindings/portico/internal/routing/domain/models'
 
 export type ProviderRecord = Provider
+// 供应商稳定标识（后端 kernel.ProviderID，UUID 文本）。由后端在首次保存时分配，
+// 新建供应商提交时为空字符串；一切关联都只认它，名称只用于展示。
+export type ProviderID = Provider['id']
 export type { AppPreferences, ModelMappingScheme, RouteProfile }
 
 export const fetchRouteProfile = async (platform: string): Promise<RouteProfile> => {
@@ -28,7 +31,7 @@ export const saveRouteProfile = async (profile: RouteProfile): Promise<RouteProf
 
 export const saveModelMappingScheme = async (
   platform: string,
-  providerID: number,
+  providerID: ProviderID,
   originalName: string,
   scheme: ModelMappingScheme,
   activate: boolean,
@@ -38,9 +41,9 @@ export const saveModelMappingScheme = async (
 
 export const copyModelMappingScheme = async (
   platform: string,
-  sourceProviderID: number,
+  sourceProviderID: ProviderID,
   sourceSchemeName: string,
-  targetProviderID: number,
+  targetProviderID: ProviderID,
   targetSchemeName: string,
 ): Promise<RouteProfile> => {
   return CopyModelMappingScheme(
@@ -54,7 +57,7 @@ export const copyModelMappingScheme = async (
 
 export const deleteModelMappingScheme = async (
   platform: string,
-  providerID: number,
+  providerID: ProviderID,
   name: string,
 ): Promise<RouteProfile> => {
   return DeleteModelMappingScheme(platform, providerID, name)
@@ -62,7 +65,7 @@ export const deleteModelMappingScheme = async (
 
 export const setActiveModelMappingScheme = async (
   platform: string,
-  providerID: number,
+  providerID: ProviderID,
   name: string,
 ): Promise<RouteProfile> => {
   return SetActiveModelMappingScheme(platform, providerID, name)

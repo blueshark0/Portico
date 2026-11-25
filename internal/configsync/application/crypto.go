@@ -48,7 +48,19 @@ func EncryptSnapshot(
 	if err != nil {
 		return nil, configsyncdomain.RemoteSnapshotMeta{}, err
 	}
+	return sealEnvelope(payload, configsyncdomain.SchemaVersion, passphrase, deviceName, appVersion, now)
+}
 
+// sealEnvelope 加密已序列化的快照并写出信封。schemaVersion 声明明文的格式版本，
+// 解密端据此选择解码器。
+func sealEnvelope(
+	payload []byte,
+	schemaVersion int,
+	passphrase string,
+	deviceName string,
+	appVersion string,
+	now time.Time,
+) ([]byte, configsyncdomain.RemoteSnapshotMeta, error) {
 	salt, err := randomBytes(saltSize)
 	if err != nil {
 		return nil, configsyncdomain.RemoteSnapshotMeta{}, err
@@ -74,7 +86,7 @@ func EncryptSnapshot(
 	updatedAt := now.UTC().Format(time.RFC3339)
 	ciphertext := aead.Seal(nil, nonce, payload, nil)
 	envelope := encryptedEnvelope{
-		SchemaVersion: configsyncdomain.SchemaVersion,
+		SchemaVersion: schemaVersion,
 		UpdatedAt:     updatedAt,
 		DeviceName:    deviceName,
 		AppVersion:    appVersion,
@@ -92,7 +104,7 @@ func EncryptSnapshot(
 		UpdatedAt:     updatedAt,
 		DeviceName:    deviceName,
 		AppVersion:    appVersion,
-		SchemaVersion: configsyncdomain.SchemaVersion,
+		SchemaVersion: schemaVersion,
 	}, nil
 }
 
@@ -100,6 +112,10 @@ func DecryptSnapshot(data []byte, passphrase string) (configsyncdomain.ConfigSna
 	envelope, err := decodeEnvelope(data)
 	if err != nil {
 		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, err
+	}
+	// 前向闸门：更高版本的格式本版本无法安全解读，直接拒绝，而不是按当前结构猜测着解码。
+	if envelope.SchemaVersion > configsyncdomain.SchemaVersion {
+		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, ErrSnapshotFromNewerVersion
 	}
 	if envelope.KDF != kdfName {
 		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, fmt.Errorf("暂不支持的加密算法")
@@ -137,7 +153,12 @@ func DecryptSnapshot(data []byte, passphrase string) (configsyncdomain.ConfigSna
 	}
 
 	var snapshot configsyncdomain.ConfigSnapshot
-	if err := json.Unmarshal(plaintext, &snapshot); err != nil {
+	if envelope.SchemaVersion == configsyncdomain.LegacySchemaVersionV1 {
+		snapshot, err = decodeSnapshotV1(plaintext)
+	} else {
+		err = json.Unmarshal(plaintext, &snapshot)
+	}
+	if err != nil {
 		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, fmt.Errorf("云端配置文件损坏")
 	}
 	meta := configsyncdomain.RemoteSnapshotMeta{

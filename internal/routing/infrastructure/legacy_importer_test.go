@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"portico/internal/shared/kernel"
@@ -93,20 +94,22 @@ func TestLegacyImporterEnsureImported_MigratesLegacyFiles(t *testing.T) {
 		t.Fatal("expected legacy import to be marked done")
 	}
 
-	// Claude 平台：两个 provider，默认供应商按名字 "Beta" 回填为其 ID。
+	// Claude 平台：两个 provider，标识按 (平台, 名称) 换算，默认供应商按名字 "Beta" 回填为其标识。
+	betaID := kernel.LegacyProviderID(kernel.PlatformClaude, "Beta")
+	alphaID := kernel.LegacyProviderID(kernel.PlatformClaude, "Alpha")
 	claude, err := store.GetProfile(ctx, kernel.PlatformClaude)
 	if err != nil {
 		t.Fatalf("GetProfile claude: %v", err)
 	}
-	if claude.DefaultProviderID == nil || *claude.DefaultProviderID != 2 {
-		t.Fatalf("expected default claude provider id 2 (Beta), got %v", claude.DefaultProviderID)
+	if claude.DefaultProviderID == nil || *claude.DefaultProviderID != betaID {
+		t.Fatalf("expected default claude provider %s (Beta), got %v", betaID, claude.DefaultProviderID)
 	}
 	if len(claude.Providers) != 2 {
 		t.Fatalf("expected 2 claude providers, got %d", len(claude.Providers))
 	}
 	// Beta 旧 position=0 → 兜底 idx+1=2；Normalize 后排在 Alpha(5) 之前并重排为 1。
 	beta := claude.Providers[0]
-	if beta.ID != 2 || beta.Name != "Beta" || beta.Position != 1 {
+	if beta.ID != betaID || beta.Name != "Beta" || beta.Position != 1 {
 		t.Fatalf("unexpected first claude provider: %+v", beta)
 	}
 	if beta.APIURL != "https://beta.example/api" || beta.APIKey != "sk-beta" {
@@ -116,7 +119,7 @@ func TestLegacyImporterEnsureImported_MigratesLegacyFiles(t *testing.T) {
 		t.Fatalf("expected Beta to have empty model config, got %+v", beta)
 	}
 	alpha := claude.Providers[1]
-	if alpha.ID != 1 || alpha.Name != "Alpha" || alpha.Position != 2 {
+	if alpha.ID != alphaID || alpha.Name != "Alpha" || alpha.Position != 2 {
 		t.Fatalf("unexpected second claude provider: %+v", alpha)
 	}
 	if alpha.APIURL != "https://alpha.example/api" || alpha.APIKey != "sk-alpha" ||
@@ -155,7 +158,7 @@ func TestLegacyImporterEnsureImported_MigratesLegacyFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetProfile codex: %v", err)
 	}
-	if len(codex.Providers) != 1 || codex.Providers[0].ID != 7 || codex.Providers[0].Name != "Gamma" {
+	if len(codex.Providers) != 1 || codex.Providers[0].ID != kernel.LegacyProviderID(kernel.PlatformCodex, "Gamma") || codex.Providers[0].Name != "Gamma" {
 		t.Fatalf("unexpected codex providers: %+v", codex.Providers)
 	}
 	if codex.DefaultProviderID != nil {
@@ -235,7 +238,7 @@ func TestLegacyImporterEnsureImported_SecondCallIsNoOp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetProfile claude: %v", err)
 	}
-	if len(claude.Providers) != 1 || claude.Providers[0].ID != 1 || claude.Providers[0].Name != "Alpha" {
+	if len(claude.Providers) != 1 || claude.Providers[0].ID != kernel.LegacyProviderID(kernel.PlatformClaude, "Alpha") || claude.Providers[0].Name != "Alpha" {
 		t.Fatalf("expected second call to keep first import untouched, got %+v", claude.Providers)
 	}
 
@@ -294,5 +297,29 @@ func TestLegacyImporterEnsureImported_NoLegacyFiles(t *testing.T) {
 	}
 	if !prefs.ShowHeatmap || !prefs.ShowHomeTitle {
 		t.Fatalf("expected default app preferences, got %+v", prefs)
+	}
+}
+
+// 同平台重名会让换算出的标识相同而互相覆盖：导入失败并保持"未导入"，而不是静默合并。
+func TestLegacyImporterEnsureImported_RejectsDuplicateNames(t *testing.T) {
+	store, _ := newLegacyImporterTestStore(t)
+	legacyDir := t.TempDir()
+	ctx := context.Background()
+	writeLegacyFixture(t, legacyDir, "claude-code.json", `{"providers": [
+		{"id": 1, "name": "Alpha", "apiUrl": "https://a.example", "apiKey": "sk-1", "position": 1},
+		{"id": 2, "name": "Alpha", "apiUrl": "https://b.example", "apiKey": "sk-2", "position": 2}
+	]}`)
+
+	err := NewLegacyImporterWithDir(store, legacyDir).EnsureImported(ctx)
+	if err == nil || !strings.Contains(err.Error(), "重名供应商") {
+		t.Fatalf("expected duplicate-name error, got %v", err)
+	}
+	imported, err := store.HasLegacyImport(ctx)
+	if err != nil || imported {
+		t.Fatalf("failed import must not be marked done: imported=%v err=%v", imported, err)
+	}
+	profile, err := store.GetProfile(ctx, kernel.PlatformClaude)
+	if err != nil || len(profile.Providers) != 0 {
+		t.Fatalf("nothing should be imported: %+v err=%v", profile.Providers, err)
 	}
 }

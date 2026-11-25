@@ -6,22 +6,23 @@ import (
 	"time"
 
 	sessionapp "portico/internal/sessions/application"
+	"portico/internal/shared/kernel"
 )
 
 type blockingSessionRepo struct {
 	sessionapp.Repository
 	mu        sync.Mutex
-	providers map[string]string
+	providers map[string]kernel.ProviderID
 	before    func(operation, sessionID string)
 }
 
-func (r *blockingSessionRepo) GetSessionProvider(_, id string) (string, error) {
+func (r *blockingSessionRepo) GetSessionProvider(_, id string) (kernel.ProviderID, error) {
 	r.before("read", id)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.providers[id], nil
 }
-func (r *blockingSessionRepo) BindSessionToProvider(_, id, provider string) error {
+func (r *blockingSessionRepo) BindSessionToProvider(_, id string, provider kernel.ProviderID) error {
 	r.before("bind", id)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -59,7 +60,7 @@ func TestCacheRepositoryIODoesNotBlockOtherSessions(t *testing.T) {
 			var once sync.Once
 			unblock := func() { once.Do(func() { close(release) }) }
 			defer unblock()
-			repo := &blockingSessionRepo{providers: map[string]string{"slow": "alpha", "cold": "beta"}, before: func(op, id string) {
+			repo := &blockingSessionRepo{providers: map[string]kernel.ProviderID{"slow": "alpha", "cold": "beta"}, before: func(op, id string) {
 				if op == operation && id == "slow" {
 					close(entered)
 					<-release
@@ -104,7 +105,7 @@ func TestCacheUnbindSerializesWithInFlightWrite(t *testing.T) {
 			var once sync.Once
 			unblock := func() { once.Do(func() { close(release) }) }
 			defer unblock()
-			repo := &blockingSessionRepo{providers: map[string]string{"s": "alpha"}, before: func(op, _ string) {
+			repo := &blockingSessionRepo{providers: map[string]kernel.ProviderID{"s": "alpha"}, before: func(op, _ string) {
 				if op == operation {
 					close(entered)
 					<-release
@@ -160,7 +161,7 @@ func TestCacheReadDoesNotPublishAfterInvalidation(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	defer once.Do(func() { close(release) })
-	repo := &blockingSessionRepo{providers: map[string]string{"s": "old"}, before: func(op, _ string) {
+	repo := &blockingSessionRepo{providers: map[string]kernel.ProviderID{"s": "old"}, before: func(op, _ string) {
 		if op == "read" {
 			close(entered)
 			<-release
@@ -168,7 +169,7 @@ func TestCacheReadDoesNotPublishAfterInvalidation(t *testing.T) {
 	}}
 	cache := NewCache(sessionapp.NewService(repo))
 	done := make(chan error, 1)
-	var provider string
+	var provider kernel.ProviderID
 	go func() { var err error; provider, _, err = cache.GetSessionProviderSnapshot("claude", "s"); done <- err }()
 	select {
 	case <-entered:

@@ -58,7 +58,7 @@ onMounted(async () => {
     filter.value = rawPlatform as ProviderTab
   }
   if (route.query.edit === '1' && rawPlatform) {
-    const providerID = Number(route.query.providerId)
+    const providerID = typeof route.query.providerId === 'string' ? route.query.providerId : ''
     const entry = directory.findEntry(`${rawPlatform}:${providerID}`)
     if (entry) {
       selectedKey.value = entryKey(entry)
@@ -298,7 +298,7 @@ const manageMapping = (entry: DirectoryEntry | null) => {
     <MappingSchemeSwitchModal
       :open="mappingSwitchOpen && !!advancedTarget"
       :platform="advancedTarget?.platform ?? ''"
-      :provider-id="advancedTarget?.provider.id ?? 0"
+      :provider-id="advancedTarget?.provider.id ?? ''"
       :platform-label="advancedTarget?.platformLabel ?? ''"
       :provider-name="advancedTarget?.provider.name ?? ''"
       :return-label="t('common.close')"

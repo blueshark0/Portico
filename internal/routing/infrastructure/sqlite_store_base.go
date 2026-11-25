@@ -9,9 +9,10 @@ import (
 )
 
 const (
-	legacyImportMetaKey           = "routing.legacy_imported"
-	mappingSchemesMigratedMetaKey = "routing.model_mapping_schemes_migrated"
-	apiKeysMigratedMetaKey        = "routing.api_keys_migrated"
+	legacyImportMetaKey             = "routing.legacy_imported"
+	mappingSchemesMigratedMetaKey   = "routing.model_mapping_schemes_migrated"
+	apiKeysMigratedMetaKey          = "routing.api_keys_migrated"
+	providerIdentityMigratedMetaKey = "routing.provider_identity_migrated"
 )
 
 type SQLiteStore struct {
@@ -35,32 +36,8 @@ func (s *SQLiteStore) EnsureSchema() error {
 		return err
 	}
 	statements := []string{
-		`CREATE TABLE IF NOT EXISTS route_profiles (
-				platform TEXT PRIMARY KEY,
-				default_provider_id INTEGER NULL,
-				updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-			)`,
-		`CREATE TABLE IF NOT EXISTS providers (
-				platform TEXT NOT NULL,
-				id INTEGER NOT NULL,
-				name TEXT NOT NULL,
-				api_url TEXT NOT NULL DEFAULT '',
-				api_key TEXT NOT NULL DEFAULT '',
-				api_keys_json TEXT NOT NULL DEFAULT '[]',
-				active_api_key_id TEXT NOT NULL DEFAULT '',
-				official_site TEXT NOT NULL DEFAULT '',
-				tint TEXT NOT NULL DEFAULT '',
-				accent TEXT NOT NULL DEFAULT '',
-				enabled INTEGER NOT NULL DEFAULT 0,
-				position INTEGER NOT NULL,
-				supported_models_json TEXT NOT NULL DEFAULT '{}',
-				model_mapping_json TEXT NOT NULL DEFAULT '{}',
-				model_mapping_schemes_json TEXT NOT NULL DEFAULT '[]',
-				active_model_mapping_scheme TEXT NOT NULL DEFAULT '',
-				request_body_replacements_json TEXT NOT NULL DEFAULT '[]',
-				PRIMARY KEY(platform, id),
-				UNIQUE(platform, name)
-			)`,
+		routeProfilesTableSQL("route_profiles"),
+		providersTableSQL("providers"),
 		`CREATE TABLE IF NOT EXISTS app_preferences (
 				id INTEGER PRIMARY KEY CHECK (id = 1),
 				show_heatmap INTEGER NOT NULL DEFAULT 1,
@@ -73,7 +50,7 @@ func (s *SQLiteStore) EnsureSchema() error {
 				key TEXT PRIMARY KEY,
 				value TEXT NOT NULL
 			)`,
-		`CREATE INDEX IF NOT EXISTS idx_providers_platform_position ON providers(platform, position ASC)`,
+		providersPositionIndexSQL,
 	}
 	for _, stmt := range statements {
 		if _, err := db.Exec(stmt); err != nil {
@@ -92,12 +69,66 @@ func (s *SQLiteStore) EnsureSchema() error {
 	if err := migrateModelMappingSchemes(db); err != nil {
 		return err
 	}
+	// 必须在补列与旧回填之后执行：重建表时按完整列集拷贝。
+	if err := migrateProviderIdentity(db); err != nil {
+		return fmt.Errorf("迁移供应商标识失败: %w", err)
+	}
 	if _, err := db.Exec(`INSERT INTO app_preferences (id, show_heatmap, show_home_title, proxy_enabled, proxy_url)
 			VALUES (1, 1, 1, 0, '')
 			ON CONFLICT(id) DO NOTHING`); err != nil {
 		return err
 	}
 	return nil
+}
+
+const providersPositionIndexSQL = `CREATE INDEX IF NOT EXISTS idx_providers_platform_position ON providers(platform, position ASC)`
+
+// providersTableSQL 是 providers 表的唯一定义，新建与标识迁移重建共用；
+// table 只能传编译期常量。id 是 kernel.ProviderID（UUID 文本），全局唯一：
+// UNIQUE(id) 让跨平台的重复标识在落库时直接失败。
+func providersTableSQL(table string) string {
+	return `CREATE TABLE IF NOT EXISTS ` + table + ` (
+			platform TEXT NOT NULL,
+			id TEXT NOT NULL,
+			name TEXT NOT NULL,
+			api_url TEXT NOT NULL DEFAULT '',
+			api_key TEXT NOT NULL DEFAULT '',
+			api_keys_json TEXT NOT NULL DEFAULT '[]',
+			active_api_key_id TEXT NOT NULL DEFAULT '',
+			official_site TEXT NOT NULL DEFAULT '',
+			tint TEXT NOT NULL DEFAULT '',
+			accent TEXT NOT NULL DEFAULT '',
+			enabled INTEGER NOT NULL DEFAULT 0,
+			position INTEGER NOT NULL,
+			supported_models_json TEXT NOT NULL DEFAULT '{}',
+			model_mapping_json TEXT NOT NULL DEFAULT '{}',
+			model_mapping_schemes_json TEXT NOT NULL DEFAULT '[]',
+			active_model_mapping_scheme TEXT NOT NULL DEFAULT '',
+			request_body_replacements_json TEXT NOT NULL DEFAULT '[]',
+			proxy_mode TEXT NOT NULL DEFAULT '',
+			proxy_url TEXT NOT NULL DEFAULT '',
+			insecure_skip_verify INTEGER NOT NULL DEFAULT 0,
+			archived INTEGER NOT NULL DEFAULT 0,
+			archived_at DATETIME NULL,
+			PRIMARY KEY(platform, id),
+			UNIQUE(id),
+			UNIQUE(platform, name)
+		)`
+}
+
+// providerDataColumns 是 providers 表除 platform/id 之外的全部列，供标识迁移按列名拷贝。
+var providerDataColumns = []string{
+	"name", "api_url", "api_key", "api_keys_json", "active_api_key_id", "official_site", "tint", "accent", "enabled",
+	"position", "supported_models_json", "model_mapping_json", "model_mapping_schemes_json", "active_model_mapping_scheme",
+	"request_body_replacements_json", "proxy_mode", "proxy_url", "insecure_skip_verify", "archived", "archived_at",
+}
+
+func routeProfilesTableSQL(table string) string {
+	return `CREATE TABLE IF NOT EXISTS ` + table + ` (
+			platform TEXT PRIMARY KEY,
+			default_provider_id TEXT NULL,
+			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`
 }
 
 func ensureAppPreferencesColumns(db *sql.DB) error {

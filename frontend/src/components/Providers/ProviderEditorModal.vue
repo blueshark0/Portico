@@ -6,13 +6,14 @@ import BaseInput from '../common/BaseInput.vue'
 import ProviderAPIKeysEditor from './ProviderAPIKeysEditor.vue'
 import { providerTabs } from '../../constants/platforms'
 import type { ProviderForm } from './useProviderDirectory'
+import type { ProviderID } from '../../services/routing'
 
 const props = defineProps<{
   state: {
     open: boolean
     editing: boolean
     platform: string
-    providerId: number
+    providerId: ProviderID
     form: ProviderForm
     errors: { name: string; apiUrl: string; proxyUrl: string; apiKeys: string }
     saving: boolean
@@ -41,11 +42,9 @@ const title = computed(() =>
         <label class="cs-label">{{ t('providersPage.editor.name') }}</label>
         <BaseInput
           v-model="state.form.name"
-          :disabled="state.editing"
           :placeholder="t('providersPage.editor.namePlaceholder')"
         />
         <p v-if="state.errors.name" class="cs-field-error">{{ state.errors.name }}</p>
-        <p v-else-if="state.editing" class="cs-field-hint">{{ t('providersPage.editor.nameLocked') }}</p>
       </div>
 
       <div v-if="!state.editing" class="pedit-field">

@@ -33,7 +33,7 @@ func migrateAPIKeys(db *sql.DB) error {
 	}
 	type legacyRow struct {
 		platform    string
-		providerID  int
+		providerID  string // 旧库为整数、新库为 UUID 文本，统一按文本读取
 		apiKey      string
 		apiKeysJSON string
 	}

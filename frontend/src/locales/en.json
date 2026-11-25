@@ -664,7 +664,6 @@
       "subtitle": "Keys are shown in plaintext locally; copy and edit freely",
       "name": "Profile name",
       "namePlaceholder": "e.g. Anthropic Official",
-      "nameLocked": "The name of an existing provider cannot be changed (stable identifier).",
       "platform": "Service type",
       "apiUrl": "API Base URL",
       "officialSite": "Official site (optional)",
@@ -887,6 +886,7 @@
       "pageSize": "Rows per page",
       "allPlatforms": "Client: all",
       "allProviders": "Provider: all",
+      "providerRemoved": "{name} (removed)",
       "allStatus": "Status: all",
       "successStatus": "Status: success",
       "failedStatus": "Status: failed",
@@ -1031,6 +1031,7 @@
     "unbind": "Unbind session",
     "usage": "{count} requests · ↑{input} ↓{output} · {cost}",
     "noUsage": "No usage recorded yet",
+    "providerRemoved": "Provider removed",
     "messages": {
       "unbound": "Unbound",
       "unbindFailed": "Unbind failed, please retry"

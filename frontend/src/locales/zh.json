@@ -664,7 +664,6 @@
       "subtitle": "本地 Key 明文展示；支持复制和编辑",
       "name": "配置名称",
       "namePlaceholder": "如 Anthropic Official",
-      "nameLocked": "已有供应商的名称不可修改（作为稳定标识）。",
       "platform": "服务类型",
       "apiUrl": "API Base URL",
       "officialSite": "官方站点（可选）",
@@ -887,6 +886,7 @@
       "pageSize": "每页条数",
       "allPlatforms": "客户端：全部",
       "allProviders": "供应商：全部",
+      "providerRemoved": "{name}（已删除）",
       "allStatus": "状态：全部",
       "successStatus": "状态：成功",
       "failedStatus": "状态：失败",
@@ -1031,6 +1031,7 @@
     "unbind": "解绑会话",
     "usage": "{count} 次请求 · ↑{input} ↓{output} · {cost}",
     "noUsage": "暂无用量记录",
+    "providerRemoved": "供应商已删除",
     "messages": {
       "unbound": "已解绑",
       "unbindFailed": "解绑失败，请重试"

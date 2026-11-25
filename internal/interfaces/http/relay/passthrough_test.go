@@ -69,10 +69,10 @@ func TestRouteToManualProviderPreservesUnknownBodyFieldsByteIdentical(t *testing
 		Headers:   map[string]string{"Accept": "application/json"},
 		Profile: routingdomain.RouteProfile{
 			Platform:          kernel.PlatformClaude,
-			DefaultProviderID: intPtr(1),
+			DefaultProviderID: idPtr("p1"),
 			// 无 ModelMapping / RequestBodyReplacements：body 不应经过任何改写。
 			Providers: []routingdomain.Provider{
-				{ID: 1, Name: "p", APIURL: upstream.URL, APIKey: "sk-provider", Position: 1},
+				{ID: "p1", Name: "p", APIURL: upstream.URL, APIKey: "sk-provider", Position: 1},
 			},
 		},
 		RequestMeta: RequestMeta{
@@ -138,9 +138,9 @@ func TestForwardRequestPassthroughSSEByteIdentical(t *testing.T) {
 		Headers:   map[string]string{"Accept": "text/event-stream"},
 		Profile: routingdomain.RouteProfile{
 			Platform:          kernel.PlatformClaude,
-			DefaultProviderID: intPtr(1),
+			DefaultProviderID: idPtr("p1"),
 			Providers: []routingdomain.Provider{
-				{ID: 1, Name: "p", APIURL: "https://provider.example", APIKey: "sk-provider", Position: 1},
+				{ID: "p1", Name: "p", APIURL: "https://provider.example", APIKey: "sk-provider", Position: 1},
 			},
 		},
 		RequestMeta: RequestMeta{
@@ -221,9 +221,9 @@ func TestForwardRequestForwardsCustomHeadersToUpstream(t *testing.T) {
 				Headers:   tt.headers,
 				Profile: routingdomain.RouteProfile{
 					Platform:          kernel.PlatformClaude,
-					DefaultProviderID: intPtr(1),
+					DefaultProviderID: idPtr("p1"),
 					Providers: []routingdomain.Provider{
-						{ID: 1, Name: "p", APIURL: "https://provider.example", APIKey: "sk-provider", Position: 1},
+						{ID: "p1", Name: "p", APIURL: "https://provider.example", APIKey: "sk-provider", Position: 1},
 					},
 				},
 				RequestMeta: RequestMeta{
@@ -276,9 +276,9 @@ func TestRelayEndToEndPassthroughThroughGinRouter(t *testing.T) {
 			profiles: map[kernel.Platform]routingdomain.RouteProfile{
 				kernel.PlatformClaude: {
 					Platform:          kernel.PlatformClaude,
-					DefaultProviderID: intPtr(1),
+					DefaultProviderID: idPtr("p1"),
 					Providers: []routingdomain.Provider{
-						{ID: 1, Name: "p", APIURL: upstream.URL, APIKey: "sk-provider", Position: 1},
+						{ID: "p1", Name: "p", APIURL: upstream.URL, APIKey: "sk-provider", Position: 1},
 					},
 				},
 			},
@@ -349,9 +349,9 @@ func TestForwardRequestPassthroughJSONResponsePreservesUnknownKeys(t *testing.T)
 		Headers:   map[string]string{"Accept": "application/json"},
 		Profile: routingdomain.RouteProfile{
 			Platform:          kernel.PlatformClaude,
-			DefaultProviderID: intPtr(1),
+			DefaultProviderID: idPtr("p1"),
 			Providers: []routingdomain.Provider{
-				{ID: 1, Name: "p", APIURL: "https://provider.example", APIKey: "sk-provider", Position: 1},
+				{ID: "p1", Name: "p", APIURL: "https://provider.example", APIKey: "sk-provider", Position: 1},
 			},
 		},
 		RequestMeta: RequestMeta{

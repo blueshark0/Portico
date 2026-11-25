@@ -63,6 +63,8 @@ func Initialize(appVersion string) (*Container, error) {
 	sessionRepo := sessioninfra.NewSQLiteRepository("")
 	sessionService := sessionapp.NewService(sessionRepo)
 	routingService := routingapp.NewService(routinginfra.NewSQLiteStore())
+	// 供应商被删除或归档并落库后（含 configsync 快照恢复），解除指向它们的会话绑定。
+	routingService.RegisterProviderLifecycleSink(sessionService)
 	accountUsageService := routingapp.NewAccountUsageService(
 		routingService,
 		routinginfra.NewKimiAccountUsageAdapter(),
@@ -119,8 +121,8 @@ func Initialize(appVersion string) (*Container, error) {
 		routingFacade:      facades.NewRoutingFacade(routingService),
 		accountUsageFacade: facades.NewAccountUsageFacade(accountUsageService),
 		syncFacade:         facades.NewConfigSyncFacade(configSyncService),
-		sessionFacade:      facades.NewSessionFacade(sessionService, obsQueries, sessioninfra.NewClaudeMetadataReader()),
-		obsFacade:          facades.NewObservabilityFacade(obsQueries),
+		sessionFacade:      facades.NewSessionFacade(sessionService, obsQueries, sessioninfra.NewClaudeMetadataReader(), routingService),
+		obsFacade:          facades.NewObservabilityFacade(obsQueries, routingService),
 		appLogFacade:       facades.NewAppLogFacade(observabilityinfra.NewAppLogReader(appLogPath)),
 		proxyFacade:        facades.NewPlatformProxyFacade(platformProxyService),
 		mcpFacade:          facades.NewMcpGatewayFacade(mcpService, platformProxyService, "http://"+relayServer.Addr()+"/mcp"),

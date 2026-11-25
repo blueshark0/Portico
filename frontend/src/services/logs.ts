@@ -8,15 +8,18 @@ import {
 } from '../../bindings/portico/internal/interfaces/wails/observabilityfacade'
 import type {
   HeatmapStat,
+  LogProviderOption,
   LogStats,
   LogStatsSeries,
   ProviderDailyStat,
   RequestLog,
   RequestLogPage,
 } from '../../bindings/portico/internal/observability/domain/models'
+import type { ProviderID } from './routing'
 
 export type {
   HeatmapStat,
+  LogProviderOption,
   LogStats,
   LogStatsSeries,
   ProviderDailyStat,
@@ -75,9 +78,10 @@ export const normalizeLogPageSize = (value?: number): LogPageSize => {
     : DEFAULT_LOG_PAGE_SIZE
 }
 
+// 供应商一律按稳定标识筛选；日志里的名称只是展示快照。
 type RequestLogQuery = {
   platform?: string
-  provider?: string
+  providerId?: ProviderID
   rangeKey?: LogRangeKey
   costTier?: LogCostTier
   httpStatus?: LogHttpStatus
@@ -87,33 +91,33 @@ type RequestLogQuery = {
 
 export const fetchRequestLogs = async (query: RequestLogQuery = {}): Promise<RequestLogPage> => {
   const platform = query.platform ?? ''
-  const provider = query.provider ?? ''
+  const providerId = query.providerId ?? ''
   const rangeKey = normalizeLogRangeKey(query.rangeKey)
   const costTier = normalizeLogCostTier(query.costTier)
   const httpStatus = normalizeLogHttpStatus(query.httpStatus)
   const page = Math.max(1, Math.floor(query.page ?? 1))
   const pageSize = normalizeLogPageSize(query.pageSize)
-  return ListRequestLogs(platform, provider, rangeKey, costTier, httpStatus, page, pageSize)
+  return ListRequestLogs(platform, providerId, rangeKey, costTier, httpStatus, page, pageSize)
 }
 
 // 导出当前筛选条件下的日志：后端一次查询取回，行数上限也由后端决定。
 export const fetchRequestLogsForExport = async (query: RequestLogQuery = {}): Promise<RequestLog[]> => {
   return ExportRequestLogs(
     query.platform ?? '',
-    query.provider ?? '',
+    query.providerId ?? '',
     normalizeLogRangeKey(query.rangeKey),
     normalizeLogCostTier(query.costTier),
     normalizeLogHttpStatus(query.httpStatus),
   )
 }
 
-export const fetchLogProviders = async (platform = ''): Promise<string[]> => {
+export const fetchLogProviders = async (platform = ''): Promise<LogProviderOption[]> => {
   return ListProviders(platform)
 }
 
 type LogStatsQuery = {
   platform?: string
-  provider?: string
+  providerId?: ProviderID
   rangeKey?: LogRangeKey
   costTier?: LogCostTier
   httpStatus?: LogHttpStatus
@@ -121,11 +125,11 @@ type LogStatsQuery = {
 
 export const fetchLogStats = async (query: LogStatsQuery = {}): Promise<LogStats> => {
   const platform = query.platform ?? ''
-  const provider = query.provider ?? ''
+  const providerId = query.providerId ?? ''
   const rangeKey = normalizeLogRangeKey(query.rangeKey)
   const costTier = normalizeLogCostTier(query.costTier)
   const httpStatus = normalizeLogHttpStatus(query.httpStatus)
-  return StatsSince(platform, provider, rangeKey, costTier, httpStatus)
+  return StatsSince(platform, providerId, rangeKey, costTier, httpStatus)
 }
 
 export const fetchProviderDailyStats = async (platform = ''): Promise<ProviderDailyStat[]> => {

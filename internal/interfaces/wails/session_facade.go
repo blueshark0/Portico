@@ -21,36 +21,87 @@ type SessionMetadataReader interface {
 	ReadClaudeSessionMetadataBatch(sessionIDs []string) (map[string]sessiondomain.SessionMetadata, error)
 }
 
+// sessionProvider 是会话绑定供应商的展示字段。removed 只在确认当前配置里
+// 没有这个标识时为 true；读取配置失败时名称为空、removed 为 false。
+type sessionProvider struct {
+	id      kernel.ProviderID
+	name    string
+	removed bool
+}
+
 // SessionSummary 是会话绑定 + 用量聚合的视图模型：前端用它把不可读的
 // 原始 session_id 换成请求数/tokens/费用/模型等可读字段。
+// ProviderName 是供应商的当前名称；ProviderRemoved 表示绑定的供应商已被删除。
 type SessionSummary struct {
-	Platform      string    `json:"platform"`
-	SessionID     string    `json:"session_id"`
-	ProviderName  string    `json:"provider_name"`
-	LastSuccessAt time.Time `json:"last_success_at"`
-	CreatedAt     time.Time `json:"created_at"`
-	Requests      int       `json:"requests"`
-	InputTokens   int       `json:"input_tokens"`
-	OutputTokens  int       `json:"output_tokens"`
-	TotalCost     float64   `json:"total_cost"`
-	Models        []string  `json:"models"`
-	Title         string    `json:"title"`
-	ProjectName   string    `json:"project_name"`
-	GitBranch     string    `json:"git_branch"`
+	Platform        string            `json:"platform"`
+	SessionID       string            `json:"session_id"`
+	ProviderID      kernel.ProviderID `json:"provider_id"`
+	ProviderName    string            `json:"provider_name"`
+	ProviderRemoved bool              `json:"provider_removed"`
+	LastSuccessAt   time.Time         `json:"last_success_at"`
+	CreatedAt       time.Time         `json:"created_at"`
+	Requests        int               `json:"requests"`
+	InputTokens     int               `json:"input_tokens"`
+	OutputTokens    int               `json:"output_tokens"`
+	TotalCost       float64           `json:"total_cost"`
+	Models          []string          `json:"models"`
+	Title           string            `json:"title"`
+	ProjectName     string            `json:"project_name"`
+	GitBranch       string            `json:"git_branch"`
+}
+
+// RecentSession 是首页最近会话的视图模型。
+type RecentSession struct {
+	Platform        string            `json:"platform"`
+	SessionID       string            `json:"session_id"`
+	ProviderID      kernel.ProviderID `json:"provider_id"`
+	ProviderName    string            `json:"provider_name"`
+	ProviderRemoved bool              `json:"provider_removed"`
+	LastSuccessAt   time.Time         `json:"last_success_at"`
+	CreatedAt       time.Time         `json:"created_at"`
 }
 
 type SessionFacade struct {
-	service  *sessionapp.Service
-	usage    SessionUsageQuerier
-	metadata SessionMetadataReader
+	service   *sessionapp.Service
+	usage     SessionUsageQuerier
+	metadata  SessionMetadataReader
+	providers ProviderDirectory
 }
 
-func NewSessionFacade(service *sessionapp.Service, usage SessionUsageQuerier, metadata SessionMetadataReader) *SessionFacade {
-	return &SessionFacade{service: service, usage: usage, metadata: metadata}
+func NewSessionFacade(
+	service *sessionapp.Service,
+	usage SessionUsageQuerier,
+	metadata SessionMetadataReader,
+	providers ProviderDirectory,
+) *SessionFacade {
+	return &SessionFacade{service: service, usage: usage, metadata: metadata, providers: providers}
 }
 
-func (f *SessionFacade) ListRecent(limit int) ([]sessiondomain.SessionBinding, error) {
-	return f.service.ListRecent(limit)
+func (f *SessionFacade) ListRecent(limit int) ([]RecentSession, error) {
+	bindings, err := f.service.ListRecent(limit)
+	if err != nil {
+		return nil, err
+	}
+	catalog := loadProviderCatalog(f.providers)
+	items := make([]RecentSession, 0, len(bindings))
+	for _, binding := range bindings {
+		provider := sessionProviderFrom(catalog, binding.Platform, binding.ProviderID)
+		items = append(items, RecentSession{
+			Platform:        binding.Platform,
+			SessionID:       binding.SessionID,
+			ProviderID:      provider.id,
+			ProviderName:    provider.name,
+			ProviderRemoved: provider.removed,
+			LastSuccessAt:   binding.LastSuccessAt,
+			CreatedAt:       binding.CreatedAt,
+		})
+	}
+	return items, nil
+}
+
+func sessionProviderFrom(catalog providerCatalog, platform string, id kernel.ProviderID) sessionProvider {
+	name, _, removed := catalog.resolve(platform, id)
+	return sessionProvider{id: id, name: name, removed: removed}
 }
 
 func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error) {
@@ -84,6 +135,7 @@ func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error
 		}
 		metadataBySession = metadata
 	}
+	catalog := loadProviderCatalog(f.providers, platform)
 	summaries := make([]SessionSummary, 0, len(bindings))
 	for _, binding := range bindings {
 		usage := usageBySession[binding.SessionID]
@@ -92,20 +144,23 @@ func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error
 			models = []string{}
 		}
 		metadata := metadataBySession[binding.SessionID]
+		provider := sessionProviderFrom(catalog, binding.Platform, binding.ProviderID)
 		summaries = append(summaries, SessionSummary{
-			Platform:      binding.Platform,
-			SessionID:     binding.SessionID,
-			ProviderName:  binding.ProviderName,
-			LastSuccessAt: binding.LastSuccessAt,
-			CreatedAt:     binding.CreatedAt,
-			Requests:      usage.Requests,
-			InputTokens:   usage.InputTokens,
-			OutputTokens:  usage.OutputTokens,
-			TotalCost:     usage.TotalCost,
-			Models:        models,
-			Title:         metadata.Title,
-			ProjectName:   metadata.ProjectName,
-			GitBranch:     metadata.GitBranch,
+			Platform:        binding.Platform,
+			SessionID:       binding.SessionID,
+			ProviderID:      provider.id,
+			ProviderName:    provider.name,
+			ProviderRemoved: provider.removed,
+			LastSuccessAt:   binding.LastSuccessAt,
+			CreatedAt:       binding.CreatedAt,
+			Requests:        usage.Requests,
+			InputTokens:     usage.InputTokens,
+			OutputTokens:    usage.OutputTokens,
+			TotalCost:       usage.TotalCost,
+			Models:          models,
+			Title:           metadata.Title,
+			ProjectName:     metadata.ProjectName,
+			GitBranch:       metadata.GitBranch,
 		})
 	}
 	return summaries, nil

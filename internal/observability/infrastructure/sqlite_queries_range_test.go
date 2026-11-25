@@ -3,6 +3,7 @@ package infrastructure
 import (
 	"database/sql"
 	"path/filepath"
+	"portico/internal/shared/kernel"
 	"portico/internal/shared/storage"
 	"testing"
 	"time"
@@ -51,7 +52,7 @@ func TestListRequestLogs_FiltersByNaturalDayRange(t *testing.T) {
 		t.Fatalf("expected 4 logs in last7days, got %d", got)
 	}
 
-	filteredLogs, err := queries.ListRequestLogs("claude", "alpha", "last3days", "all", "all", 1, 100)
+	filteredLogs, err := queries.ListRequestLogs("claude", testProviderID("alpha"), "last3days", "all", "all", 1, 100)
 	if err != nil {
 		t.Fatalf("ListRequestLogs filtered last3days: %v", err)
 	}
@@ -121,7 +122,7 @@ func TestListRequestLogs_FiltersByCostTier(t *testing.T) {
 	if err := backfillRequestLogCosts(db, queries.pricing); err != nil {
 		t.Fatalf("backfillRequestLogCosts: %v", err)
 	}
-	highLogs, err := queries.ListRequestLogs("claude", "alpha", "today", "high", "all", 1, 15)
+	highLogs, err := queries.ListRequestLogs("claude", testProviderID("alpha"), "today", "high", "all", 1, 15)
 	if err != nil {
 		t.Fatalf("ListRequestLogs high: %v", err)
 	}
@@ -135,7 +136,7 @@ func TestListRequestLogs_FiltersByCostTier(t *testing.T) {
 		t.Fatalf("expected cost_tier high, got %q", highLogs.Items[0].CostTier)
 	}
 
-	lowLogs, err := queries.ListRequestLogs("claude", "alpha", "today", "low", "all", 1, 15)
+	lowLogs, err := queries.ListRequestLogs("claude", testProviderID("alpha"), "today", "low", "all", 1, 15)
 	if err != nil {
 		t.Fatalf("ListRequestLogs low: %v", err)
 	}
@@ -143,7 +144,7 @@ func TestListRequestLogs_FiltersByCostTier(t *testing.T) {
 		t.Fatalf("expected one low-cost log, got total=%d items=%d", lowLogs.Total, len(lowLogs.Items))
 	}
 
-	highStats, err := queries.StatsSince("claude", "alpha", "today", "high", "all")
+	highStats, err := queries.StatsSince("claude", testProviderID("alpha"), "today", "high", "all")
 	if err != nil {
 		t.Fatalf("StatsSince high: %v", err)
 	}
@@ -163,7 +164,7 @@ func TestListRequestLogs_FiltersByHTTPStatus(t *testing.T) {
 
 	queries := newRangeTestQueriesWithPricing(t)
 
-	successLogs, err := queries.ListRequestLogs("claude", "alpha", "today", "all", "success", 1, 15)
+	successLogs, err := queries.ListRequestLogs("claude", testProviderID("alpha"), "today", "all", "success", 1, 15)
 	if err != nil {
 		t.Fatalf("ListRequestLogs success: %v", err)
 	}
@@ -172,7 +173,7 @@ func TestListRequestLogs_FiltersByHTTPStatus(t *testing.T) {
 	}
 
 	// 空串/非法值都按默认的 success 处理。
-	defaultLogs, err := queries.ListRequestLogs("claude", "alpha", "today", "all", "", 1, 15)
+	defaultLogs, err := queries.ListRequestLogs("claude", testProviderID("alpha"), "today", "all", "", 1, 15)
 	if err != nil {
 		t.Fatalf("ListRequestLogs default: %v", err)
 	}
@@ -180,7 +181,7 @@ func TestListRequestLogs_FiltersByHTTPStatus(t *testing.T) {
 		t.Fatalf("expected default filter to keep only 200 logs, got total=%d", defaultLogs.Total)
 	}
 
-	allLogs, err := queries.ListRequestLogs("claude", "alpha", "today", "all", "all", 1, 15)
+	allLogs, err := queries.ListRequestLogs("claude", testProviderID("alpha"), "today", "all", "all", 1, 15)
 	if err != nil {
 		t.Fatalf("ListRequestLogs all: %v", err)
 	}
@@ -188,7 +189,7 @@ func TestListRequestLogs_FiltersByHTTPStatus(t *testing.T) {
 		t.Fatalf("expected two logs with all filter, got total=%d items=%d", allLogs.Total, len(allLogs.Items))
 	}
 
-	failedLogs, err := queries.ListRequestLogs("claude", "alpha", "today", "all", "failed", 1, 15)
+	failedLogs, err := queries.ListRequestLogs("claude", testProviderID("alpha"), "today", "all", "failed", 1, 15)
 	if err != nil {
 		t.Fatalf("ListRequestLogs failed: %v", err)
 	}
@@ -196,14 +197,14 @@ func TestListRequestLogs_FiltersByHTTPStatus(t *testing.T) {
 		t.Fatalf("expected one failed log, got %+v", failedLogs)
 	}
 
-	successStats, err := queries.StatsSince("claude", "alpha", "today", "all", "success")
+	successStats, err := queries.StatsSince("claude", testProviderID("alpha"), "today", "all", "success")
 	if err != nil {
 		t.Fatalf("StatsSince success: %v", err)
 	}
 	if successStats.TotalRequests != 1 {
 		t.Fatalf("expected success stats total 1, got %d", successStats.TotalRequests)
 	}
-	allStats, err := queries.StatsSince("claude", "alpha", "today", "all", "all")
+	allStats, err := queries.StatsSince("claude", testProviderID("alpha"), "today", "all", "all")
 	if err != nil {
 		t.Fatalf("StatsSince all: %v", err)
 	}
@@ -223,7 +224,7 @@ func TestStatsSinceCountsCacheHitRequests(t *testing.T) {
 		t.Fatalf("seed cache read: %v", err)
 	}
 
-	stats, err := newRangeTestQueriesWithPricing(t).StatsSince("claude", "alpha", "today", "all", "all")
+	stats, err := newRangeTestQueriesWithPricing(t).StatsSince("claude", testProviderID("alpha"), "today", "all", "all")
 	if err != nil {
 		t.Fatalf("StatsSince: %v", err)
 	}
@@ -243,7 +244,7 @@ func TestListRequestLogs_FastCostDoublesBaseCost(t *testing.T) {
 	seedFastRequestLogWithUsage(t, db, createdAt.Add(time.Minute), "codex", "alpha", "gpt-5", 100, 50, 0)
 
 	queries := newRangeTestQueriesWithPricing(t)
-	page, err := queries.ListRequestLogs("codex", "alpha", "today", "all", "all", 1, 15)
+	page, err := queries.ListRequestLogs("codex", testProviderID("alpha"), "today", "all", "all", 1, 15)
 	if err != nil {
 		t.Fatalf("ListRequestLogs: %v", err)
 	}
@@ -266,7 +267,7 @@ func TestListRequestLogs_FastCostDoublesBaseCost(t *testing.T) {
 		t.Fatalf("expected fast cost to double normal cost, normal=%.8f fast=%.8f", normalCost, fastCost)
 	}
 
-	stats, err := queries.StatsSince("codex", "alpha", "today", "all", "all")
+	stats, err := queries.StatsSince("codex", testProviderID("alpha"), "today", "all", "all")
 	if err != nil {
 		t.Fatalf("StatsSince: %v", err)
 	}
@@ -291,7 +292,7 @@ func TestStatsSince_UsesAdaptiveBucketsForRange(t *testing.T) {
 
 	queries := newSQLiteQueriesOn(storage.RequestLogDBName)
 
-	todayStats, err := queries.StatsSince("claude", "alpha", "today", "all", "all")
+	todayStats, err := queries.StatsSince("claude", testProviderID("alpha"), "today", "all", "all")
 	if err != nil {
 		t.Fatalf("StatsSince today: %v", err)
 	}
@@ -325,7 +326,7 @@ func TestStatsSince_UsesAdaptiveBucketsForRange(t *testing.T) {
 		t.Fatalf("unexpected last3days bucket counts: %+v", last3DaysStats.Series)
 	}
 
-	last7DaysStats, err := queries.StatsSince("claude", "alpha", "last7days", "all", "all")
+	last7DaysStats, err := queries.StatsSince("claude", testProviderID("alpha"), "last7days", "all", "all")
 	if err != nil {
 		t.Fatalf("StatsSince last7days: %v", err)
 	}
@@ -370,6 +371,11 @@ func setRangeTestClock(t *testing.T, now time.Time) {
 		time.Local = originalLocal
 		timeNow = originalNow
 	})
+}
+
+// testProviderID 是种子日志的供应商标识。故意与名称不同：按名称而不是按标识筛选的回归会让测试失败。
+func testProviderID(name string) kernel.ProviderID {
+	return kernel.ProviderID("id-" + name)
 }
 
 func seedRequestLog(t *testing.T, db *sql.DB, createdAt time.Time, platform string, provider string, model string) {
@@ -441,6 +447,7 @@ func seedRequestLogWithHTTPCode(
 			platform,
 			model,
 			provider,
+			provider_id,
 			http_code,
 			input_tokens,
 			output_tokens,
@@ -451,10 +458,11 @@ func seedRequestLogWithHTTPCode(
 			is_fast,
 			duration_sec,
 			created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		platform,
 		model,
 		provider,
+		testProviderID(provider).String(),
 		httpCode,
 		inputTokens,
 		outputTokens,

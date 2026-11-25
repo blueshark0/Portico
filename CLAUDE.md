@@ -57,7 +57,7 @@ SQLite via `modernc.org/sqlite` (pure Go). Connections are registered by name in
 `http.go` registers routes per platform (`/v1/messages` → Claude, `/responses[/compact]` → Codex, `/gemini/v1beta/*` and `/gemini/v1/*` → Gemini). Each request goes through these steps:
 1. `inboundAuthMiddleware` (`auth.go`) accepts only the placeholder token `portico`.
 2. A per-platform handler extracts request meta (model, session id).
-3. `routing.go` resolves the provider: the session-bound provider wins, otherwise the CLI's current provider. Disallowed models are rejected, not rerouted. Upstream errors never bind a session.
+3. `routing.go` resolves the provider: the session-bound provider (looked up by `kernel.ProviderID`) wins, otherwise the CLI's current provider. A binding whose provider is gone, archived or can't serve the model is cleared and the request falls back to the current provider. Disallowed models are rejected, not rerouted. Upstream errors never bind a session.
 4. Model mapping and request-body replacement rules (`request_body_replacements.go`) are applied to the raw body bytes using gjson/sjson. The body is never unmarshalled into structs, so unknown fields survive.
 5. Inbound credential headers are stripped, the provider key is injected, and the request is forwarded through the shared client in `proxy_client.go` (per-provider proxy/TLS settings).
 6. The response is streamed back byte for byte while token usage is parsed from SSE `data:` lines or the JSON response. Request logs are written asynchronously via `observability/infrastructure.RequestLogWriter`. For Codex, `codex_stream.go` decides success or failure from the `response.completed/failed/incomplete` events, not from the HTTP 200 status.
@@ -66,12 +66,14 @@ SQLite via `modernc.org/sqlite` (pure Go). Connections are registered by name in
 
 ### Other contexts worth knowing
 
-- `routing`: providers, per-platform route profiles, model mapping schemes, connectivity probes. `RegisterProxyConfigSink` pushes global proxy settings to the relay when preferences are saved, including after a configsync restore.
+- `routing`: providers, per-platform route profiles, model mapping schemes, connectivity probes. `RegisterProxyConfigSink` pushes global proxy settings to the relay when preferences are saved, including after a configsync restore. `RegisterProviderLifecycleSink` (implemented by `sessions.Service`) unbinds sessions when a save or restore deletes or archives providers.
 - `sessions`: session → provider stickiness, an LRU cache in front of SQLite, and a periodic cleanup runner.
 - `platformproxy`: surgical, reversible edits to CLI config files. It uses raw JSON edits (`json_edit.go`) for Claude, TOML AST-offset edits (`toml_edit.go`) for Codex, and dotenv line edits (`env_edit.go`) for Gemini, so unrelated keys, ordering and comments survive. Previous values are snapshotted to `~/.portico/platformproxy/<platform>.json` (0600) and written with atomic file writes. It also injects the `portico` MCP entry into Claude and Codex configs.
 - `mcpgateway`: the aggregator runs a reconciler that keeps upstream (stdio / streamable HTTP) connections in sync with the DB and exposes tools named `<server>__<tool>` (hash suffix past 64 chars). HTTP upstreams with `authType: "oauth"` follow the MCP authorization spec via `application/oauth.go` (`OAuthManager`). Background connects only ever use stored tokens (`mcp_oauth_credentials` in `app.db`); with none, the upstream sits in `needs_auth` and is not retried. Only the user-triggered `StartOAuth` runs discovery, client registration and the browser flow. The redirect lands on the relay at `GET /mcp/oauth/callback`, the one relay route registered before `inboundAuthMiddleware`; it is guarded by the single-use `state`.
 - `observability`: request-log queries, stats and cost tiers. Cost comes from `resources/model-pricing` (bundled LiteLLM price table). Logs are retained for 30 days.
-- `configsync`: WebDAV sync of profiles and preferences, encrypted client-side with scrypt + AES-256-GCM.
+- `configsync`: WebDAV sync of profiles and preferences, encrypted client-side with scrypt + AES-256-GCM. Snapshots are schema v2 in `portico.config.v2.enc.json`; v1 files (integer provider IDs, written by v1.0.0) are still read and converted, the newer of the two wins, and only v2 is written.
+
+**Invariant:** a provider is identified only by `kernel.ProviderID` (a UUID string the backend assigns on first save; immutable, never reused, unique across platforms and devices). Session bindings, request logs, the default provider and mapping-scheme provenance all reference the ID; the provider name is a renameable display field and must never be used to look anything up. The frontend submits new providers with an empty ID. `kernel.LegacyProviderID(platform, name)` exists only to convert pre-ID data (v1.0.0 databases, v1 sync snapshots, legacy JSON config); don't call it from runtime paths.
 
 ### Frontend (`frontend/src`)
 

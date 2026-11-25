@@ -36,7 +36,7 @@ func migrateModelMappingSchemes(db *sql.DB) error {
 	}
 	type legacyRow struct {
 		platform    string
-		providerID  int
+		providerID  string // 旧库为整数、新库为 UUID 文本，统一按文本读取
 		mappingJSON string
 		schemesJSON string
 	}
@@ -65,7 +65,7 @@ func migrateModelMappingSchemes(db *sql.DB) error {
 		mapping := map[string]string{}
 		if strings.TrimSpace(row.mappingJSON) != "" {
 			if err := json.Unmarshal([]byte(row.mappingJSON), &mapping); err != nil {
-				return fmt.Errorf("decode legacy model mapping for %s/%d: %w", row.platform, row.providerID, err)
+				return fmt.Errorf("decode legacy model mapping for %s/%s: %w", row.platform, row.providerID, err)
 			}
 		}
 		if len(mapping) == 0 {

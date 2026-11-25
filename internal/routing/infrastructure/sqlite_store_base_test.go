@@ -211,7 +211,7 @@ func TestSQLiteStoreEnsureSchema_MigratesModelMappingSchemesOnce(t *testing.T) {
 	// Simulate deleting every scheme. Reopening the store must not backfill the
 	// compatibility mirror again after the one-time migration has completed.
 	if _, err := db.Exec(`UPDATE providers SET model_mapping_schemes_json = '[]',
-		active_model_mapping_scheme = '', model_mapping_json = '{}' WHERE platform = 'claude' AND id = 1`); err != nil {
+		active_model_mapping_scheme = '', model_mapping_json = '{}' WHERE platform = 'claude' AND name = 'legacy'`); err != nil {
 		t.Fatalf("clear migrated schemes: %v", err)
 	}
 	if err := store.EnsureSchema(); err != nil {
@@ -270,7 +270,7 @@ func TestSQLiteStoreEnsureSchema_MigratesAPIKeysOnce(t *testing.T) {
 
 	// 模拟用户清空集合；兼容列即使残留旧值，完成标记也禁止再次回填。
 	if _, err := db.Exec(`UPDATE providers SET api_keys_json = '[]', active_api_key_id = '',
-		api_key = 'deleted-secret' WHERE platform = 'claude' AND id = 1`); err != nil {
+		api_key = 'deleted-secret' WHERE platform = 'claude' AND name = 'legacy'`); err != nil {
 		t.Fatalf("clear migrated API keys: %v", err)
 	}
 	if err := store.EnsureSchema(); err != nil {

@@ -53,7 +53,7 @@ func TestAccountUsageServiceQueryUsesCurrentProviderIdentity(t *testing.T) {
 		profile: domain.RouteProfile{
 			Platform: kernel.PlatformClaude,
 			Providers: []domain.Provider{{
-				ID:                 7,
+				ID:                 "p7",
 				APIURL:             "https://api.kimi.com/coding",
 				APIKey:             "stale-fallback",
 				APIKeys:            []domain.ProviderAPIKey{{ID: "one", Value: "first"}, {ID: "two", Value: " current-secret "}},
@@ -68,7 +68,7 @@ func TestAccountUsageServiceQueryUsesCurrentProviderIdentity(t *testing.T) {
 	service := NewAccountUsageService(source, adapter)
 	service.now = func() time.Time { return time.Date(2026, 11, 23, 14, 32, 0, 0, time.FixedZone("test", 8*3600)) }
 
-	result, err := service.Query(context.Background(), "claude", 7)
+	result, err := service.Query(context.Background(), "claude", "p7")
 	if err != nil {
 		t.Fatalf("Query: %v", err)
 	}
@@ -95,15 +95,15 @@ func TestAccountUsageServiceQueryUsesCurrentProviderIdentity(t *testing.T) {
 func TestAccountUsageServiceRejectsBeforeAdapterQuery(t *testing.T) {
 	tests := []struct {
 		name       string
-		providerID int
+		providerID kernel.ProviderID
 		provider   domain.Provider
 		supports   bool
 		wantCode   string
 	}{
-		{name: "missing provider", providerID: 99, provider: domain.Provider{ID: 1}, supports: true, wantCode: domain.AccountUsageErrorProviderNotFound},
-		{name: "archived", providerID: 1, provider: domain.Provider{ID: 1, Archived: true}, supports: true, wantCode: domain.AccountUsageErrorUnsupportedProvider},
-		{name: "unsupported host", providerID: 1, provider: domain.Provider{ID: 1, APIKey: "secret"}, supports: false, wantCode: domain.AccountUsageErrorUnsupportedProvider},
-		{name: "empty key collection does not resurrect legacy key", providerID: 1, provider: domain.Provider{ID: 1, APIKey: "stale", APIKeys: []domain.ProviderAPIKey{}}, supports: true, wantCode: domain.AccountUsageErrorNoAPIKey},
+		{name: "missing provider", providerID: "p99", provider: domain.Provider{ID: "p1"}, supports: true, wantCode: domain.AccountUsageErrorProviderNotFound},
+		{name: "archived", providerID: "p1", provider: domain.Provider{ID: "p1", Archived: true}, supports: true, wantCode: domain.AccountUsageErrorUnsupportedProvider},
+		{name: "unsupported host", providerID: "p1", provider: domain.Provider{ID: "p1", APIKey: "secret"}, supports: false, wantCode: domain.AccountUsageErrorUnsupportedProvider},
+		{name: "empty key collection does not resurrect legacy key", providerID: "p1", provider: domain.Provider{ID: "p1", APIKey: "stale", APIKeys: []domain.ProviderAPIKey{}}, supports: true, wantCode: domain.AccountUsageErrorNoAPIKey},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -141,9 +141,9 @@ func TestAccountUsageServiceMapsAdapterErrorsWithoutDetails(t *testing.T) {
 			adapter := &accountUsageAdapterStub{supports: true, err: tt.err}
 			source := &accountUsageProfileSourceStub{profile: domain.RouteProfile{
 				Platform:  kernel.PlatformClaude,
-				Providers: []domain.Provider{{ID: 1, APIKey: "secret"}},
+				Providers: []domain.Provider{{ID: "p1", APIKey: "secret"}},
 			}}
-			result, err := NewAccountUsageService(source, adapter).Query(context.Background(), "claude", 1)
+			result, err := NewAccountUsageService(source, adapter).Query(context.Background(), "claude", "p1")
 			if err != nil {
 				t.Fatalf("Query: %v", err)
 			}
@@ -156,7 +156,7 @@ func TestAccountUsageServiceMapsAdapterErrorsWithoutDetails(t *testing.T) {
 
 func TestAccountUsageServiceRejectsInvalidPlatform(t *testing.T) {
 	service := NewAccountUsageService(&accountUsageProfileSourceStub{})
-	if _, err := service.Query(context.Background(), "unknown", 1); err == nil {
+	if _, err := service.Query(context.Background(), "unknown", "p1"); err == nil {
 		t.Fatal("expected invalid platform error")
 	}
 }

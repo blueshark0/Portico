@@ -4,7 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import RequestLogPanel from '../src/components/Logs/RequestLogPanel.vue'
-import type { RequestLog } from '../src/services/logs'
+import type { LogProviderOption, RequestLog } from '../src/services/logs'
 import { formatLocalDate, formatLocalDateTime } from '../src/utils/dateTime'
 import { formatUsdPrecise } from '../src/utils/currency'
 import en from '../src/locales/en.json'
@@ -56,12 +56,12 @@ const totalLogs = computed(() => pagedLogs.value.length)
 const dashboard = {
   filters: reactive({
     platform: '',
-    provider: '',
+    providerId: '',
     httpStatus: 'all',
     rangeKey: 'today',
     costTier: 'all',
   }),
-  providerOptions: ref<string[]>([]),
+  providerOptions: ref<LogProviderOption[]>([]),
   rangeOptions: ref([]),
   httpStatusOptions: ref([]),
   summaryStats: ref(null),
@@ -100,10 +100,43 @@ const mountPanel = async () => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  dashboard.filters.platform = ''
+  dashboard.filters.providerId = ''
+  dashboard.providerOptions.value = []
   pagedLogs.value = [makeLog()]
   page.value = 1
   pageSize.value = 15
   mocks.useLogsDashboard.mockReturnValue(dashboard)
+})
+
+describe('provider filter', () => {
+  // 选项按标识区分：不同平台的同名供应商分成两项，值是标识而不是名称。
+  it('lists providers by id with their platform and marks removed ones', async () => {
+    dashboard.providerOptions.value = [
+      { provider_id: 'p-claude', platform: 'claude', name: 'Alpha', removed: false },
+      { provider_id: 'p-codex', platform: 'codex', name: 'Alpha', removed: false },
+      { provider_id: 'p-gone', platform: 'claude', name: 'Old', removed: true },
+    ]
+    const { wrapper } = await mountPanel()
+    const select = wrapper.find('select[aria-label="Provider"]')
+    const options = select.findAll('option').slice(1)
+    expect(options.map((option) => option.attributes('value'))).toEqual(['p-claude', 'p-codex', 'p-gone'])
+    expect(options[0].text()).toBe('Alpha · Claude Code')
+    expect(options[1].text()).toBe('Alpha · Codex')
+    expect(options[2].text()).toBe('Old (removed) · Claude Code')
+
+    await select.setValue('p-codex')
+    expect(dashboard.filters.providerId).toBe('p-codex')
+    expect(dashboard.applyFilters).toHaveBeenCalled()
+  })
+
+  it('omits the platform label once a client is selected', async () => {
+    dashboard.filters.platform = 'claude'
+    dashboard.providerOptions.value = [{ provider_id: 'p-claude', platform: 'claude', name: 'Alpha', removed: false }]
+    const { wrapper } = await mountPanel()
+    const options = wrapper.find('select[aria-label="Provider"]').findAll('option').slice(1)
+    expect(options.map((option) => option.text())).toEqual(['Alpha'])
+  })
 })
 
 describe('request log table structure', () => {

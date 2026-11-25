@@ -35,7 +35,7 @@ const i18n = createI18n({
 })
 
 const provider: ProviderRecord = {
-  id: 1,
+  id: 'p1',
   name: 'Example',
   apiUrl: 'https://example.com',
   apiKey: 'sk-full-key',

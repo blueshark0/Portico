@@ -135,12 +135,13 @@ func (s *Server) forwardRequest(fwdCtx *ForwardContext) (bool, error) {
 	targetURL := joinURL(provider.APIURL, fwdCtx.Endpoint)
 	headers := upstreamRequestHeaders(fwdCtx)
 	requestLog := &observabilitydomain.RequestLog{
-		Platform:  fwdCtx.Platform.String(),
-		Provider:  provider.Name,
-		Model:     fwdCtx.Model,
-		SessionID: fwdCtx.SessionID,
-		IsStream:  fwdCtx.IsStream,
-		IsFast:    fwdCtx.IsFast,
+		Platform:   fwdCtx.Platform.String(),
+		Provider:   provider.Name,
+		ProviderID: provider.ID,
+		Model:      fwdCtx.Model,
+		SessionID:  fwdCtx.SessionID,
+		IsStream:   fwdCtx.IsStream,
+		IsFast:     fwdCtx.IsFast,
 	}
 	start := time.Now()
 	// 入队必须在任何可能失败的步骤之前注册：代理地址非法、建连失败等

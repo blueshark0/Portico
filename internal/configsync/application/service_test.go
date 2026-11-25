@@ -2,6 +2,8 @@ package application
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -98,7 +100,7 @@ func newSyncTestService(t *testing.T, remote *fakeRemote) (*Service, *syncRoutin
 			kernel.PlatformClaude: {
 				Platform: kernel.PlatformClaude,
 				Providers: []routingdomain.Provider{
-					{ID: 1, Name: "alpha", APIURL: "https://api.example.com", APIKey: "sk", Position: 1},
+					{ID: "p1", Name: "alpha", APIURL: "https://api.example.com", APIKey: "sk", Position: 1},
 				},
 			},
 			kernel.PlatformCodex:  {Platform: kernel.PlatformCodex},
@@ -200,7 +202,7 @@ func TestApplySnapshotUsesSingleAtomicReplace(t *testing.T) {
 		ClaudeProfile: routingdomain.RouteProfile{
 			Platform: kernel.PlatformClaude,
 			Providers: []routingdomain.Provider{
-				{ID: 2, Name: "beta", APIURL: "https://beta.example.com", APIKey: "sk2", Position: 1},
+				{ID: "p2", Name: "beta", APIURL: "https://beta.example.com", APIKey: "sk2", Position: 1},
 			},
 		},
 		CodexProfile:  routingdomain.RouteProfile{Platform: kernel.PlatformCodex},
@@ -232,5 +234,94 @@ func TestApplySnapshotRejectsMismatchedPlatform(t *testing.T) {
 	}
 	if err := service.ApplySnapshot(context.Background(), snapshot); err == nil {
 		t.Fatal("expected mismatched platform snapshot to be rejected")
+	}
+}
+
+func loadV1Fixture(t *testing.T) []byte {
+	t.Helper()
+	payload, err := os.ReadFile(filepath.Join("testdata", "snapshot_v1_from_v1.0.0.enc.json"))
+	if err != nil {
+		t.Fatalf("read v1 fixture: %v", err)
+	}
+	return payload
+}
+
+func TestPushSnapshotWritesOnlyV2File(t *testing.T) {
+	remote := newFakeRemote()
+	legacy := loadV1Fixture(t)
+	remote.files[configsyncdomain.LegacyRemoteSnapshotFileV1] = legacy
+	service, _ := newSyncTestService(t, remote)
+
+	meta, err := service.PushSnapshot(context.Background(), configsyncdomain.UIPreferences{})
+	if err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	if meta.SchemaVersion != configsyncdomain.SchemaVersion {
+		t.Fatalf("pushed schema version = %d", meta.SchemaVersion)
+	}
+	if _, ok := remote.files[configsyncdomain.RemoteSnapshotFile]; !ok {
+		t.Fatalf("v2 file not written: %v", remote.files)
+	}
+	// 未升级设备的 v1 文件原样保留：它们读不懂 v2，覆盖只会让它们报"文件损坏"。
+	if string(remote.files[configsyncdomain.LegacyRemoteSnapshotFileV1]) != string(legacy) {
+		t.Fatal("push must not touch the v1 file")
+	}
+}
+
+func TestPullSnapshotFallsBackToV1File(t *testing.T) {
+	remote := newFakeRemote()
+	remote.files[configsyncdomain.LegacyRemoteSnapshotFileV1] = loadV1Fixture(t)
+	service, _ := newSyncTestService(t, remote)
+	service.repo.(*fakeSettingsRepo).settings.SyncPassphrase = "fixture-pass"
+	ctx := context.Background()
+
+	meta, err := service.GetRemoteSnapshotMeta(ctx)
+	if err != nil || !meta.Exists || meta.SchemaVersion != configsyncdomain.LegacySchemaVersionV1 {
+		t.Fatalf("meta from v1 file: %+v err=%v", meta, err)
+	}
+	snapshot, err := service.PullSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("pull v1: %v", err)
+	}
+	if got := snapshot.Backend.ClaudeProfile.Providers[0].ID; got != kernel.LegacyProviderID(kernel.PlatformClaude, "Alpha") {
+		t.Fatalf("v1 pull must be converted before reaching callers, got id %q", got)
+	}
+}
+
+func TestPullSnapshotPicksNewerOfV1AndV2(t *testing.T) {
+	// v1 夹具的 updatedAt 是 2026-10-01T08:00:00Z。
+	cases := []struct {
+		name     string
+		pushedAt time.Time
+		wantV2   bool
+	}{
+		{name: "v1 device pushed later", pushedAt: time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC), wantV2: false},
+		{name: "upgraded device pushed later", pushedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), wantV2: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			remote := newFakeRemote()
+			service, _ := newSyncTestService(t, remote)
+			service.repo.(*fakeSettingsRepo).settings.SyncPassphrase = "fixture-pass"
+			service.now = func() time.Time { return tc.pushedAt }
+			ctx := context.Background()
+			if _, err := service.PushSnapshot(ctx, configsyncdomain.UIPreferences{}); err != nil {
+				t.Fatalf("push: %v", err)
+			}
+			remote.files[configsyncdomain.LegacyRemoteSnapshotFileV1] = loadV1Fixture(t)
+
+			meta, err := service.GetRemoteSnapshotMeta(ctx)
+			if err != nil {
+				t.Fatalf("meta: %v", err)
+			}
+			snapshot, err := service.PullSnapshot(ctx)
+			if err != nil {
+				t.Fatalf("pull: %v", err)
+			}
+			gotV2 := snapshot.Backend.ClaudeProfile.Providers[0].ID == "p1"
+			if gotV2 != tc.wantV2 || (meta.SchemaVersion == configsyncdomain.SchemaVersion) != tc.wantV2 {
+				t.Fatalf("picked wrong file: v2=%v meta=%+v providers=%+v", gotV2, meta, snapshot.Backend.ClaudeProfile.Providers)
+			}
+		})
 	}
 }

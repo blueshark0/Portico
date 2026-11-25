@@ -16,6 +16,7 @@ import {
 import {
   mappingCreatePath,
   mappingEditPath,
+  copiedFromProviderLabel,
   schemeMapping,
   schemesOf,
 } from '../../utils/modelMapping'
@@ -36,7 +37,7 @@ const actionNotice = ref('')
 let loadSerial = 0
 
 const platform = computed(() => String(route.params.platform ?? ''))
-const providerID = computed(() => Number(route.params.providerId))
+const providerID = computed(() => String(route.params.providerId ?? ''))
 const provider = computed(() =>
   profile.value?.providers.find((item) => item.id === providerID.value) ?? null,
 )
@@ -268,11 +269,11 @@ const schemeMeta = (name: string, count: number) => {
           </div>
 
           <p
-            v-if="selectedScheme.copiedFromProviderName && selectedScheme.copiedFromSchemeName"
+            v-if="copiedFromProviderLabel(profile, selectedScheme) && selectedScheme.copiedFromSchemeName"
             class="mapping-copy-provenance"
           >
             {{ t('modelMapping.copiedFrom', {
-              provider: selectedScheme.copiedFromProviderName,
+              provider: copiedFromProviderLabel(profile, selectedScheme),
               scheme: selectedScheme.copiedFromSchemeName,
             }) }}
           </p>

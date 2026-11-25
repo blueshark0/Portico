@@ -7,15 +7,15 @@ vi.mock('../src/services/routing', () => ({ fetchRouteProfile: api.fetch, saveRo
 
 const latest = {
   platform: 'claude',
-  defaultProviderId: 2,
+  defaultProviderId: 'p2',
   providers: [
     {
-      id: 1, name: 'Target', apiUrl: 'https://example.com', apiKey: 'sk-first',
+      id: 'p1', name: 'Target', apiUrl: 'https://example.com', apiKey: 'sk-first',
       apiKeys: [{ id: 'first', value: 'sk-first' }, { id: 'second', value: 'sk-second' }],
       activeApiKeyId: 'first', officialSite: '', tint: '', accent: '', position: 1,
     },
     {
-      id: 2, name: 'Other', apiUrl: 'https://other.example.com', apiKey: '',
+      id: 'p2', name: 'Other', apiUrl: 'https://other.example.com', apiKey: '',
       officialSite: '', tint: '', accent: '', position: 2,
     },
   ],
@@ -27,10 +27,10 @@ beforeEach(() => {
 })
 
 it('reloads the latest complete profile before changing only the active key', async () => {
-  const saved = await saveActiveProviderAPIKey('claude', 1, 'second')
+  const saved = await saveActiveProviderAPIKey('claude', 'p1', 'second')
   expect(api.fetch).toHaveBeenCalledExactlyOnceWith('claude')
   expect(api.save).toHaveBeenCalledOnce()
-  expect(saved.defaultProviderId).toBe(2)
+  expect(saved.defaultProviderId).toBe('p2')
   expect(saved.providers).toHaveLength(2)
   expect(saved.providers[0].activeApiKeyId).toBe('second')
   expect(saved.providers[0].apiKey).toBe('sk-second')

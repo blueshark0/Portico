@@ -3,6 +3,9 @@ package application
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +16,7 @@ import (
 )
 
 func sampleSnapshot() configsyncdomain.ConfigSnapshot {
-	defaultID := 1
+	defaultID := kernel.ProviderID("6b0f6c1e-2c7a-4e0b-9a51-3f2d8c7e4a10")
 	return configsyncdomain.ConfigSnapshot{
 		Backend: configsyncdomain.BackendSnapshot{
 			AppPreferences: routingdomain.AppPreferences{
@@ -26,7 +29,7 @@ func sampleSnapshot() configsyncdomain.ConfigSnapshot {
 				Platform:          kernel.PlatformClaude,
 				DefaultProviderID: &defaultID,
 				Providers: []routingdomain.Provider{{
-					ID:              1,
+					ID:              defaultID,
 					Name:            "alpha",
 					APIURL:          "https://api.example.com",
 					APIKey:          "sk-alpha",
@@ -162,19 +165,19 @@ func TestReadEnvelopeMeta(t *testing.T) {
 	}
 }
 
-// TestSnapshotV1WireFormatIsStable 锁定云端 v1 快照的序列化契约：
+// TestSnapshotV2WireFormatIsStable 锁定云端 v2 快照的序列化契约：
 // BackendSnapshot 直接内嵌 routingdomain 结构体，routing 模型的任何字段
 // 或 json tag 调整都会改变跨设备快照格式——此测试失败说明改动破坏了
-// v1 兼容性，需要提供迁移或恢复 tag。
-func TestSnapshotV1WireFormatIsStable(t *testing.T) {
+// v2 兼容性，需要升格式版本并提供解码器，或者恢复 tag。
+func TestSnapshotV2WireFormatIsStable(t *testing.T) {
 	got, err := json.Marshal(sampleSnapshot())
 	if err != nil {
 		t.Fatalf("marshal snapshot: %v", err)
 	}
 	want := strings.Join([]string{
 		`{"backend":{"appPreferences":{"show_heatmap":true,"show_home_title":true,"proxy_enabled":true,"proxy_url":"http://127.0.0.1:7890"},`,
-		`"claudeProfile":{"platform":"claude","defaultProviderId":1,"providers":[`,
-		`{"id":1,"name":"alpha","apiUrl":"https://api.example.com","apiKey":"sk-alpha","officialSite":"https://example.com",`,
+		`"claudeProfile":{"platform":"claude","defaultProviderId":"6b0f6c1e-2c7a-4e0b-9a51-3f2d8c7e4a10","providers":[`,
+		`{"id":"6b0f6c1e-2c7a-4e0b-9a51-3f2d8c7e4a10","name":"alpha","apiUrl":"https://api.example.com","apiKey":"sk-alpha","officialSite":"https://example.com",`,
 		`"tint":"rgba(0,0,0,0.1)","accent":"#0a84ff","position":1,`,
 		`"supportedModels":{"claude-sonnet-4":true},"modelMapping":{"claude-*":"vendor/claude-*"},`,
 		`"requestBodyReplacements":[{"path":"metadata.user_id","value":"fixed"}],`,
@@ -184,6 +187,99 @@ func TestSnapshotV1WireFormatIsStable(t *testing.T) {
 		`"ui":{"theme":"dark","locale":"zh"}}`,
 	}, "")
 	if string(got) != want {
-		t.Fatalf("v1 snapshot wire format changed:\n got: %s\nwant: %s", got, want)
+		t.Fatalf("v2 snapshot wire format changed:\n got: %s\nwant: %s", got, want)
+	}
+}
+
+// v1.0.0 实际加密生成的快照（testdata 由 v1.0.0 的 EncryptSnapshot 产出）：
+// 整数标识必须按 (平台, 名称) 换算成与本地库迁移相同的标识，其余字段原样保留。
+func TestDecryptSnapshotV1FromV1_0_0(t *testing.T) {
+	payload, err := os.ReadFile(filepath.Join("testdata", "snapshot_v1_from_v1.0.0.enc.json"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	snapshot, meta, err := DecryptSnapshot(payload, "fixture-pass")
+	if err != nil {
+		t.Fatalf("decrypt v1 snapshot: %v", err)
+	}
+	if meta.SchemaVersion != configsyncdomain.LegacySchemaVersionV1 || meta.AppVersion != "1.0.0" || meta.DeviceName != "v1-device" {
+		t.Fatalf("unexpected v1 meta: %+v", meta)
+	}
+
+	claude := snapshot.Backend.ClaudeProfile
+	alphaID := kernel.LegacyProviderID(kernel.PlatformClaude, "Alpha")
+	kimiID := kernel.LegacyProviderID(kernel.PlatformClaude, "Kimi Coding")
+	if len(claude.Providers) != 2 || claude.Providers[0].ID != alphaID || claude.Providers[1].ID != kimiID {
+		t.Fatalf("claude ids not converted: %+v", claude.Providers)
+	}
+	if claude.DefaultProviderID == nil || *claude.DefaultProviderID != kimiID {
+		t.Fatalf("default (int 3) must map to Kimi Coding %s, got %v", kimiID, claude.DefaultProviderID)
+	}
+	alpha, kimi := claude.Providers[0], claude.Providers[1]
+	if alpha.APIKey != "sk-alpha" || alpha.APIURL != "https://alpha.example.com" ||
+		len(alpha.ModelMappingSchemes) != 1 || alpha.ModelMappingSchemes[0].Mapping["claude-*"] != "vendor/claude-*" ||
+		alpha.ActiveModelMappingScheme != "默认方案" {
+		t.Fatalf("v1 fields lost: %+v", alpha)
+	}
+	if kimi.ProxyMode != "custom" || kimi.ProxyURL != "socks5://127.0.0.1:1080" || kimi.APIKey != "sk-kimi" {
+		t.Fatalf("v1 fields lost: %+v", kimi)
+	}
+
+	codex := snapshot.Backend.CodexProfile
+	codexAlpha := kernel.LegacyProviderID(kernel.PlatformCodex, "Alpha")
+	if len(codex.Providers) != 1 || codex.Providers[0].ID != codexAlpha || codexAlpha == alphaID {
+		t.Fatalf("两个平台的整数 ID 都是 1 且同名，换算后必须不同: %+v", codex.Providers)
+	}
+	if codex.DefaultProviderID != nil {
+		t.Fatalf("codex had no default, got %v", *codex.DefaultProviderID)
+	}
+	if !snapshot.Backend.AppPreferences.ProxyEnabled || snapshot.UI.Theme != "dark" {
+		t.Fatalf("preferences lost: %+v %+v", snapshot.Backend.AppPreferences, snapshot.UI)
+	}
+	for _, profile := range []routingdomain.RouteProfile{claude, codex, snapshot.Backend.GeminiProfile} {
+		if err := profile.Normalize().Validate(); err != nil {
+			t.Fatalf("converted profile must be restorable: %v", err)
+		}
+	}
+}
+
+// v1.0.0 之后、本次改动之前的构建会在方案里写整数来源标识；同 profile 内翻译，
+// 来源已不在快照里时去掉标识、保留展示名称。
+func TestDecryptSnapshotV1TranslatesCopiedFromProviderID(t *testing.T) {
+	plaintext := []byte(`{"backend":{"appPreferences":{},` +
+		`"claudeProfile":{"platform":"claude","defaultProviderId":null,"providers":[` +
+		`{"id":1,"name":"Source","apiUrl":"https://s.example","apiKey":"k","position":1},` +
+		`{"id":2,"name":"Target","apiUrl":"https://t.example","apiKey":"k","position":2,"modelMappingSchemes":[` +
+		`{"name":"Copied","mapping":{"a":"b"},"copiedFromProviderId":1,"copiedFromProviderName":"Source","copiedFromSchemeName":"S"},` +
+		`{"name":"Orphan","mapping":{"c":"d"},"copiedFromProviderId":9,"copiedFromProviderName":"Gone","copiedFromSchemeName":"G"}]}]},` +
+		`"codexProfile":{"platform":"codex","defaultProviderId":null,"providers":[]},` +
+		`"geminiProfile":{"platform":"gemini","defaultProviderId":null,"providers":[]}},"ui":{}}`)
+	payload, _, err := sealEnvelope(plaintext, configsyncdomain.LegacySchemaVersionV1, "pass", "dev", "1.0.1", time.Now())
+	if err != nil {
+		t.Fatalf("seal v1 payload: %v", err)
+	}
+	snapshot, _, err := DecryptSnapshot(payload, "pass")
+	if err != nil {
+		t.Fatalf("decrypt: %v", err)
+	}
+	schemes := snapshot.Backend.ClaudeProfile.Providers[1].ModelMappingSchemes
+	if len(schemes) != 2 {
+		t.Fatalf("unexpected schemes: %+v", schemes)
+	}
+	if want := kernel.LegacyProviderID(kernel.PlatformClaude, "Source"); schemes[0].CopiedFromProviderID != want {
+		t.Fatalf("copied-from = %q, want %q", schemes[0].CopiedFromProviderID, want)
+	}
+	if schemes[1].CopiedFromProviderID != "" || schemes[1].CopiedFromProviderName != "Gone" {
+		t.Fatalf("orphan must drop id but keep name: %+v", schemes[1])
+	}
+}
+
+func TestDecryptSnapshotRejectsNewerSchemaVersion(t *testing.T) {
+	payload, _, err := sealEnvelope([]byte(`{}`), configsyncdomain.SchemaVersion+1, "pass", "future", "9.0.0", time.Now())
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+	if _, _, err := DecryptSnapshot(payload, "pass"); !errors.Is(err, ErrSnapshotFromNewerVersion) {
+		t.Fatalf("expected ErrSnapshotFromNewerVersion, got %v", err)
 	}
 }

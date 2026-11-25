@@ -12,10 +12,12 @@ import {
   normalizeLogPageSize,
   normalizeLogRangeKey,
   type LogHttpStatus,
+  type LogProviderOption,
   type LogRangeKey,
   type LogStats,
   type RequestLog,
 } from '../../services/logs'
+import type { ProviderID } from '../../services/routing'
 import { showToast } from '../../utils/toast'
 import { formatLocalDateTime } from '../../utils/dateTime'
 import type { CostTier } from './costTier'
@@ -34,13 +36,13 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
   const exporting = ref(false)
   const filters = reactive<{
     platform: string
-    provider: string
+    providerId: ProviderID
     rangeKey: LogRangeKey
     costTier: CostTier
     httpStatus: LogHttpStatus
   }>({
     platform: '',
-    provider: '',
+    providerId: '',
     rangeKey: DEFAULT_LOG_RANGE,
     costTier: 'all',
     httpStatus: DEFAULT_LOG_HTTP_STATUS,
@@ -48,7 +50,7 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
   const page = ref(1)
   const pageSize = ref(DEFAULT_LOG_PAGE_SIZE)
   const totalLogs = ref(0)
-  const providerOptions = ref<string[]>([])
+  const providerOptions = ref<LogProviderOption[]>([])
   const countdown = ref(REFRESH_INTERVAL)
   let timer: number | undefined
   let dashboardLoadPromise: Promise<void> | null = null
@@ -98,7 +100,7 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
           const requestedPageSize = normalizeLogPageSize(pageSize.value)
           const filterQuery = {
             platform: filters.platform,
-            provider: filters.provider,
+            providerId: filters.providerId,
             rangeKey: normalizeLogRangeKey(filters.rangeKey),
             costTier: filters.costTier,
             httpStatus: filters.httpStatus,
@@ -146,8 +148,8 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
       const list = await fetchLogProviders(filters.platform)
       if (disposed) return
       providerOptions.value = list ?? []
-      if (filters.provider && !providerOptions.value.includes(filters.provider)) {
-        filters.provider = ''
+      if (filters.providerId && !providerOptions.value.some((option) => option.provider_id === filters.providerId)) {
+        filters.providerId = ''
       }
     } catch (error) {
       console.error('failed to load provider options', error)
@@ -234,7 +236,7 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
     try {
       const all = await fetchRequestLogsForExport({
         platform: filters.platform,
-        provider: filters.provider,
+        providerId: filters.providerId,
         rangeKey: normalizeLogRangeKey(filters.rangeKey),
         costTier: filters.costTier,
         httpStatus: filters.httpStatus,

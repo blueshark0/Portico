@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"portico/internal/shared/kernel"
 	"portico/internal/shared/storage"
 )
 
@@ -28,9 +29,11 @@ func paginationFixture(t testing.TB, count int) (*sql.DB, *SQLiteQueries, string
 		t.Fatal(err)
 	}
 	_, err = db.Exec(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<?)
-		INSERT INTO request_log(platform,model,provider,http_code,input_tokens,output_tokens,cache_create_tokens,cache_read_tokens,reasoning_tokens,is_stream,is_fast,duration_sec,ttft_sec,created_at,total_cost,has_pricing,session_id)
+		INSERT INTO request_log(platform,model,provider,provider_id,http_code,input_tokens,output_tokens,cache_create_tokens,cache_read_tokens,reasoning_tokens,is_stream,is_fast,duration_sec,ttft_sec,created_at,total_cost,has_pricing,session_id)
 		SELECT CASE WHEN x%2=0 THEN 'claude' ELSE 'codex' END,'gpt-4.1',
-		CASE WHEN x%3=0 THEN 'alpha' ELSE 'beta' END,CASE WHEN x%7=0 THEN 500 ELSE 200 END,
+		CASE WHEN x%3=0 THEN 'alpha' ELSE 'beta' END,
+		(CASE WHEN x%2=0 THEN 'claude' ELSE 'codex' END)||'-'||(CASE WHEN x%3=0 THEN 'alpha' ELSE 'beta' END),
+		CASE WHEN x%7=0 THEN 500 ELSE 200 END,
 		1000,100,0,0,0,1,0,1.0,0.1,datetime(?,'-'||(x%168)||' hour'),
 		CASE WHEN x%3=0 THEN 0.01 WHEN x%3=1 THEN 0.2 ELSE 0.8 END,1,'s-'||(x%1000) FROM n`,
 		count, timeNow().UTC().Format(timeLayout))
@@ -49,7 +52,7 @@ func TestDeferredPaginationMatchesOriginalOrderingAndFilters(t *testing.T) {
 	setRangeTestClock(t, time.Date(2026, 11, 6, 19, 0, 0, 0, time.FixedZone("UTC+8", 8*3600)))
 	db, q, _ := paginationFixture(t, 2500)
 	for _, platform := range []string{"", "claude", "codex"} {
-		for _, provider := range []string{"", "alpha"} {
+		for _, provider := range []kernel.ProviderID{"", "claude-alpha"} {
 			for _, rangeKey := range []string{"today", "last3days", "last7days"} {
 				for _, cost := range []string{"all", "low", "medium", "high"} {
 					for _, status := range []string{"all", "success", "failed"} {
@@ -190,11 +193,11 @@ func TestExportRequestLogsAppliesFiltersOrderAndCap(t *testing.T) {
 			t.Fatalf("not ordered by created_at, id desc at %d", i)
 		}
 	}
-	filtered, err := q.ExportRequestLogs("claude", "alpha", "last7days", "all", "failed")
+	filtered, err := q.ExportRequestLogs("claude", "claude-alpha", "last7days", "all", "failed")
 	if err != nil {
 		t.Fatal(err)
 	}
-	where, args := requestLogListWhere("claude", "alpha", "last7days", "all", "failed")
+	where, args := requestLogListWhere("claude", "claude-alpha", "last7days", "all", "failed")
 	var want int
 	if err := db.QueryRow("SELECT COUNT(*) FROM request_log"+where, args...).Scan(&want); err != nil {
 		t.Fatal(err)
@@ -203,7 +206,7 @@ func TestExportRequestLogsAppliesFiltersOrderAndCap(t *testing.T) {
 		t.Fatalf("filtered export: got %d want %d", len(filtered), want)
 	}
 	for _, item := range filtered {
-		if item.Platform != "claude" || item.Provider != "alpha" || item.HttpCode < 400 {
+		if item.Platform != "claude" || item.ProviderID != "claude-alpha" || item.Provider != "alpha" || item.HttpCode < 400 {
 			t.Fatalf("filter leaked %+v", item)
 		}
 	}
@@ -211,41 +214,58 @@ func TestExportRequestLogsAppliesFiltersOrderAndCap(t *testing.T) {
 
 func TestListProvidersSkipsAlongIndex(t *testing.T) {
 	db, q, _ := paginationFixture(t, 500)
-	if _, err := db.Exec(`INSERT INTO request_log(platform, provider, created_at) VALUES
-		('claude', '', '2026-01-01 00:00:00'), ('claude', NULL, '2026-01-01 00:00:00'),
-		('gemini', 'zeta', '2026-01-01 00:00:00'), ('claude', 'gamma', '2026-01-01 00:00:00')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO request_log(platform, provider, provider_id, created_at) VALUES
+		('claude', 'blank', '', '2026-01-01 00:00:00'), ('claude', 'pending', NULL, '2026-01-01 00:00:00'),
+		('gemini', 'zeta old', 'gemini-zeta', '2025-12-01 00:00:00'),
+		('gemini', 'zeta', 'gemini-zeta', '2026-01-01 00:00:00'),
+		('claude', 'gamma', 'claude-gamma', '2026-01-01 00:00:00')`); err != nil {
 		t.Fatal(err)
 	}
-	for platform, want := range map[string][]string{
-		"":        {"alpha", "beta", "gamma", "zeta"},
-		"claude":  {"alpha", "beta", "gamma"},
-		"gemini":  {"zeta"},
+	type option struct{ id, platform, name string }
+	for platform, want := range map[string][]option{
+		"": {
+			{"claude-alpha", "claude", "alpha"}, {"claude-beta", "claude", "beta"}, {"claude-gamma", "claude", "gamma"},
+			{"codex-alpha", "codex", "alpha"}, {"codex-beta", "codex", "beta"}, {"gemini-zeta", "gemini", "zeta"},
+		},
+		"claude":  {{"claude-alpha", "claude", "alpha"}, {"claude-beta", "claude", "beta"}, {"claude-gamma", "claude", "gamma"}},
+		"gemini":  {{"gemini-zeta", "gemini", "zeta"}}, // 名称取最近一条日志的快照
 		"missing": {},
 	} {
-		got, err := q.ListProviders(platform)
+		options, err := q.ListProviders(platform)
 		if err != nil {
 			t.Fatal(err)
+		}
+		got := make([]option, 0, len(options))
+		for _, item := range options {
+			got = append(got, option{item.ProviderID.String(), item.Platform, item.Name})
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("platform %q: got %v want %v", platform, got, want)
 		}
 		query, args := requestLogProvidersSQL(platform)
-		rows, err := db.Query("EXPLAIN QUERY PLAN "+query, args...)
-		if err != nil {
+		assertNoFullScan(t, db, "platform "+platform, query, args...)
+	}
+	assertNoFullScan(t, db, "latest snapshot", requestLogLatestProviderSnapshotSQL, "gemini-zeta")
+}
+
+func assertNoFullScan(t *testing.T, db *sql.DB, label, query string, args ...any) {
+	t.Helper()
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
 			t.Fatal(err)
 		}
-		for rows.Next() {
-			var id, parent, unused int
-			var detail string
-			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(detail, "SCAN request_log") {
-				t.Fatalf("platform %q scans the whole table or index: %s", platform, detail)
-			}
+		if strings.Contains(detail, "SCAN request_log") {
+			t.Fatalf("%s scans the whole table or index: %s", label, detail)
 		}
-		if err := rows.Close(); err != nil {
-			t.Fatal(err)
-		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 }

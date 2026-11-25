@@ -3,7 +3,8 @@
 // 数据刻意做成「看起来真实」：同一批请求日志派生统计、会话聚合与热力图，互相一致。
 
 export type MockProvider = {
-  id: number
+  // 与后端一致：稳定标识是 UUID 文本，新建时为空、由（模拟的）后端分配。
+  id: string
   name: string
   apiUrl: string
   apiKey: string
@@ -18,7 +19,7 @@ export type MockProvider = {
   modelMappingSchemes?: {
     name: string
     mapping: Record<string, string>
-    copiedFromProviderId?: number
+    copiedFromProviderId?: string
     copiedFromProviderName?: string
     copiedFromSchemeName?: string
   }[]
@@ -28,7 +29,7 @@ export type MockProvider = {
 
 export type MockProfile = {
   platform: string
-  defaultProviderId: number | null
+  defaultProviderId: string | null
   providers: MockProvider[]
 }
 
@@ -37,7 +38,9 @@ export type MockRequestLog = {
   platform: string
   model: string
   response_model: string
+  // provider 是写入时的名称快照；provider_id 是关联用的稳定标识。
   provider: string
+  provider_id: string
   session_id: string
   http_code: number
   input_tokens: number
@@ -125,10 +128,10 @@ export const mockAccountUsageSnapshot = (variant: 'new' | 'old') => {
 export const mockProfiles: MockProfile[] = [
   {
     platform: 'claude',
-    defaultProviderId: 1,
+    defaultProviderId: '7d3c9a10-5b2e-4f6a-9c1d-000000000001',
     providers: [
       {
-        id: 1,
+        id: '7d3c9a10-5b2e-4f6a-9c1d-000000000001',
         name: 'Kimi Coding',
         apiUrl: 'https://api.kimi.com/coding',
         apiKey: 'sk-mockKimiCodingKey9f2c71d8',
@@ -164,7 +167,7 @@ export const mockProfiles: MockProfile[] = [
         activeModelMappingScheme: '日常编码',
       },
       {
-        id: 2,
+        id: '7d3c9a10-5b2e-4f6a-9c1d-000000000002',
         name: 'DeepSeek',
         apiUrl: 'https://api.deepseek.com/anthropic',
         apiKey: 'sk-mockDeepSeekKey41aa07be',
@@ -191,7 +194,7 @@ export const mockProfiles: MockProfile[] = [
         ],
       },
       {
-        id: 3,
+        id: '7d3c9a10-5b2e-4f6a-9c1d-000000000003',
         name: 'AnyRouter',
         apiUrl: 'https://api.anyrouter.top/v1',
         apiKey: 'sk-mockAnyRouterKey88d3e0c1',
@@ -209,10 +212,10 @@ export const mockProfiles: MockProfile[] = [
   },
   {
     platform: 'codex',
-    defaultProviderId: 4,
+    defaultProviderId: '7d3c9a10-5b2e-4f6a-9c1d-000000000004',
     providers: [
       {
-        id: 4,
+        id: '7d3c9a10-5b2e-4f6a-9c1d-000000000004',
         name: 'OpenAI Official',
         apiUrl: 'https://api.openai.com/v1',
         apiKey: 'sk-mockOpenAIKeyc207f51a',
@@ -227,7 +230,7 @@ export const mockProfiles: MockProfile[] = [
         },
       },
       {
-        id: 5,
+        id: '7d3c9a10-5b2e-4f6a-9c1d-000000000005',
         name: 'AnyRouter',
         apiUrl: 'https://api.anyrouter.top/v1',
         apiKey: 'sk-mockAnyRouterKey88d3e0c1',
@@ -244,10 +247,10 @@ export const mockProfiles: MockProfile[] = [
   },
   {
     platform: 'gemini',
-    defaultProviderId: 6,
+    defaultProviderId: '7d3c9a10-5b2e-4f6a-9c1d-000000000006',
     providers: [
       {
-        id: 6,
+        id: '7d3c9a10-5b2e-4f6a-9c1d-000000000006',
         name: 'Google AI Studio',
         apiUrl: 'https://generativelanguage.googleapis.com',
         apiKey: 'AIzaSyMockGoogleKey7d41b209',
@@ -262,7 +265,7 @@ export const mockProfiles: MockProfile[] = [
         },
       },
       {
-        id: 7,
+        id: '7d3c9a10-5b2e-4f6a-9c1d-000000000007',
         name: '302.AI',
         apiUrl: 'https://api.302.ai/gemini',
         apiKey: 'sk-mock302Key5e96c2d4',
@@ -308,17 +311,25 @@ const mulberry32 = (seed: number): Rng => {
 
 const pick = <T>(rng: Rng, items: readonly T[]): T => items[Math.floor(rng() * items.length)]
 
+// 与后端一致：会话与日志只记标识，展示时按当前配置取名称；配置里已没有该标识即视为已删除。
+export const mockProviderView = (platform: string, providerID: string) => {
+  const provider = mockProfiles.find((p) => p.platform === platform)?.providers.find((item) => item.id === providerID)
+  return provider
+    ? { provider_id: providerID, provider_name: provider.name, provider_removed: false }
+    : { provider_id: providerID, provider_name: '', provider_removed: true }
+}
+
 const buildLogs = (): MockRequestLog[] => {
   const rng = mulberry32(20261105)
-  const sessions: { platform: string; provider: string; model: string; id: string }[] = [
-    { platform: 'claude', provider: 'Kimi Coding', model: 'claude-sonnet-4-5', id: 'a1f42c9e-session-01' },
-    { platform: 'claude', provider: 'DeepSeek', model: 'claude-opus-4-1', id: 'b8d31107-session-02' },
-    { platform: 'claude', provider: 'Kimi Coding', model: 'claude-sonnet-4-5', id: 'c22019fa-session-03' },
-    { platform: 'codex', provider: 'OpenAI Official', model: 'gpt-5-codex', id: 'd14e88b0-session-04' },
-    { platform: 'codex', provider: 'AnyRouter', model: 'gpt-5', id: 'e90a63d2-session-05' },
-    { platform: 'gemini', provider: 'Google AI Studio', model: 'gemini-2.5-pro', id: 'f3110c44-session-06' },
-    { platform: 'gemini', provider: '302.AI', model: 'gemini-2.5-flash', id: '04bb77e9-session-07' },
-    { platform: 'gemini', provider: 'Google AI Studio', model: 'gemini-3-pro-preview', id: '12c8aa5f-session-08' },
+  const sessions: { platform: string; providerId: string; model: string; id: string }[] = [
+    { platform: 'claude', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000001', model: 'claude-sonnet-4-5', id: 'a1f42c9e-session-01' },
+    { platform: 'claude', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000002', model: 'claude-opus-4-1', id: 'b8d31107-session-02' },
+    { platform: 'claude', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000001', model: 'claude-sonnet-4-5', id: 'c22019fa-session-03' },
+    { platform: 'codex', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000004', model: 'gpt-5-codex', id: 'd14e88b0-session-04' },
+    { platform: 'codex', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000005', model: 'gpt-5', id: 'e90a63d2-session-05' },
+    { platform: 'gemini', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000006', model: 'gemini-2.5-pro', id: 'f3110c44-session-06' },
+    { platform: 'gemini', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000007', model: 'gemini-2.5-flash', id: '04bb77e9-session-07' },
+    { platform: 'gemini', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000006', model: 'gemini-3-pro-preview', id: '12c8aa5f-session-08' },
   ]
 
   const logs: MockRequestLog[] = []
@@ -344,7 +355,8 @@ const buildLogs = (): MockRequestLog[] => {
         platform: s.platform,
         model: s.model,
         response_model: s.platform === 'gemini' ? '' : s.model,
-        provider: s.provider,
+        provider: mockProviderView(s.platform, s.providerId).provider_name,
+        provider_id: s.providerId,
         session_id: s.id,
         http_code: failed ? pick(rng, [401, 429, 500] as const) : 200,
         input_tokens: input,
@@ -420,7 +432,7 @@ export const mockSessions = (platform: string) => {
     .map(([sessionId, logs]) => ({
       platform,
       session_id: sessionId,
-      provider_name: logs[0].provider,
+      ...mockProviderView(platform, logs[0].provider_id),
       last_success_at: logs.map((l) => l.created_at).sort().at(-1) ?? logs[0].created_at,
       created_at: logs.map((l) => l.created_at).sort()[0],
       requests: logs.length,

@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 import { providerTabs, type ProviderTab } from '../../constants/platforms'
 import type { ProviderRecord } from '../../services/providers'
+import type { ProviderID } from '../../services/routing'
 import { showToast } from '../../utils/toast'
 import type { TranslateFn } from '../../types/i18n'
 import { entryKey, type DirectoryEntry } from './directoryEntry'
@@ -19,7 +20,7 @@ export const useProviderEditor = (t: TranslateFn, store: ProviderProfilesStore) 
     open: false,
     editing: false,
     platform: 'claude' as ProviderTab,
-    providerId: 0,
+    providerId: '' as ProviderID,
     form: emptyProviderForm(),
     errors: emptyProviderErrors(),
     saving: false,
@@ -31,7 +32,7 @@ export const useProviderEditor = (t: TranslateFn, store: ProviderProfilesStore) 
     editorState.open = true
     editorState.editing = false
     editorState.platform = platform ?? (filter.value === 'all' ? 'claude' : filter.value)
-    editorState.providerId = 0
+    editorState.providerId = ''
     editorState.form = emptyProviderForm()
     editorState.errors = emptyProviderErrors()
   }
@@ -107,13 +108,14 @@ export const useProviderEditor = (t: TranslateFn, store: ProviderProfilesStore) 
           if (editorState.editing) {
             const index = providers.findIndex((p) => p.id === editorState.providerId)
             if (index < 0) return false
-            // 后端约束：已有供应商的 name 不可修改（id 稳定名）。
-            providers.splice(index, 1, { ...providers[index], ...patch })
+            // 名称只是展示属性，可以修改：会话绑定、默认供应商与历史用量都只认标识。
+            providers.splice(index, 1, { ...providers[index], ...patch, name: editorState.form.name.trim() })
             return true
           }
-          const nextId = Math.max(0, ...providers.map((p) => p.id)) + 1
+          // 标识由后端在保存时分配（UUID，永不复用）；前端不生成标识，
+          // 否则删除后重建会复用旧标识，让旧会话绑定与历史用量串到新供应商上。
           providers.unshift({
-            id: nextId,
+            id: '',
             name: editorState.form.name.trim(),
             tint: '',
             accent: '',
@@ -160,7 +162,7 @@ export const useProviderEditor = (t: TranslateFn, store: ProviderProfilesStore) 
     editorState.open = true
     editorState.editing = false
     editorState.platform = targetPlatform
-    editorState.providerId = 0
+    editorState.providerId = ''
     editorState.form = form
     editorState.errors = emptyProviderErrors()
   }

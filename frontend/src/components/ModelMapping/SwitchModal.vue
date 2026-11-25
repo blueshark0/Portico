@@ -7,6 +7,7 @@ import RuleTable from './RuleTable.vue'
 import {
   fetchRouteProfile,
   setActiveModelMappingScheme,
+  type ProviderID,
   type RouteProfile,
 } from '../../services/routing'
 import {
@@ -22,7 +23,7 @@ const props = withDefaults(
   defineProps<{
     open: boolean
     platform: string
-    providerId: number
+    providerId: ProviderID
     platformLabel: string
     providerName: string
     returnLabel?: string

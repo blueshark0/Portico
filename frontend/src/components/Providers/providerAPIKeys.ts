@@ -1,4 +1,4 @@
-import type { ProviderRecord, RouteProfile } from '../../services/routing'
+import type { ProviderID, ProviderRecord, RouteProfile } from '../../services/routing'
 
 export type ProviderAPIKeyDraft = {
   id: string
@@ -36,7 +36,7 @@ export const providerAPIKeyTail = (key: ProviderAPIKeyDraft | null) => {
 
 export const cloneWithActiveAPIKey = (
   profile: RouteProfile,
-  providerID: number,
+  providerID: ProviderID,
   keyID: string,
 ): RouteProfile => {
   const draft = JSON.parse(JSON.stringify(profile)) as RouteProfile

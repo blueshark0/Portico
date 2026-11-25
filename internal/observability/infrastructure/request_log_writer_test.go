@@ -26,6 +26,7 @@ func TestRequestLogWriter_ProcessWritesBatch(t *testing.T) {
 			Model:             "claude-sonnet-4",
 			ResponseModel:     "claude-sonnet-4-20250514",
 			Provider:          "alpha-temp",
+			ProviderID:        "alpha-id",
 			HttpCode:          502,
 			InputTokens:       11,
 			OutputTokens:      22,
@@ -79,6 +80,13 @@ func TestRequestLogWriter_ProcessWritesBatch(t *testing.T) {
 	}
 	if provider != "alpha-temp" {
 		t.Fatalf("expected provider alpha-temp, got %q", provider)
+	}
+	var providerID string
+	if err := db.QueryRow("SELECT provider_id FROM request_log WHERE provider = 'alpha-temp'").Scan(&providerID); err != nil {
+		t.Fatalf("query provider_id: %v", err)
+	}
+	if providerID != "alpha-id" {
+		t.Fatalf("expected provider_id alpha-id, got %q", providerID)
 	}
 	if responseModel != "claude-sonnet-4-20250514" {
 		t.Fatalf("expected response model to be persisted, got %q", responseModel)

@@ -1,22 +1,27 @@
 package domain
 
+import "portico/internal/shared/kernel"
+
 type RequestLog struct {
 	ID       int64  `json:"id"`
 	Platform string `json:"platform"`
 	Model    string `json:"model"`
 	// ResponseModel 是上游响应自报的模型；空字符串表示历史记录或上游未返回。
-	ResponseModel     string  `json:"response_model"`
-	Provider          string  `json:"provider"`
-	SessionID         string  `json:"session_id"`
-	HttpCode          int     `json:"http_code"`
-	InputTokens       int     `json:"input_tokens"`
-	OutputTokens      int     `json:"output_tokens"`
-	CacheCreateTokens int     `json:"cache_create_tokens"`
-	CacheReadTokens   int     `json:"cache_read_tokens"`
-	ReasoningTokens   int     `json:"reasoning_tokens"`
-	IsStream          bool    `json:"is_stream"`
-	IsFast            bool    `json:"is_fast"`
-	DurationSec       float64 `json:"duration_sec"`
+	ResponseModel string `json:"response_model"`
+	// Provider 是供应商名称，仅用于展示：库里存写入时的快照，查询结果由 facade
+	// 换成当前名称（供应商已删除时保留快照）。关联、筛选、分组一律用 ProviderID。
+	Provider          string            `json:"provider"`
+	ProviderID        kernel.ProviderID `json:"provider_id"`
+	SessionID         string            `json:"session_id"`
+	HttpCode          int               `json:"http_code"`
+	InputTokens       int               `json:"input_tokens"`
+	OutputTokens      int               `json:"output_tokens"`
+	CacheCreateTokens int               `json:"cache_create_tokens"`
+	CacheReadTokens   int               `json:"cache_read_tokens"`
+	ReasoningTokens   int               `json:"reasoning_tokens"`
+	IsStream          bool              `json:"is_stream"`
+	IsFast            bool              `json:"is_fast"`
+	DurationSec       float64           `json:"duration_sec"`
 	// TTFTSec 是成功响应首条 data 事件或 JSON body 到达的耗时；
 	// 0 表示历史记录或无可用数据，前端应显示为暂无数据。
 	TTFTSec         float64 `json:"ttft_sec"`
@@ -82,18 +87,29 @@ type LogStats struct {
 	Series           []LogStatsSeries `json:"series"`
 }
 
+// LogProviderOption 是日志筛选的供应商选项，按稳定标识区分。
+type LogProviderOption struct {
+	ProviderID kernel.ProviderID `json:"provider_id"`
+	Platform   string            `json:"platform"`
+	// Name 是展示名称：供应商仍存在时为当前名称，已删除时为日志里最近的名称快照。
+	Name string `json:"name"`
+	// Removed 表示该标识已不在当前配置中。
+	Removed bool `json:"removed"`
+}
+
 type ProviderDailyStat struct {
-	Provider           string  `json:"provider"`
-	TotalRequests      int64   `json:"total_requests"`
-	SuccessfulRequests int64   `json:"successful_requests"`
-	FailedRequests     int64   `json:"failed_requests"`
-	SuccessRate        float64 `json:"success_rate"`
-	InputTokens        int64   `json:"input_tokens"`
-	OutputTokens       int64   `json:"output_tokens"`
-	ReasoningTokens    int64   `json:"reasoning_tokens"`
-	CacheCreateTokens  int64   `json:"cache_create_tokens"`
-	CacheReadTokens    int64   `json:"cache_read_tokens"`
-	CostTotal          float64 `json:"cost_total"`
+	ProviderID         kernel.ProviderID `json:"provider_id"`
+	Provider           string            `json:"provider"`
+	TotalRequests      int64             `json:"total_requests"`
+	SuccessfulRequests int64             `json:"successful_requests"`
+	FailedRequests     int64             `json:"failed_requests"`
+	SuccessRate        float64           `json:"success_rate"`
+	InputTokens        int64             `json:"input_tokens"`
+	OutputTokens       int64             `json:"output_tokens"`
+	ReasoningTokens    int64             `json:"reasoning_tokens"`
+	CacheCreateTokens  int64             `json:"cache_create_tokens"`
+	CacheReadTokens    int64             `json:"cache_read_tokens"`
+	CostTotal          float64           `json:"cost_total"`
 }
 
 // AppLogEntry 是 ~/.portico/app.log 中的一条日志（续行已合并进 Message）。

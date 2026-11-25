@@ -105,6 +105,7 @@ func EnsureRequestLogTableWithDB(db *sql.DB) error {
 		model TEXT,
 		response_model TEXT,
 		provider TEXT,
+		provider_id TEXT,
 		http_code INTEGER,
 		input_tokens INTEGER,
 		output_tokens INTEGER,
@@ -137,6 +138,8 @@ func EnsureRequestLogTableWithDB(db *sql.DB) error {
 		{Name: "total_cost", Definition: "REAL"},
 		{Name: "has_pricing", Definition: "INTEGER"},
 		{Name: "session_id", Definition: "TEXT"},
+		// provider_id 为 NULL 表示"尚未换算"，由 backfillRequestLogProviderIDs 回填；新写入总是带值。
+		{Name: "provider_id", Definition: "TEXT"},
 	}); err != nil {
 		return err
 	}
@@ -146,10 +149,13 @@ func EnsureRequestLogTableWithDB(db *sql.DB) error {
 
 	indexStatements := []string{
 		"CREATE INDEX IF NOT EXISTS idx_request_log_platform_created_at ON request_log(platform, created_at DESC)",
-		"CREATE INDEX IF NOT EXISTS idx_request_log_provider_created_at ON request_log(provider, created_at DESC)",
-		"CREATE INDEX IF NOT EXISTS idx_request_log_platform_provider_created_at ON request_log(platform, provider, created_at DESC)",
+		"CREATE INDEX IF NOT EXISTS idx_request_log_provider_id_created_at ON request_log(provider_id, created_at DESC)",
+		"CREATE INDEX IF NOT EXISTS idx_request_log_platform_provider_id_created_at ON request_log(platform, provider_id, created_at DESC)",
 		"CREATE INDEX IF NOT EXISTS idx_request_log_created_at ON request_log(created_at)",
 		"CREATE INDEX IF NOT EXISTS idx_request_log_platform_session ON request_log(platform, session_id)",
+		// 名称只是展示快照，不再按名称筛选或分组，旧的名称索引直接删除。
+		"DROP INDEX IF EXISTS idx_request_log_provider_created_at",
+		"DROP INDEX IF EXISTS idx_request_log_platform_provider_created_at",
 	}
 	for _, stmt := range indexStatements {
 		if _, err := db.Exec(stmt); err != nil {

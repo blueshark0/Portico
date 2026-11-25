@@ -38,9 +38,9 @@ func TestCodexBackgroundTaskKeepsBindingAndRecordsVisibility(t *testing.T) {
 		Headers:   map[string]string{},
 		Profile: routingdomain.RouteProfile{
 			Platform:          kernel.PlatformCodex,
-			DefaultProviderID: intPtr(1),
+			DefaultProviderID: idPtr("p1"),
 			Providers: []routingdomain.Provider{{
-				ID:       1,
+				ID:       "p1",
 				Name:     "provider-a",
 				APIURL:   upstream.URL,
 				APIKey:   "test-key",
@@ -58,7 +58,7 @@ func TestCodexBackgroundTaskKeepsBindingAndRecordsVisibility(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("route failed: ok=%v err=%v", ok, err)
 	}
-	if got := sessionRepo.bindings["codex:background-session"]; got != "provider-a" {
+	if got := sessionRepo.bindings["codex:background-session"]; got != "p1" {
 		t.Fatalf("background task must retain provider stickiness, got %q", got)
 	}
 	background, recorded := sessionRepo.backgroundRecords["codex:background-session"]

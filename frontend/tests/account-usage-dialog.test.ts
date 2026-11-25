@@ -43,7 +43,7 @@ const oldSnapshot = (): AccountUsageSnapshot => ({
 })
 
 const provider = (overrides: Partial<ProviderRecord> = {}): ProviderRecord => ({
-  id: 1,
+  id: 'p1',
   name: 'Kimi Coding',
   apiUrl: 'https://api.kimi.com/coding',
   apiKey: 'sk-first',

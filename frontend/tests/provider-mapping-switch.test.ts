@@ -21,7 +21,7 @@ vi.mock('../src/utils/toast', () => ({ showToast: vi.fn() }))
 const t = ((key: string) => key) as TranslateFn
 
 const provider: ProviderRecord = {
-  id: 1,
+  id: 'p1',
   name: 'Example',
   apiUrl: 'https://example.com',
   apiKey: 'sk-first',
@@ -46,14 +46,14 @@ const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
 const directoryWithProfile = () => {
   const directory = useProviderDirectory(t)
-  const profile = clone({ platform: 'claude', defaultProviderId: 1, providers: [provider] }) as RouteProfile
+  const profile = clone({ platform: 'claude', defaultProviderId: 'p1', providers: [provider] }) as RouteProfile
   directory.profiles.claude = profile
   const entry: DirectoryEntry = { platform: 'claude', platformLabel: 'Claude Code', provider: profile.providers[0] }
   return { directory, entry }
 }
 
 const profileWithMapping = (name: string) => {
-  const saved = clone({ platform: 'claude', defaultProviderId: 1, providers: [provider] }) as RouteProfile
+  const saved = clone({ platform: 'claude', defaultProviderId: 'p1', providers: [provider] }) as RouteProfile
   saved.providers[0].activeModelMappingScheme = name
   const scheme = saved.providers[0].modelMappingSchemes?.find((item) => item.name === name)
   saved.providers[0].modelMapping = { ...(scheme?.mapping ?? {}) }
@@ -75,9 +75,9 @@ describe('provider immediate mapping switching', () => {
     const revision = useQuickSwitch().profileRevision.value
 
     const pending = directory.setActiveMappingScheme(entry, 'Review')
-    expect(api.setMapping).toHaveBeenCalledWith('claude', 1, 'Review')
+    expect(api.setMapping).toHaveBeenCalledWith('claude', 'p1', 'Review')
     expect(directory.profiles.claude).toBe(original)
-    expect(directory.switchingMappingKey.value).toBe('claude:1')
+    expect(directory.switchingMappingKey.value).toBe('claude:p1')
 
     resolveSave(saved)
     await expect(pending).resolves.toBe(true)
@@ -108,7 +108,7 @@ describe('provider immediate mapping switching', () => {
     api.setMapping.mockResolvedValue(saved)
 
     await expect(directory.setActiveMappingScheme(entry, '')).resolves.toBe(true)
-    expect(api.setMapping).toHaveBeenCalledWith('claude', 1, '')
+    expect(api.setMapping).toHaveBeenCalledWith('claude', 'p1', '')
     expect(directory.profiles.claude?.providers[0].activeModelMappingScheme).toBe('')
     expect(directory.profiles.claude?.providers[0].modelMappingSchemes).toHaveLength(2)
   })
@@ -122,12 +122,12 @@ describe('provider immediate mapping switching', () => {
 
   it('makes key and mapping switching mutually exclusive', async () => {
     const { directory, entry } = directoryWithProfile()
-    directory.switchingKey.value = 'claude:1'
+    directory.switchingKey.value = 'claude:p1'
     await expect(directory.setActiveMappingScheme(entry, 'Review')).resolves.toBe(false)
     expect(api.setMapping).not.toHaveBeenCalled()
 
     directory.switchingKey.value = ''
-    directory.switchingMappingKey.value = 'claude:1'
+    directory.switchingMappingKey.value = 'claude:p1'
     await expect(directory.setActiveAPIKey(entry, 'second')).resolves.toBe(false)
     expect(api.saveKey).not.toHaveBeenCalled()
     directory.switchingMappingKey.value = ''

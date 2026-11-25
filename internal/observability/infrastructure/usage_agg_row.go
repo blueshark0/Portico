@@ -11,7 +11,7 @@ import (
 // 共用的行结构：新增 token 维度时只需改这里与各查询的 SELECT 列，
 // 不再需要同步三份 Scan 与三份 UsageSnapshot 组装。
 type usageAggRow struct {
-	key            string // 时间 bucket 或 provider 名
+	key            string // 时间 bucket 或供应商标识
 	model          string
 	totalRequests  int64
 	successfulReqs int64 // 仅 withSuccess 查询填充
@@ -24,9 +24,10 @@ type usageAggRow struct {
 }
 
 // scanUsageAggRow 按统一列序扫描一行：key, model, total_requests,
-// [successful_requests,] input, output, reasoning, cache_create, cache_read, is_fast。
+// [successful_requests,] input, output, reasoning, cache_create, cache_read, is_fast，
+// 查询在这些列之后多选的列依次扫进 extra。
 // 返回的 bool 表示该行 key 是否有效（无效行应跳过）。
-func scanUsageAggRow(rows *sql.Rows, withSuccess bool) (usageAggRow, bool, error) {
+func scanUsageAggRow(rows *sql.Rows, withSuccess bool, extra ...any) (usageAggRow, bool, error) {
 	var key, model sql.NullString
 	var totalRequests, successfulReqs sql.NullInt64
 	var input, output, reasoning, cacheCreate, cacheRead, isFast sql.NullInt64
@@ -36,6 +37,7 @@ func scanUsageAggRow(rows *sql.Rows, withSuccess bool) (usageAggRow, bool, error
 		dest = append(dest, &successfulReqs)
 	}
 	dest = append(dest, &input, &output, &reasoning, &cacheCreate, &cacheRead, &isFast)
+	dest = append(dest, extra...)
 	if err := rows.Scan(dest...); err != nil {
 		return usageAggRow{}, false, err
 	}

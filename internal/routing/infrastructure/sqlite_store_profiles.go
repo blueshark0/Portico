@@ -18,13 +18,13 @@ func (s *SQLiteStore) GetProfile(ctx context.Context, platform kernel.Platform) 
 		Providers: []domain.Provider{},
 	}
 
-	var defaultProviderID sql.NullInt64
+	var defaultProviderID sql.NullString
 	if err := db.QueryRowContext(ctx, `SELECT default_provider_id FROM route_profiles WHERE platform = ?`, platform.String()).Scan(&defaultProviderID); err != nil {
 		if err != sql.ErrNoRows {
 			return domain.RouteProfile{}, err
 		}
-	} else if defaultProviderID.Valid {
-		value := int(defaultProviderID.Int64)
+	} else if defaultProviderID.Valid && defaultProviderID.String != "" {
+		value := kernel.ProviderID(defaultProviderID.String)
 		profile.DefaultProviderID = &value
 	}
 
@@ -169,7 +169,7 @@ func saveProfileTx(ctx context.Context, tx *sql.Tx, profile domain.RouteProfile)
 	profile = profile.Normalize()
 	var defaultProviderID any
 	if profile.DefaultProviderID != nil {
-		defaultProviderID = *profile.DefaultProviderID
+		defaultProviderID = profile.DefaultProviderID.String()
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO route_profiles(platform, default_provider_id, updated_at)
 		VALUES (?, ?, CURRENT_TIMESTAMP)
@@ -183,7 +183,7 @@ func saveProfileTx(ctx context.Context, tx *sql.Tx, profile domain.RouteProfile)
 	if err != nil {
 		return err
 	}
-	incomingIDs := make(map[int]struct{}, len(profile.Providers))
+	incomingIDs := make(map[kernel.ProviderID]struct{}, len(profile.Providers))
 	for _, provider := range profile.Providers {
 		incomingIDs[provider.ID] = struct{}{}
 	}
@@ -191,9 +191,16 @@ func saveProfileTx(ctx context.Context, tx *sql.Tx, profile domain.RouteProfile)
 		if _, ok := incomingIDs[providerID]; ok {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM providers WHERE platform = ? AND id = ?`, profile.Platform.String(), providerID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM providers WHERE platform = ? AND id = ?`, profile.Platform.String(), providerID.String()); err != nil {
 			return err
 		}
+	}
+	// 名称可以修改，逐行 upsert 时互换名称（A↔B）或链式改名会在中途撞上
+	// UNIQUE(platform, name)。先把留存行的名称换成由标识拼出的占位值，随后的
+	// upsert 再写入最终名称。占位值以空格开头：最终名称都经 Normalize 去掉了首尾
+	// 空白，标识又唯一，所以占位值既不会互相冲突，也不会与任何最终名称冲突。
+	if _, err := tx.ExecContext(ctx, `UPDATE providers SET name = ' ' || id WHERE platform = ?`, profile.Platform.String()); err != nil {
+		return err
 	}
 	for _, provider := range profile.Providers {
 		supportedModelsJSON, err := encodeJSONMap(provider.SupportedModels)
@@ -249,7 +256,7 @@ func saveProfileTx(ctx context.Context, tx *sql.Tx, profile domain.RouteProfile)
 				ELSE COALESCE(providers.archived_at, excluded.archived_at)
 			END`,
 			profile.Platform.String(),
-			provider.ID,
+			provider.ID.String(),
 			provider.Name,
 			provider.APIURL,
 			provider.APIKey,
@@ -276,16 +283,16 @@ func saveProfileTx(ctx context.Context, tx *sql.Tx, profile domain.RouteProfile)
 	return nil
 }
 
-func loadProviderIDs(ctx context.Context, tx *sql.Tx, platform string) ([]int, error) {
+func loadProviderIDs(ctx context.Context, tx *sql.Tx, platform string) ([]kernel.ProviderID, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM providers WHERE platform = ?`, platform)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	ids := make([]int, 0)
+	ids := make([]kernel.ProviderID, 0)
 	for rows.Next() {
-		var id int
+		var id kernel.ProviderID
 		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}

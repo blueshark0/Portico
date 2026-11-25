@@ -2,6 +2,7 @@ package wails
 
 import (
 	"context"
+	"portico/internal/shared/kernel"
 
 	routingapp "portico/internal/routing/application"
 	routingdomain "portico/internal/routing/domain"
@@ -25,7 +26,7 @@ func (f *RoutingFacade) SaveProfile(profile routingdomain.RouteProfile) (routing
 
 func (f *RoutingFacade) SaveModelMappingScheme(
 	platform string,
-	providerID int,
+	providerID kernel.ProviderID,
 	originalName string,
 	scheme routingdomain.ModelMappingScheme,
 	activate bool,
@@ -35,9 +36,9 @@ func (f *RoutingFacade) SaveModelMappingScheme(
 
 func (f *RoutingFacade) CopyModelMappingScheme(
 	platform string,
-	sourceProviderID int,
+	sourceProviderID kernel.ProviderID,
 	sourceSchemeName string,
-	targetProviderID int,
+	targetProviderID kernel.ProviderID,
 	targetSchemeName string,
 ) (routingdomain.RouteProfile, error) {
 	return f.service.CopyModelMappingScheme(
@@ -45,11 +46,11 @@ func (f *RoutingFacade) CopyModelMappingScheme(
 	)
 }
 
-func (f *RoutingFacade) DeleteModelMappingScheme(platform string, providerID int, name string) (routingdomain.RouteProfile, error) {
+func (f *RoutingFacade) DeleteModelMappingScheme(platform string, providerID kernel.ProviderID, name string) (routingdomain.RouteProfile, error) {
 	return f.service.DeleteModelMappingScheme(context.Background(), platform, providerID, name)
 }
 
-func (f *RoutingFacade) SetActiveModelMappingScheme(platform string, providerID int, name string) (routingdomain.RouteProfile, error) {
+func (f *RoutingFacade) SetActiveModelMappingScheme(platform string, providerID kernel.ProviderID, name string) (routingdomain.RouteProfile, error) {
 	return f.service.SetActiveModelMappingScheme(context.Background(), platform, providerID, name)
 }
 

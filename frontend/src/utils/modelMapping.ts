@@ -1,4 +1,4 @@
-import type { ModelMappingScheme, ProviderRecord } from '../services/routing'
+import type { ModelMappingScheme, ProviderID, ProviderRecord, RouteProfile } from '../services/routing'
 
 export const schemeMapping = (scheme?: ModelMappingScheme | null): Record<string, string> =>
   Object.fromEntries(
@@ -16,15 +16,28 @@ export const activeSchemeOf = (provider?: ProviderRecord | null): ModelMappingSc
 export const activeMappingOf = (provider?: ProviderRecord | null): Record<string, string> =>
   schemeMapping(activeSchemeOf(provider))
 
-export const mappingManagerPath = (platform: string, providerID: number) =>
-  `/providers/${encodeURIComponent(platform)}/${providerID}/mapping`
+// 方案来源按标识取来源供应商的当前名称：来源改名后这里随之更新；来源已删除
+// （或旧数据没有标识）时回退到复制时记录的名称快照。
+export const copiedFromProviderLabel = (
+  profile: RouteProfile | null | undefined,
+  scheme: ModelMappingScheme | null | undefined,
+): string => {
+  if (!scheme) return ''
+  const source = scheme.copiedFromProviderId
+    ? profile?.providers.find((provider) => provider.id === scheme.copiedFromProviderId)
+    : undefined
+  return source?.name ?? scheme.copiedFromProviderName ?? ''
+}
 
-export const mappingCreatePath = (platform: string, providerID: number, copyFrom = '') => {
+export const mappingManagerPath = (platform: string, providerID: ProviderID) =>
+  `/providers/${encodeURIComponent(platform)}/${encodeURIComponent(providerID)}/mapping`
+
+export const mappingCreatePath = (platform: string, providerID: ProviderID, copyFrom = '') => {
   const query = copyFrom ? `?copy=${encodeURIComponent(copyFrom)}` : ''
   return `${mappingManagerPath(platform, providerID)}/new${query}`
 }
 
-export const mappingEditPath = (platform: string, providerID: number, name: string) =>
+export const mappingEditPath = (platform: string, providerID: ProviderID, name: string) =>
   `${mappingManagerPath(platform, providerID)}/edit?scheme=${encodeURIComponent(name)}`
 
 export const firstMappingPair = (scheme: ModelMappingScheme) => {

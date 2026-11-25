@@ -6,6 +6,7 @@ import (
 	"time"
 
 	sessiondomain "portico/internal/sessions/domain"
+	"portico/internal/shared/kernel"
 )
 
 type sessionRepoStub struct {
@@ -14,11 +15,11 @@ type sessionRepoStub struct {
 	lastPlat    string
 }
 
-func (s *sessionRepoStub) GetSessionProvider(platform, sessionID string) (string, error) {
+func (s *sessionRepoStub) GetSessionProvider(platform, sessionID string) (kernel.ProviderID, error) {
 	return "", nil
 }
 
-func (s *sessionRepoStub) BindSessionToProvider(platform, sessionID, providerName string) error {
+func (s *sessionRepoStub) BindSessionToProvider(platform, sessionID string, providerID kernel.ProviderID) error {
 	return nil
 }
 
@@ -30,7 +31,11 @@ func (s *sessionRepoStub) RecordSessionBackground(platform, sessionID string, ba
 	return nil
 }
 
-func (s *sessionRepoStub) GetProviderSessions(platform, providerName string) ([]sessiondomain.SessionBinding, error) {
+func (s *sessionRepoStub) ListSessionsBoundTo(platform string, providerIDs []kernel.ProviderID) ([]string, error) {
+	return nil, nil
+}
+
+func (s *sessionRepoStub) ListSessionsNotBoundTo(platform string, providerIDs []kernel.ProviderID) ([]string, error) {
 	return nil, nil
 }
 
@@ -59,6 +64,12 @@ type cacheStub struct {
 
 func (c *cacheStub) InvalidateSession(platform, sessionID string) {
 	c.invalidations = append(c.invalidations, platform+":"+sessionID)
+}
+
+func (c *cacheStub) InvalidateProviders(platform string, providerIDs []kernel.ProviderID) {
+	for _, id := range providerIDs {
+		c.invalidations = append(c.invalidations, platform+":provider:"+id.String())
+	}
 }
 
 func TestService_UnbindInvalidatesCaches(t *testing.T) {

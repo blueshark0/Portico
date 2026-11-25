@@ -12,7 +12,7 @@ import {
   type ProviderRecord,
   type RouteProfile,
 } from '../../services/routing'
-import { mappingManagerPath, schemesOf } from '../../utils/modelMapping'
+import { copiedFromProviderLabel, mappingManagerPath, schemesOf } from '../../utils/modelMapping'
 import { getErrorMessage } from '../../utils/errors'
 import { showToast } from '../../utils/toast'
 
@@ -33,7 +33,7 @@ const saved = ref(false)
 let loadSerial = 0
 
 const platform = computed(() => String(route.params.platform ?? ''))
-const providerID = computed(() => Number(route.params.providerId))
+const providerID = computed(() => String(route.params.providerId ?? ''))
 const creating = computed(() => route.path.endsWith('/new'))
 const sourceName = computed(() => {
   const value = creating.value ? route.query.copy : route.query.scheme
@@ -51,7 +51,10 @@ const isActive = computed(() =>
 )
 const editingCopiedFrom = computed(() => {
   if (creating.value) return ''
-  return schemesOf(provider.value).find((scheme) => scheme.name === sourceName.value)?.copiedFromProviderName ?? ''
+  return copiedFromProviderLabel(
+    profile.value,
+    schemesOf(provider.value).find((scheme) => scheme.name === sourceName.value),
+  )
 })
 const pageTitle = computed(() =>
   creating.value ? t('modelMapping.createTitle') : t('modelMapping.editTitle'),

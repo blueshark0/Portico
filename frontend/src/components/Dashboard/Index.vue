@@ -61,7 +61,7 @@ const manageKeys = (client: DashboardClient) => {
   if (!client.providerId) return
   void router.push({
     path: '/providers',
-    query: { platform: client.platform, providerId: String(client.providerId), edit: '1' },
+    query: { platform: client.platform, providerId: client.providerId, edit: '1' },
   })
 }
 
@@ -189,7 +189,7 @@ const copyEndpoint = async () => {
               class="dash-recent-row"
               @click="goToSessions"
             >
-              <span class="dash-recent-name">{{ session.providerName }} · {{ session.platformLabel }}</span>
+              <span class="dash-recent-name">{{ session.providerRemoved ? t('sessionsPage.providerRemoved') : (session.providerName || '—') }} · {{ session.platformLabel }}</span>
               <span class="dash-recent-meta cs-mono" :title="session.sessionId">{{ shortSessionId(session.sessionId) }}</span>
               <span class="dash-recent-time">{{ formatSessionTime(session.lastSuccessAt) }}</span>
               <hr v-if="index < recentSessions.length - 1" class="cs-divider" />
@@ -237,7 +237,7 @@ const copyEndpoint = async () => {
     <MappingSchemeSwitchModal
       :open="!!mappingClient"
       :platform="mappingClient?.platform ?? ''"
-      :provider-id="mappingClient?.providerId ?? 0"
+      :provider-id="mappingClient?.providerId ?? ''"
       :platform-label="mappingClient?.label ?? ''"
       :provider-name="mappingClient?.providerName ?? ''"
       @close="mappingClient = null"

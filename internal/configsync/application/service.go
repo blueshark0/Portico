@@ -87,14 +87,52 @@ func (s *Service) GetRemoteSnapshotMeta(ctx context.Context) (configsyncdomain.R
 		return configsyncdomain.RemoteSnapshotMeta{}, err
 	}
 
-	payload, err := s.remote.Download(ctx, settings, configsyncdomain.RemoteSnapshotFile)
+	_, meta, err := s.downloadLatestSnapshot(ctx, settings)
 	if err != nil {
 		if errors.Is(err, ErrRemoteSnapshotNotFound) {
 			return configsyncdomain.RemoteSnapshotMeta{}, nil
 		}
 		return configsyncdomain.RemoteSnapshotMeta{}, err
 	}
-	return ReadEnvelopeMeta(payload)
+	return meta, nil
+}
+
+// downloadLatestSnapshot 返回云端最新的一份快照：v2 是当前格式，v1 是未升级的
+// v1.0.0 设备仍在写入的旧格式。两份都在时按信封里的 updatedAt 取较新的，
+// 未升级设备后来推送的配置不会被忽略；时间相同时取 v2。
+func (s *Service) downloadLatestSnapshot(
+	ctx context.Context,
+	settings configsyncdomain.SyncSettings,
+) ([]byte, configsyncdomain.RemoteSnapshotMeta, error) {
+	var (
+		latestPayload []byte
+		latestMeta    configsyncdomain.RemoteSnapshotMeta
+		latestAt      time.Time
+	)
+	for _, filename := range []string{configsyncdomain.RemoteSnapshotFile, configsyncdomain.LegacyRemoteSnapshotFileV1} {
+		payload, err := s.remote.Download(ctx, settings, filename)
+		if errors.Is(err, ErrRemoteSnapshotNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, configsyncdomain.RemoteSnapshotMeta{}, err
+		}
+		meta, err := ReadEnvelopeMeta(payload)
+		if err != nil {
+			return nil, configsyncdomain.RemoteSnapshotMeta{}, err
+		}
+		updatedAt, err := time.Parse(time.RFC3339, meta.UpdatedAt)
+		if err != nil {
+			return nil, configsyncdomain.RemoteSnapshotMeta{}, fmt.Errorf("云端配置文件损坏")
+		}
+		if latestPayload == nil || updatedAt.After(latestAt) {
+			latestPayload, latestMeta, latestAt = payload, meta, updatedAt
+		}
+	}
+	if latestPayload == nil {
+		return nil, configsyncdomain.RemoteSnapshotMeta{}, ErrRemoteSnapshotNotFound
+	}
+	return latestPayload, latestMeta, nil
 }
 
 func (s *Service) PushSnapshot(ctx context.Context, ui configsyncdomain.UIPreferences) (configsyncdomain.RemoteSnapshotMeta, error) {
@@ -131,11 +169,12 @@ func (s *Service) PullSnapshot(ctx context.Context) (configsyncdomain.ConfigSnap
 		return configsyncdomain.ConfigSnapshot{}, err
 	}
 
-	payload, err := s.remote.Download(ctx, settings, configsyncdomain.RemoteSnapshotFile)
+	payload, _, err := s.downloadLatestSnapshot(ctx, settings)
 	if err != nil {
 		return configsyncdomain.ConfigSnapshot{}, err
 	}
 
+	// v1 快照在这里换算成当前格式，前端与 ApplySnapshot 只会见到 v2 形态。
 	snapshot, _, err := DecryptSnapshot(payload, settings.SyncPassphrase)
 	if err != nil {
 		return configsyncdomain.ConfigSnapshot{}, err

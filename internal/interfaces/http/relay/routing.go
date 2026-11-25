@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -31,7 +32,7 @@ func (s *Server) routeToManualProvider(ctx *RelayContext) (bool, error) {
 	relayDebugf("session=%s platform=%s", sessionID, kind)
 
 	if provider, sessionAlreadyBound, sessionGeneration, ok := s.resolveBoundProvider(ctx, kind, sessionID); ok {
-		s.recordSessionActivity(kind, sessionID, provider.Name, sessionGeneration)
+		s.recordSessionActivity(kind, sessionID, provider.ID, sessionGeneration)
 		fwdCtx, err := s.prepareForwardContext(ctx, provider)
 		if err != nil {
 			return false, err
@@ -39,7 +40,7 @@ func (s *Server) routeToManualProvider(ctx *RelayContext) (bool, error) {
 		return s.executeAndHandleSession(fwdCtx, sessionID, sessionAlreadyBound, sessionGeneration)
 	}
 
-	provider, err := ctx.Profile.ResolveProvider("", ctx.RequestMeta.RequestedModel)
+	provider, err := ctx.Profile.ResolveDefaultProvider(ctx.RequestMeta.RequestedModel)
 	if err != nil {
 		return false, err
 	}
@@ -60,22 +61,24 @@ func (s *Server) resolveBoundProvider(
 		return nil, false, 0, false
 	}
 
-	boundProviderName, generation, err := s.sessionCache.GetSessionProviderSnapshot(kind, sessionID)
+	boundProviderID, generation, err := s.sessionCache.GetSessionProviderSnapshot(kind, sessionID)
 	if err != nil {
 		relayWarnf("查询会话绑定失败: %v", err)
 		return nil, false, generation, false
 	}
-	if boundProviderName == "" {
+	if boundProviderID.IsZero() {
 		return nil, false, generation, false
 	}
 
-	relayDebugf("session already bound: %s", boundProviderName)
-	provider, err := ctx.Profile.ResolveProvider(boundProviderName, ctx.RequestMeta.RequestedModel)
+	relayDebugf("session already bound: %s", boundProviderID)
+	provider, err := ctx.Profile.ResolveBoundProvider(boundProviderID, ctx.RequestMeta.RequestedModel)
 	if err == nil {
 		return provider, true, generation, true
 	}
 
-	relayWarnf("检测到失效会话绑定，session=%s provider=%s error=%v", sessionID, boundProviderName, err)
+	// 标识永不复用：解析失败只可能是供应商已删除、已归档、配置不完整或不支持该模型，
+	// 不会错配到别的上游。解除绑定后本次请求回退默认供应商。
+	relayWarnf("检测到失效会话绑定，session=%s provider=%s error=%v", sessionID, boundProviderID, err)
 	s.clearInvalidSessionBinding(kind, sessionID)
 	return nil, false, generation, false
 }
@@ -186,7 +189,7 @@ func (s *Server) executeAndHandleSession(
 		if sessionAlreadyBound {
 			s.recordCodexSessionVisibility(kind, sessionID, fwdCtx.IsBackgroundTask, sessionGeneration)
 		} else {
-			s.handleSuccessfulSession(kind, sessionID, fwdCtx.Provider.Name, sessionGeneration, fwdCtx.IsBackgroundTask)
+			s.handleSuccessfulSession(kind, sessionID, fwdCtx.Provider.ID, sessionGeneration, fwdCtx.IsBackgroundTask)
 		}
 		relayDebugf("request succeeded provider=%s duration=%.2fs", fwdCtx.Provider.Name, duration.Seconds())
 		return true, nil
@@ -199,23 +202,48 @@ func (s *Server) executeAndHandleSession(
 	return false, err
 }
 
-func (s *Server) handleSuccessfulSession(kind, sessionID, providerName string, generation uint64, backgroundTask bool) {
+func (s *Server) handleSuccessfulSession(kind, sessionID string, providerID kernel.ProviderID, generation uint64, backgroundTask bool) {
 	if sessionID == "" || s.sessionCache == nil {
 		return
 	}
-	if err := s.sessionCache.BindSessionToProviderGeneration(kind, sessionID, providerName, generation); err != nil {
+	if err := s.sessionCache.BindSessionToProviderGeneration(kind, sessionID, providerID, generation); err != nil {
 		relayWarnf("绑定会话失败: %v", err)
+		return
+	}
+	// 写后校验：供应商可能在本次请求转发期间被删除或归档。退役通知只能解除通知时
+	// 已经落库的绑定，所以在写入之后再读一次当前配置。routing 先刷新配置缓存再发通知，
+	// 因此两者必有其一生效：通知晚于写入，就会查到这条绑定；早于写入，这里就会
+	// 读到退役后的配置。
+	if !s.providerStillRoutable(kind, providerID) {
+		relayWarnf("供应商在请求期间已退出路由，解除刚建立的绑定，session=%s provider=%s", sessionID, providerID)
+		s.clearInvalidSessionBinding(kind, sessionID)
 		return
 	}
 	s.recordCodexSessionVisibility(kind, sessionID, backgroundTask, generation)
 }
 
+// providerStillRoutable 判断供应商当前是否仍可被会话绑定（存在且未归档）。
+// 读不到配置时按可路由处理：宁可留下一条会在下次请求时被校验掉的绑定，
+// 也不因读取失败误删有效绑定。
+func (s *Server) providerStillRoutable(kind string, providerID kernel.ProviderID) bool {
+	if s.routingService == nil {
+		return true
+	}
+	profile, err := s.routingService.GetProfile(context.Background(), kind)
+	if err != nil {
+		relayWarnf("写后校验读取配置失败: %v", err)
+		return true
+	}
+	provider := profile.FindProviderByID(providerID)
+	return provider != nil && !provider.Archived
+}
+
 // recordSessionActivity 在已绑定请求转发前续期；即使上游随后失败，本次请求仍算会话活动。
-func (s *Server) recordSessionActivity(kind, sessionID, providerName string, generation uint64) {
+func (s *Server) recordSessionActivity(kind, sessionID string, providerID kernel.ProviderID, generation uint64) {
 	if sessionID == "" || s.sessionCache == nil {
 		return
 	}
-	currentGeneration, persist := s.sessionCache.RecordSessionSuccessGeneration(kind, sessionID, providerName, generation)
+	currentGeneration, persist := s.sessionCache.RecordSessionSuccessGeneration(kind, sessionID, providerID, generation)
 	if !currentGeneration || !persist {
 		return
 	}

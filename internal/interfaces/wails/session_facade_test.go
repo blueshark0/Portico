@@ -38,7 +38,7 @@ func (q *sessionUsageSpy) SessionUsageForSessions(platform string, ids []string)
 func TestSessionFacadeUsageIsLimitedToActiveBindings(t *testing.T) {
 	repo := &sessionListRepo{bindings: []sessiondomain.SessionBinding{{Platform: "claude", SessionID: "active"}}}
 	usage := &sessionUsageSpy{}
-	facade := NewSessionFacade(sessionapp.NewService(repo), usage, nil)
+	facade := NewSessionFacade(sessionapp.NewService(repo), usage, nil, nil)
 	summaries, err := facade.ListByPlatform("claude")
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestSessionFacadeAddsClaudeDisplayMetadata(t *testing.T) {
 		rawID:            {Title: "优化会话标题", ProjectName: "Portico", GitBranch: "main"},
 		"second-session": {Title: "另一条会话"},
 	}}
-	facade := NewSessionFacade(sessionapp.NewService(repo), nil, reader)
+	facade := NewSessionFacade(sessionapp.NewService(repo), nil, reader, nil)
 	summaries, err := facade.ListByPlatform("claude")
 	if err != nil || len(summaries) != 2 {
 		t.Fatalf("unexpected summaries: %+v err=%v", summaries, err)
@@ -92,7 +92,7 @@ func TestSessionFacadeAddsClaudeDisplayMetadata(t *testing.T) {
 func TestSessionFacadeSkipsNonClaudeAndDegradesMetadataErrors(t *testing.T) {
 	repo := &sessionListRepo{bindings: []sessiondomain.SessionBinding{{Platform: "codex", SessionID: "codex-session"}}}
 	reader := &sessionMetadataSpy{}
-	facade := NewSessionFacade(sessionapp.NewService(repo), nil, reader)
+	facade := NewSessionFacade(sessionapp.NewService(repo), nil, reader, nil)
 	if _, err := facade.ListByPlatform("codex"); err != nil || len(reader.calls) != 0 {
 		t.Fatalf("non-Claude must skip metadata: calls=%+v err=%v", reader.calls, err)
 	}
