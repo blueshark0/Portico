@@ -1,12 +1,10 @@
 package wails
 
 import (
-	"context"
 	"log"
 	"time"
 
 	observabilitydomain "portico/internal/observability/domain"
-	routingdomain "portico/internal/routing/domain"
 	sessionapp "portico/internal/sessions/application"
 	sessiondomain "portico/internal/sessions/domain"
 	"portico/internal/shared/kernel"
@@ -21,12 +19,6 @@ type SessionUsageQuerier interface {
 // SessionMetadataReader 读取本地 CLI 的展示信息；失败时列表仍返回绑定与用量。
 type SessionMetadataReader interface {
 	ReadClaudeSessionMetadataBatch(sessionIDs []string) (map[string]sessiondomain.SessionMetadata, error)
-}
-
-// ProviderDirectory 读取供应商当前配置（routing Service 满足）。会话只记稳定标识，
-// 展示时按标识取当前名称：改名后会话页立即显示新名称。
-type ProviderDirectory interface {
-	GetProfile(ctx context.Context, platform string) (routingdomain.RouteProfile, error)
 }
 
 // sessionProvider 是会话绑定供应商的展示字段。removed 只在确认当前配置里
@@ -90,15 +82,10 @@ func (f *SessionFacade) ListRecent(limit int) ([]RecentSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	resolvers := make(map[string]func(kernel.ProviderID) sessionProvider)
+	catalog := loadProviderCatalog(f.providers)
 	items := make([]RecentSession, 0, len(bindings))
 	for _, binding := range bindings {
-		resolve, ok := resolvers[binding.Platform]
-		if !ok {
-			resolve = f.providerResolver(binding.Platform)
-			resolvers[binding.Platform] = resolve
-		}
-		provider := resolve(binding.ProviderID)
+		provider := sessionProviderFrom(catalog, binding.Platform, binding.ProviderID)
 		items = append(items, RecentSession{
 			Platform:        binding.Platform,
 			SessionID:       binding.SessionID,
@@ -112,23 +99,9 @@ func (f *SessionFacade) ListRecent(limit int) ([]RecentSession, error) {
 	return items, nil
 }
 
-// providerResolver 每个平台只读取一次配置。读取失败时只回填标识，
-// 不把供应商误标为已删除。
-func (f *SessionFacade) providerResolver(platform string) func(kernel.ProviderID) sessionProvider {
-	if f.providers == nil {
-		return func(id kernel.ProviderID) sessionProvider { return sessionProvider{id: id} }
-	}
-	profile, err := f.providers.GetProfile(context.Background(), platform)
-	if err != nil {
-		log.Printf("读取供应商配置失败，会话列表不显示供应商名称: platform=%s err=%v", platform, err)
-		return func(id kernel.ProviderID) sessionProvider { return sessionProvider{id: id} }
-	}
-	return func(id kernel.ProviderID) sessionProvider {
-		if provider := profile.FindProviderByID(id); provider != nil {
-			return sessionProvider{id: id, name: provider.Name}
-		}
-		return sessionProvider{id: id, removed: true}
-	}
+func sessionProviderFrom(catalog providerCatalog, platform string, id kernel.ProviderID) sessionProvider {
+	name, _, removed := catalog.resolve(platform, id)
+	return sessionProvider{id: id, name: name, removed: removed}
 }
 
 func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error) {
@@ -162,7 +135,7 @@ func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error
 		}
 		metadataBySession = metadata
 	}
-	resolveProvider := f.providerResolver(platform)
+	catalog := loadProviderCatalog(f.providers, platform)
 	summaries := make([]SessionSummary, 0, len(bindings))
 	for _, binding := range bindings {
 		usage := usageBySession[binding.SessionID]
@@ -171,7 +144,7 @@ func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error
 			models = []string{}
 		}
 		metadata := metadataBySession[binding.SessionID]
-		provider := resolveProvider(binding.ProviderID)
+		provider := sessionProviderFrom(catalog, binding.Platform, binding.ProviderID)
 		summaries = append(summaries, SessionSummary{
 			Platform:        binding.Platform,
 			SessionID:       binding.SessionID,

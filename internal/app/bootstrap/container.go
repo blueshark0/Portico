@@ -122,7 +122,7 @@ func Initialize(appVersion string) (*Container, error) {
 		accountUsageFacade: facades.NewAccountUsageFacade(accountUsageService),
 		syncFacade:         facades.NewConfigSyncFacade(configSyncService),
 		sessionFacade:      facades.NewSessionFacade(sessionService, obsQueries, sessioninfra.NewClaudeMetadataReader(), routingService),
-		obsFacade:          facades.NewObservabilityFacade(obsQueries),
+		obsFacade:          facades.NewObservabilityFacade(obsQueries, routingService),
 		appLogFacade:       facades.NewAppLogFacade(observabilityinfra.NewAppLogReader(appLogPath)),
 		proxyFacade:        facades.NewPlatformProxyFacade(platformProxyService),
 		mcpFacade:          facades.NewMcpGatewayFacade(mcpService, platformProxyService, "http://"+relayServer.Addr()+"/mcp"),

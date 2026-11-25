@@ -100,3 +100,24 @@ describe('request-log CSV export', () => {
     vi.unstubAllGlobals()
   })
 })
+
+describe('request-log provider filter', () => {
+  it('filters by provider id and clears a selection whose provider is gone', async () => {
+    api.providers.mockResolvedValue([{ provider_id: 'p-1', platform: 'claude', name: 'Alpha', removed: false }])
+    const { wrapper, state } = harness()
+    await flushPromises()
+
+    state.filters.providerId = 'p-1'
+    await state.applyFilters()
+    await flushPromises()
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ providerId: 'p-1' }))
+    expect(api.stats).toHaveBeenLastCalledWith(expect.objectContaining({ providerId: 'p-1' }))
+
+    // 切换客户端后选项里已没有该标识：筛选复位，而不是按名称去匹配别的供应商。
+    api.providers.mockResolvedValue([{ provider_id: 'p-2', platform: 'codex', name: 'Alpha', removed: false }])
+    state.filters.platform = 'codex'
+    await flushPromises()
+    expect(state.filters.providerId).toBe('')
+    wrapper.unmount()
+  })
+})

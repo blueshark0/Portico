@@ -10,6 +10,7 @@ import {
   mockMcpTools,
   mockPreferences,
   mockProfiles,
+  mockProviderView,
   mockProxyStatus,
   mockRemoteSnapshotMeta,
   mockRequestLogs,
@@ -30,10 +31,17 @@ const inRange = (createdAt: string, rangeKey: string): boolean => {
   return key >= dayKey(cutoff.toISOString())
 }
 
+// 与后端一致：按供应商标识筛选，返回前把名称快照换成当前名称（已删除的保留快照）。
+const withCurrentProviderNames = (logs: typeof mockRequestLogs) =>
+  clone(logs).map((log) => {
+    const view = mockProviderView(log.platform, log.provider_id)
+    return view.provider_removed ? log : { ...log, provider: view.provider_name }
+  })
+
 const filterLogs = (
   logs: typeof mockRequestLogs,
   platform: string,
-  provider: string,
+  providerID: string,
   rangeKey: string,
   costTier: string,
   httpStatus: string,
@@ -41,7 +49,7 @@ const filterLogs = (
   logs.filter(
     (log) =>
       (!platform || log.platform === platform) &&
-      (!provider || log.provider === provider) &&
+      (!providerID || log.provider_id === providerID) &&
       inRange(log.created_at, rangeKey || 'last7days') &&
       (!costTier || costTier === 'all' || log.cost_tier === costTier) &&
       (!httpStatus ||
@@ -246,31 +254,47 @@ const handlers: Record<number, (...args: any[]) => any> = {
   },
 
   // observabilityfacade
-  1692049370: (platform: string, provider: string, rangeKey: string, costTier: string, httpStatus: string, page: number, pageSize: number) => {
-    const filtered = filterLogs(mockRequestLogs, platform, provider, rangeKey || 'last7days', costTier, httpStatus)
+  1692049370: (platform: string, providerID: string, rangeKey: string, costTier: string, httpStatus: string, page: number, pageSize: number) => {
+    const filtered = filterLogs(mockRequestLogs, platform, providerID, rangeKey || 'last7days', costTier, httpStatus)
     const p = Math.max(1, page || 1)
     const size = pageSize || 200
-    return { items: clone(filtered.slice((p - 1) * size, p * size)), total: filtered.length, page: p, page_size: size }
+    return { items: withCurrentProviderNames(filtered.slice((p - 1) * size, p * size)), total: filtered.length, page: p, page_size: size }
   },
-  3036209520: (platform: string, provider: string, rangeKey: string, costTier: string, httpStatus: string) =>
-    clone(filterLogs(mockRequestLogs, platform, provider, rangeKey || 'last7days', costTier, httpStatus).slice(0, 5000)),
-  2012320427: (platform: string, provider: string, rangeKey: string, costTier: string, httpStatus: string) => ({
-    ...statsOf(filterLogs(mockRequestLogs, platform, provider, rangeKey || 'last7days', costTier, httpStatus)),
-    series: seriesOf(filterLogs(mockRequestLogs, platform, provider, rangeKey || 'last7days', costTier, httpStatus)),
+  3036209520: (platform: string, providerID: string, rangeKey: string, costTier: string, httpStatus: string) =>
+    withCurrentProviderNames(filterLogs(mockRequestLogs, platform, providerID, rangeKey || 'last7days', costTier, httpStatus).slice(0, 5000)),
+  2012320427: (platform: string, providerID: string, rangeKey: string, costTier: string, httpStatus: string) => ({
+    ...statsOf(filterLogs(mockRequestLogs, platform, providerID, rangeKey || 'last7days', costTier, httpStatus)),
+    series: seriesOf(filterLogs(mockRequestLogs, platform, providerID, rangeKey || 'last7days', costTier, httpStatus)),
   }),
   2260435430: (platform: string, sessionID: string) =>
-    clone(mockRequestLogs.filter((l) => l.platform === platform && l.session_id === sessionID)),
+    withCurrentProviderNames(mockRequestLogs.filter((l) => l.platform === platform && l.session_id === sessionID)),
   3709587354: (platform: string) => {
-    const names = new Set(mockRequestLogs.filter((l) => !platform || l.platform === platform).map((l) => l.provider))
-    return [...names]
+    const latest = new Map<string, (typeof mockRequestLogs)[number]>()
+    mockRequestLogs
+      .filter((l) => l.provider_id && (!platform || l.platform === platform))
+      .forEach((l) => {
+        const seen = latest.get(l.provider_id)
+        if (!seen || seen.created_at < l.created_at) latest.set(l.provider_id, l)
+      })
+    return [...latest.values()].map((log) => {
+      const view = mockProviderView(log.platform, log.provider_id)
+      return {
+        provider_id: log.provider_id,
+        platform: log.platform,
+        name: view.provider_removed ? log.provider : view.provider_name,
+        removed: view.provider_removed,
+      }
+    })
   },
   720220581: (platform: string) => {
-    const names = new Set(mockRequestLogs.filter((l) => !platform || l.platform === platform).map((l) => l.provider))
-    return [...names].map((name) => {
-      const logs = mockRequestLogs.filter((l) => l.provider === name && (!platform || l.platform === platform))
+    const ids = new Set(mockRequestLogs.filter((l) => !platform || l.platform === platform).map((l) => l.provider_id))
+    return [...ids].map((providerID) => {
+      const logs = mockRequestLogs.filter((l) => l.provider_id === providerID && (!platform || l.platform === platform))
       const okCount = logs.filter((l) => l.http_code < 400).length
+      const view = mockProviderView(logs[0].platform, providerID)
       return {
-        provider: name,
+        provider_id: providerID,
+        provider: view.provider_removed ? logs[0].provider : view.provider_name,
         total_requests: logs.length,
         successful_requests: okCount,
         failed_requests: logs.length - okCount,

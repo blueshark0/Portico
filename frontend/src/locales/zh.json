@@ -887,6 +887,7 @@
       "pageSize": "每页条数",
       "allPlatforms": "客户端：全部",
       "allProviders": "供应商：全部",
+      "providerRemoved": "{name}（已删除）",
       "allStatus": "状态：全部",
       "successStatus": "状态：成功",
       "failedStatus": "状态：失败",

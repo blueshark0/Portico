@@ -887,6 +887,7 @@
       "pageSize": "Rows per page",
       "allPlatforms": "Client: all",
       "allProviders": "Provider: all",
+      "providerRemoved": "{name} (removed)",
       "allStatus": "Status: all",
       "successStatus": "Status: success",
       "failedStatus": "Status: failed",

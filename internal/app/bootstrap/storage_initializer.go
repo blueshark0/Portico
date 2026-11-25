@@ -100,5 +100,8 @@ func (i *Initializer) runStartupMaintenanceAsync() {
 		if err := observabilityinfra.RunRequestLogCostMaintenance(); err != nil {
 			log.Printf("费用回填警告: %v\n", err)
 		}
+		if err := observabilityinfra.RunRequestLogProviderMaintenance(); err != nil {
+			log.Printf("供应商标识回填警告: %v\n", err)
+		}
 	}()
 }

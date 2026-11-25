@@ -6,6 +6,8 @@ import (
 	"sort"
 	"time"
 
+	"portico/internal/shared/kernel"
+
 	observabilitydomain "portico/internal/observability/domain"
 )
 
@@ -105,12 +107,12 @@ func (q *SQLiteQueries) HeatmapStats(days int) ([]observabilitydomain.HeatmapSta
 	return q.heatmapCache.Set(cacheKey, stats), nil
 }
 
-func (q *SQLiteQueries) StatsSince(platform string, provider string, rangeKey string, costTier string, httpStatus string) (observabilitydomain.LogStats, error) {
+func (q *SQLiteQueries) StatsSince(platform string, providerID kernel.ProviderID, rangeKey string, costTier string, httpStatus string) (observabilitydomain.LogStats, error) {
 	rangeSpec := buildLogRangeSpec(rangeKey, timeNow())
 	normalizedCostTier := normalizeRequestLogCostTier(costTier)
 	normalizedHTTPStatus := normalizeRequestLogHTTPStatus(httpStatus)
 	// key 带上区间起点：跨过零点后"今天/近 N 天"的区间整体后移，不能复用旧结果。
-	cacheKey := fmt.Sprintf("platform:%s|provider:%s|range:%s|start:%s|cost:%s|http:%s", platform, provider, rangeSpec.key, rangeSpec.startUTCString(), normalizedCostTier, normalizedHTTPStatus)
+	cacheKey := fmt.Sprintf("platform:%s|provider:%s|range:%s|start:%s|cost:%s|http:%s", platform, providerID, rangeSpec.key, rangeSpec.startUTCString(), normalizedCostTier, normalizedHTTPStatus)
 	cacheVersion := q.statsCache.Version()
 	if cached, ok := q.statsCache.Get(cacheKey); ok {
 		return cached, nil
@@ -131,9 +133,9 @@ func (q *SQLiteQueries) StatsSince(platform string, provider string, rangeKey st
 		filterClause += " AND platform = ?"
 		args = append(args, platform)
 	}
-	if provider != "" {
-		filterClause += " AND provider = ?"
-		args = append(args, provider)
+	if !providerID.IsZero() {
+		filterClause += " AND provider_id = ?"
+		args = append(args, providerID.String())
 	}
 	// 费用档位过滤下推到落库的 total_cost 列，不再拉全量日志进内存逐行算费。
 	tierClause, tierArgs := costTierSQLClause(normalizedCostTier)
@@ -296,7 +298,8 @@ func (q *SQLiteQueries) ProviderDailyStats(platform string) ([]observabilitydoma
 		args = append(args, platform)
 	}
 
-	rows, err := db.Query(fmt.Sprintf(`SELECT COALESCE(NULLIF(TRIM(provider), ''), '(unknown)') AS provider,
+	// 按标识分组；名称取组内任一快照（末列），展示时由 facade 换成当前名称。
+	rows, err := db.Query(fmt.Sprintf(`SELECT COALESCE(provider_id, '') AS provider_id,
 		model,
 		COUNT(*) AS total_requests,
 		SUM(CASE WHEN http_code BETWEEN 200 AND 299 THEN 1 ELSE 0 END) AS successful_requests,
@@ -305,10 +308,11 @@ func (q *SQLiteQueries) ProviderDailyStats(platform string) ([]observabilitydoma
 		SUM(reasoning_tokens) AS reasoning_tokens,
 		SUM(cache_create_tokens) AS cache_create_tokens,
 		SUM(cache_read_tokens) AS cache_read_tokens,
-		is_fast
+		is_fast,
+		MAX(COALESCE(NULLIF(TRIM(provider), ''), '(unknown)')) AS provider
 		FROM request_log
 		WHERE created_at >= ? AND created_at < ?%s
-		GROUP BY provider, model, is_fast`, platformFilter), args...)
+		GROUP BY provider_id, model, is_fast`, platformFilter), args...)
 	if err != nil {
 		if isNoSuchTableErr(err) {
 			return []observabilitydomain.ProviderDailyStat{}, nil
@@ -319,7 +323,8 @@ func (q *SQLiteQueries) ProviderDailyStats(platform string) ([]observabilitydoma
 
 	statMap := map[string]*observabilitydomain.ProviderDailyStat{}
 	for rows.Next() {
-		row, ok, err := scanUsageAggRow(rows, true)
+		var providerName string
+		row, ok, err := scanUsageAggRow(rows, true, &providerName)
 		if err != nil {
 			return nil, err
 		}
@@ -328,7 +333,7 @@ func (q *SQLiteQueries) ProviderDailyStats(platform string) ([]observabilitydoma
 		}
 		stat := statMap[row.key]
 		if stat == nil {
-			stat = &observabilitydomain.ProviderDailyStat{Provider: row.key}
+			stat = &observabilitydomain.ProviderDailyStat{ProviderID: kernel.ProviderID(row.key), Provider: providerName}
 			statMap[row.key] = stat
 		}
 		stat.TotalRequests += row.totalRequests

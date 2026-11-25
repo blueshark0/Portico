@@ -8,6 +8,7 @@ import (
 	"time"
 
 	observabilitydomain "portico/internal/observability/domain"
+	"portico/internal/shared/kernel"
 	"portico/internal/shared/storage"
 )
 
@@ -64,13 +65,14 @@ func explainQueryPlan(t *testing.T, db *sql.DB, query string, args ...any) strin
 func TestRequestLogPageIDsSQL_UsesIndexOrder(t *testing.T) {
 	db := setupRangeQueryTestDB(t)
 	cases := []struct {
-		name, platform, provider, cost, status string
-		wantIndex                              string
+		name, platform, cost, status string
+		provider                     kernel.ProviderID
+		wantIndex                    string
 	}{
 		{name: "default", cost: "all", status: "all", wantIndex: "idx_request_log_created_at"},
 		{name: "platform", platform: "claude", cost: "all", status: "all", wantIndex: "idx_request_log_platform_created_at"},
-		{name: "provider", provider: "alpha", cost: "all", status: "all", wantIndex: "idx_request_log_provider_created_at"},
-		{name: "platform_provider", platform: "claude", provider: "alpha", cost: "all", status: "all", wantIndex: "idx_request_log_platform_provider_created_at"},
+		{name: "provider", provider: "id-alpha", cost: "all", status: "all", wantIndex: "idx_request_log_provider_id_created_at"},
+		{name: "platform_provider", platform: "claude", provider: "id-alpha", cost: "all", status: "all", wantIndex: "idx_request_log_platform_provider_id_created_at"},
 		{name: "high_cost", cost: "high", status: "all", wantIndex: "idx_request_log_created_at"},
 		{name: "failed", cost: "all", status: "failed", wantIndex: "idx_request_log_created_at"},
 	}

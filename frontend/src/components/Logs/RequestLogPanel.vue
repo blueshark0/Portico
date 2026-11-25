@@ -32,6 +32,15 @@ const {
   exportCsv,
 } = useLogsDashboard({ t })
 
+// 选项按供应商标识区分：不同平台的同名供应商、改名前后的同一供应商都不会混淆。
+const providerSelectOptions = computed(() =>
+  providerOptions.value.map((option) => {
+    const name = option.removed ? t('logsPage.filters.providerRemoved', { name: option.name }) : option.name
+    const platformLabel = providerTabs.find((tab) => tab.id === option.platform)?.label ?? option.platform
+    return { value: option.provider_id, label: filters.platform ? name : `${name} · ${platformLabel}` }
+  }),
+)
+
 const platformOptions = computed(() => [
   { value: '', label: t('logsPage.filters.allPlatforms') },
   ...providerTabs.map((tab) => ({ value: tab.id as string, label: tab.label })),
@@ -80,9 +89,9 @@ const traceSession = (log: RequestLog) => {
           <select v-model="filters.platform" class="cs-select" :aria-label="t('logsPage.filters.platform')" @change="applyFilters">
             <option v-for="option in platformOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
           </select>
-          <select v-model="filters.provider" class="cs-select" :aria-label="t('logsPage.filters.provider')" @change="applyFilters">
+          <select v-model="filters.providerId" class="cs-select" :aria-label="t('logsPage.filters.provider')" @change="applyFilters">
             <option value="">{{ t('logsPage.filters.allProviders') }}</option>
-            <option v-for="provider in providerOptions" :key="provider" :value="provider">{{ provider }}</option>
+            <option v-for="option in providerSelectOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
           </select>
           <select v-model="filters.httpStatus" class="cs-select" :aria-label="t('logsPage.filters.status')" @change="applyFilters">
             <option v-for="option in httpStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>

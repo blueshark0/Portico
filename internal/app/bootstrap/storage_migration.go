@@ -46,10 +46,62 @@ func migrateLegacyTables(srcDBName, destDBName, destPath, table string) error {
 	}
 	defer detachDatabase(srcDB, alias)
 
-	if _, err := srcDB.Exec(fmt.Sprintf("INSERT INTO %s.%s SELECT * FROM main.%s", alias, table, table)); err != nil {
+	// 按两表共有的列名拷贝，不能用按位置的 SELECT *：目标表此后新增的列
+	// （如 request_log.provider_id）会让列数对不上，或把值错位写进别的列。
+	// 目标表独有的列取默认值，由各自的回填逻辑补齐。app.db 连接池只有一个连接，
+	// ATTACH 对后续查询可见。
+	columns, err := sharedColumns(srcDB, alias, table)
+	if err != nil {
+		return err
+	}
+	if len(columns) == 0 {
+		return nil
+	}
+	list := strings.Join(columns, ", ")
+	if _, err := srcDB.Exec(fmt.Sprintf("INSERT INTO %s.%s (%s) SELECT %s FROM main.%s", alias, table, list, list, table)); err != nil {
 		return err
 	}
 	return nil
+}
+
+// sharedColumns 返回 main.table 与 alias.table 都有的列（按源表顺序，已加引号）。
+func sharedColumns(db *sql.DB, alias, table string) ([]string, error) {
+	destColumns, err := tableColumns(db, alias, table)
+	if err != nil {
+		return nil, err
+	}
+	srcColumns, err := tableColumns(db, "main", table)
+	if err != nil {
+		return nil, err
+	}
+	present := make(map[string]struct{}, len(destColumns))
+	for _, column := range destColumns {
+		present[column] = struct{}{}
+	}
+	shared := make([]string, 0, len(srcColumns))
+	for _, column := range srcColumns {
+		if _, ok := present[column]; ok {
+			shared = append(shared, `"`+strings.ReplaceAll(column, `"`, `""`)+`"`)
+		}
+	}
+	return shared, nil
+}
+
+func tableColumns(db *sql.DB, schema, table string) ([]string, error) {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info(?, ?)`, table, schema)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	columns := make([]string, 0)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		columns = append(columns, name)
+	}
+	return columns, rows.Err()
 }
 
 func sqliteTableExists(db *sql.DB, table string) (bool, error) {
