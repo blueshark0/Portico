@@ -94,12 +94,15 @@ const seriesOf = (logs: typeof mockRequestLogs) => {
     })
 }
 
-const mockProviderFor = (platform: string, providerID: number) => {
+const mockProviderFor = (platform: string, providerID: string) => {
   const profile = mockProfiles.find((item) => item.platform === platform)
   const provider = profile?.providers.find((item) => item.id === providerID)
   if (!profile || !provider) throw new Error('provider not found (demo)')
   return { profile, provider }
 }
+
+const mockProviderID = () =>
+  globalThis.crypto?.randomUUID?.() ?? `demo-${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`
 
 const syncMockActiveMapping = (provider: any) => {
   provider.modelMappingSchemes ??= []
@@ -118,7 +121,7 @@ const mockMcpAuthorized = new Set<number>()
 // methodID → handler；未知 ID 返回 null（与真实运行时「方法存在但零值」行为接近）。
 const handlers: Record<number, (...args: any[]) => any> = {
   // accountusagefacade：仅在显式点击查询/刷新时执行，不访问真实网络。
-  3666572371: async (platform: string, providerID: number) => {
+  3666572371: async (platform: string, providerID: string) => {
     const { provider } = mockProviderFor(platform, providerID)
     let official = false
     try {
@@ -149,11 +152,16 @@ const handlers: Record<number, (...args: any[]) => any> = {
     return clone(profile ?? { platform, defaultProviderId: null, providers: [] })
   },
   1086826521: (profile: any) => {
-    const index = mockProfiles.findIndex((p) => p.platform === profile.platform)
-    if (index >= 0) mockProfiles[index] = clone(profile)
-    return clone(profile)
+    // 与后端 SaveProfile 一致：新建供应商提交空标识，由后端分配。
+    const saved = clone(profile)
+    for (const provider of saved.providers ?? []) {
+      if (!provider.id) provider.id = mockProviderID()
+    }
+    const index = mockProfiles.findIndex((p) => p.platform === saved.platform)
+    if (index >= 0) mockProfiles[index] = clone(saved)
+    return saved
   },
-  3025431918: (platform: string, providerID: number, originalName: string, scheme: any, activate: boolean) => {
+  3025431918: (platform: string, providerID: string, originalName: string, scheme: any, activate: boolean) => {
     const { profile, provider } = mockProviderFor(platform, providerID)
     provider.modelMappingSchemes ??= []
     const index = originalName
@@ -182,9 +190,9 @@ const handlers: Record<number, (...args: any[]) => any> = {
   },
   1345572490: (
     platform: string,
-    sourceProviderID: number,
+    sourceProviderID: string,
     sourceSchemeName: string,
-    targetProviderID: number,
+    targetProviderID: string,
     targetSchemeName: string,
   ) => {
     const trimmedName = targetSchemeName.trim()
@@ -211,7 +219,7 @@ const handlers: Record<number, (...args: any[]) => any> = {
     syncMockActiveMapping(target)
     return clone(profile)
   },
-  2625227036: (platform: string, providerID: number, name: string) => {
+  2625227036: (platform: string, providerID: string, name: string) => {
     const { profile, provider } = mockProviderFor(platform, providerID)
     const index = provider.modelMappingSchemes?.findIndex((item: any) => item.name === name) ?? -1
     if (index < 0) throw new Error('mapping scheme not found (demo)')
@@ -220,7 +228,7 @@ const handlers: Record<number, (...args: any[]) => any> = {
     syncMockActiveMapping(provider)
     return clone(profile)
   },
-  2640447551: (platform: string, providerID: number, name: string) => {
+  2640447551: (platform: string, providerID: string, name: string) => {
     const { profile, provider } = mockProviderFor(platform, providerID)
     if (name && !provider.modelMappingSchemes?.some((item: any) => item.name === name)) {
       throw new Error('mapping scheme not found (demo)')

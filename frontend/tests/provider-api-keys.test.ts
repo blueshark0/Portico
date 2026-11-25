@@ -12,7 +12,7 @@ import {
 } from '../src/components/Providers/useProviderDirectory'
 
 const provider = (patch: Partial<ProviderRecord> = {}): ProviderRecord => ({
-  id: 7,
+  id: 'p7',
   name: 'Example',
   apiUrl: 'https://example.com',
   apiKey: 'sk-old',

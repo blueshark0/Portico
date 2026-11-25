@@ -11,10 +11,10 @@ import (
 func TestRouteProfileValidateRejectsDuplicateProviderNames(t *testing.T) {
 	profile := RouteProfile{
 		Platform:          kernel.PlatformClaude,
-		DefaultProviderID: intPtr(1),
+		DefaultProviderID: idPtr("p1"),
 		Providers: []Provider{
-			{ID: 1, Name: "Alpha", Position: 1, APIURL: "https://alpha.example", APIKey: "secret"},
-			{ID: 2, Name: " alpha ", Position: 2, APIURL: "https://beta.example", APIKey: "secret"},
+			{ID: "p1", Name: "Alpha", Position: 1, APIURL: "https://alpha.example", APIKey: "secret"},
+			{ID: "p2", Name: " alpha ", Position: 2, APIURL: "https://beta.example", APIKey: "secret"},
 		},
 	}
 
@@ -27,17 +27,17 @@ func TestRouteProfileValidateRejectsDuplicateProviderNames(t *testing.T) {
 	}
 }
 
-func intPtr(value int) *int {
+func idPtr(value kernel.ProviderID) *kernel.ProviderID {
 	return &value
 }
 
 func TestRouteProfileValidateArchivedDefault(t *testing.T) {
 	profile := RouteProfile{
 		Platform:          kernel.PlatformClaude,
-		DefaultProviderID: intPtr(1),
+		DefaultProviderID: idPtr("p1"),
 		Providers: []Provider{
-			{ID: 1, Name: "Alpha", Position: 1, APIURL: "https://alpha.example", APIKey: "secret", Archived: true},
-			{ID: 2, Name: "Beta", Position: 2, APIURL: "https://beta.example", APIKey: "secret"},
+			{ID: "p1", Name: "Alpha", Position: 1, APIURL: "https://alpha.example", APIKey: "secret", Archived: true},
+			{ID: "p2", Name: "Beta", Position: 2, APIURL: "https://beta.example", APIKey: "secret"},
 		},
 	}
 
@@ -53,10 +53,10 @@ func TestRouteProfileValidateArchivedDefault(t *testing.T) {
 func TestRouteProfileValidateAllowsArchivedNonDefault(t *testing.T) {
 	profile := RouteProfile{
 		Platform:          kernel.PlatformClaude,
-		DefaultProviderID: intPtr(1),
+		DefaultProviderID: idPtr("p1"),
 		Providers: []Provider{
-			{ID: 1, Name: "Alpha", Position: 1, APIURL: "https://alpha.example", APIKey: "secret"},
-			{ID: 2, Name: "Beta", Position: 2, APIURL: "https://beta.example", APIKey: "secret", Archived: true},
+			{ID: "p1", Name: "Alpha", Position: 1, APIURL: "https://alpha.example", APIKey: "secret"},
+			{ID: "p2", Name: "Beta", Position: 2, APIURL: "https://beta.example", APIKey: "secret", Archived: true},
 		},
 	}
 
@@ -70,7 +70,7 @@ func TestRouteProfileNormalizeClearsArchivedAtWhenRestored(t *testing.T) {
 	profile := RouteProfile{
 		Platform: kernel.PlatformClaude,
 		Providers: []Provider{{
-			ID: 1, Name: "Alpha", Position: 1, APIURL: "https://alpha.example",
+			ID: "p1", Name: "Alpha", Position: 1, APIURL: "https://alpha.example",
 			ArchivedAt: &archivedAt,
 		}},
 	}
@@ -273,7 +273,7 @@ func TestRouteProfileNormalizeMigratesLegacyMappingToDefaultScheme(t *testing.T)
 	profile := RouteProfile{
 		Platform: kernel.PlatformClaude,
 		Providers: []Provider{{
-			ID: 1, Name: "Alpha", Position: 1,
+			ID: "p1", Name: "Alpha", Position: 1,
 			ModelMapping: legacy,
 		}},
 	}
@@ -301,7 +301,7 @@ func TestRouteProfileNormalizeMirrorsOnlyActiveScheme(t *testing.T) {
 	profile := RouteProfile{
 		Platform: kernel.PlatformClaude,
 		Providers: []Provider{{
-			ID: 1, Name: "Alpha", Position: 1,
+			ID: "p1", Name: "Alpha", Position: 1,
 			SupportedModels: map[string]bool{"gpt-5": true},
 			ModelMappingSchemes: []ModelMappingScheme{
 				{Name: "Daily", Mapping: map[string]string{"claude-sonnet-4-5": "vendor/sonnet"}},
@@ -338,7 +338,7 @@ func TestRouteProfileNormalizeDoesNotResurrectExplicitlyEmptySchemes(t *testing.
 	profile := RouteProfile{
 		Platform: kernel.PlatformClaude,
 		Providers: []Provider{{
-			ID: 1, Name: "Alpha", Position: 1,
+			ID: "p1", Name: "Alpha", Position: 1,
 			ModelMapping:        map[string]string{"claude-*": "legacy/*"},
 			ModelMappingSchemes: []ModelMappingScheme{},
 		}},
@@ -358,14 +358,14 @@ func TestRouteProfileValidateRejectsInvalidMappingSchemes(t *testing.T) {
 	}{
 		{
 			name: "empty scheme name",
-			provider: Provider{ID: 1, Name: "Alpha", Position: 1, ModelMappingSchemes: []ModelMappingScheme{
+			provider: Provider{ID: "p1", Name: "Alpha", Position: 1, ModelMappingSchemes: []ModelMappingScheme{
 				{Name: " ", Mapping: map[string]string{}},
 			}},
 			want: "名称不能为空",
 		},
 		{
 			name: "case insensitive duplicate name",
-			provider: Provider{ID: 1, Name: "Alpha", Position: 1, ModelMappingSchemes: []ModelMappingScheme{
+			provider: Provider{ID: "p1", Name: "Alpha", Position: 1, ModelMappingSchemes: []ModelMappingScheme{
 				{Name: "Daily", Mapping: map[string]string{}},
 				{Name: "daily", Mapping: map[string]string{}},
 			}},
@@ -373,14 +373,14 @@ func TestRouteProfileValidateRejectsInvalidMappingSchemes(t *testing.T) {
 		},
 		{
 			name: "empty rule model",
-			provider: Provider{ID: 1, Name: "Alpha", Position: 1, ModelMappingSchemes: []ModelMappingScheme{
+			provider: Provider{ID: "p1", Name: "Alpha", Position: 1, ModelMappingSchemes: []ModelMappingScheme{
 				{Name: "Daily", Mapping: map[string]string{" ": "target"}},
 			}},
 			want: "空模型",
 		},
 		{
 			name: "dangling active scheme",
-			provider: Provider{ID: 1, Name: "Alpha", Position: 1,
+			provider: Provider{ID: "p1", Name: "Alpha", Position: 1,
 				ModelMappingSchemes:      []ModelMappingScheme{{Name: "Daily", Mapping: map[string]string{}}},
 				ActiveModelMappingScheme: "Missing",
 			},
@@ -430,7 +430,7 @@ func TestProviderEffectiveAPIKey(t *testing.T) {
 
 func TestRouteProfileNormalizeAPIKeys(t *testing.T) {
 	legacy := RouteProfile{Platform: kernel.PlatformClaude, Providers: []Provider{{
-		ID: 1, Name: "Alpha", Position: 1, APIKey: "  legacy-secret  ",
+		ID: "p1", Name: "Alpha", Position: 1, APIKey: "  legacy-secret  ",
 	}}}.Normalize().Providers[0]
 	if len(legacy.APIKeys) != 1 || legacy.APIKeys[0].ID != "legacy" || legacy.APIKeys[0].Value != "legacy-secret" ||
 		legacy.ActiveAPIKeyID != "legacy" || legacy.APIKey != "legacy-secret" {
@@ -442,7 +442,7 @@ func TestRouteProfileNormalizeAPIKeys(t *testing.T) {
 		{ID: " second ", Value: " two ", Note: " backup "},
 	}
 	profile := RouteProfile{Platform: kernel.PlatformClaude, Providers: []Provider{{
-		ID: 1, Name: "Alpha", Position: 1, APIKey: "stale", APIKeys: original, ActiveAPIKeyID: " second ",
+		ID: "p1", Name: "Alpha", Position: 1, APIKey: "stale", APIKeys: original, ActiveAPIKeyID: " second ",
 	}}}
 	provider := profile.Normalize().Providers[0]
 	if provider.ActiveAPIKeyID != "second" || provider.APIKey != "two" || provider.EffectiveAPIKey() != "two" {
@@ -466,7 +466,7 @@ func TestRouteProfileNormalizeAPIKeys(t *testing.T) {
 
 func TestRouteProfileNormalizeDoesNotResurrectExplicitlyEmptyAPIKeys(t *testing.T) {
 	provider := RouteProfile{Platform: kernel.PlatformClaude, Providers: []Provider{{
-		ID: 1, Name: "Alpha", Position: 1, APIKey: "deleted-secret", APIKeys: []ProviderAPIKey{}, ActiveAPIKeyID: "legacy",
+		ID: "p1", Name: "Alpha", Position: 1, APIKey: "deleted-secret", APIKeys: []ProviderAPIKey{}, ActiveAPIKeyID: "legacy",
 	}}}.Normalize().Providers[0]
 	if provider.APIKeys == nil || len(provider.APIKeys) != 0 || provider.ActiveAPIKeyID != "" || provider.APIKey != "" {
 		t.Fatalf("explicitly empty API keys must stay empty: %+v", provider)
@@ -490,7 +490,7 @@ func TestRouteProfileValidateAPIKeys(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tt.provider.ID = 1
+			tt.provider.ID = "p1"
 			tt.provider.Name = "Alpha"
 			tt.provider.Position = 1
 			profile := RouteProfile{Platform: kernel.PlatformClaude, Providers: []Provider{tt.provider}}
@@ -502,7 +502,7 @@ func TestRouteProfileValidateAPIKeys(t *testing.T) {
 	}
 
 	emptyCredentialProfile := RouteProfile{Platform: kernel.PlatformClaude, Providers: []Provider{{
-		ID: 1, Name: "No Credential", Position: 1, APIURL: "https://local.example",
+		ID: "p1", Name: "No Credential", Position: 1, APIURL: "https://local.example",
 	}}}
 	if err := emptyCredentialProfile.Normalize().Validate(); err != nil {
 		t.Fatalf("empty-credential provider should remain valid: %v", err)

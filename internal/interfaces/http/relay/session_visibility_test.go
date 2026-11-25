@@ -38,9 +38,9 @@ func TestCodexBackgroundTaskKeepsBindingAndRecordsVisibility(t *testing.T) {
 		Headers:   map[string]string{},
 		Profile: routingdomain.RouteProfile{
 			Platform:          kernel.PlatformCodex,
-			DefaultProviderID: intPtr(1),
+			DefaultProviderID: idPtr("p1"),
 			Providers: []routingdomain.Provider{{
-				ID:       1,
+				ID:       "p1",
 				Name:     "provider-a",
 				APIURL:   upstream.URL,
 				APIKey:   "test-key",

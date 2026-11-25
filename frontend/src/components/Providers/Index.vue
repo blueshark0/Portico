@@ -58,7 +58,7 @@ onMounted(async () => {
     filter.value = rawPlatform as ProviderTab
   }
   if (route.query.edit === '1' && rawPlatform) {
-    const providerID = Number(route.query.providerId)
+    const providerID = typeof route.query.providerId === 'string' ? route.query.providerId : ''
     const entry = directory.findEntry(`${rawPlatform}:${providerID}`)
     if (entry) {
       selectedKey.value = entryKey(entry)

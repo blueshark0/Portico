@@ -79,7 +79,9 @@ func (i *LegacyImporter) EnsureImported(ctx context.Context) error {
 				position = idx + 1
 			}
 			profile.Providers = append(profile.Providers, domain.Provider{
-				ID:              provider.ID,
+				// 旧 JSON 的整数 ID 同样由前端按 max+1 生成，不稳定；与库迁移、v1 快照
+				// 一样按 (平台, 名称) 换算，同一供应商在各处得到同一标识。
+				ID:              kernel.LegacyProviderID(platform, provider.Name),
 				Name:            provider.Name,
 				APIURL:          provider.APIURL,
 				APIKey:          provider.APIKey,
@@ -91,11 +93,14 @@ func (i *LegacyImporter) EnsureImported(ctx context.Context) error {
 				ModelMapping:    cloneStringMap(provider.ModelMapping),
 			})
 		}
-		defaultName := legacySettings.DefaultProviderName(platform)
-		if defaultName != "" {
-			if provider := profile.FindProviderByName(defaultName); provider != nil {
-				defaultProviderID := provider.ID
-				profile.DefaultProviderID = &defaultProviderID
+		// 旧 app.json 按名称记录默认供应商；这是格式边界上唯一一次按名称查找。
+		if defaultName := legacySettings.DefaultProviderName(platform); defaultName != "" {
+			for _, provider := range profile.Providers {
+				if provider.Name == defaultName {
+					defaultProviderID := provider.ID
+					profile.DefaultProviderID = &defaultProviderID
+					break
+				}
 			}
 		}
 		profile = profile.Normalize()

@@ -12,7 +12,7 @@ vi.mock('../src/utils/toast', () => ({ showToast: vi.fn() }))
 
 const t = ((key: string) => key) as TranslateFn
 const value: ProviderRecord = {
-  id: 1,
+  id: 'p1',
   name: 'Example',
   apiUrl: 'https://example.com',
   apiKey: 'sk-first',
@@ -23,7 +23,7 @@ const value: ProviderRecord = {
   activeApiKeyId: 'first',
   officialSite: '', tint: '', accent: '', position: 1,
 } as ProviderRecord
-const profile: RouteProfile = { platform: 'claude', defaultProviderId: 1, providers: [value] } as RouteProfile
+const profile: RouteProfile = { platform: 'claude', defaultProviderId: 'p1', providers: [value] } as RouteProfile
 const entry: DirectoryEntry = { platform: 'claude', platformLabel: 'Claude Code', provider: value }
 
 const directoryWithProfile = () => {
@@ -37,7 +37,7 @@ describe('provider immediate key switching', () => {
 
   it('replaces profile state only after a successful save', async () => {
     const directory = directoryWithProfile()
-    const saved = cloneWithActiveAPIKey(directory.profiles.claude!, 1, 'second')
+    const saved = cloneWithActiveAPIKey(directory.profiles.claude!, 'p1', 'second')
     api.save.mockResolvedValue(saved)
     const revision = useQuickSwitch().profileRevision.value
     await expect(directory.setActiveAPIKey(entry, 'second')).resolves.toBe(true)

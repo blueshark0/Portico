@@ -19,19 +19,19 @@ vi.mock('../src/utils/toast', () => ({ showToast: api.toast }))
 let wrapper: VueWrapper | undefined
 
 const provider = (
-  id: number,
+  position: number,
   name: string,
   schemes: ModelMappingScheme[] = [],
   archived = false,
 ): ProviderRecord => ({
-  id,
+  id: `p${position}`,
   name,
   apiUrl: 'https://example.com',
   apiKey: '',
   officialSite: '',
   tint: '',
   accent: '',
-  position: id,
+  position,
   modelMappingSchemes: schemes,
   archived,
 })
@@ -99,7 +99,7 @@ describe('cross-provider model mapping copy', () => {
     await saveButton().trigger('click')
     await flushPromises()
 
-    expect(api.copy).toHaveBeenCalledWith('claude', 2, 'Deep', 1, 'Review copy')
+    expect(api.copy).toHaveBeenCalledWith('claude', 'p2', 'Deep', 'p1', 'Review copy')
     expect(wrapper.emitted('saved')).toEqual([[saved, 'Review copy']])
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
@@ -148,14 +148,14 @@ describe('cross-provider model mapping copy', () => {
     const copied = provider(1, 'Target', [{
       name: 'Deep copy',
       mapping: { 'claude-*': 'target/*' },
-      copiedFromProviderId: 2,
+      copiedFromProviderId: 'p2',
       copiedFromProviderName: 'Backup',
       copiedFromSchemeName: 'Deep',
     }])
 
     const patch = formToProviderPatch(providerToForm(copied))
     expect(patch.modelMappingSchemes[0]).toMatchObject({
-      copiedFromProviderId: 2,
+      copiedFromProviderId: 'p2',
       copiedFromProviderName: 'Backup',
       copiedFromSchemeName: 'Deep',
     })

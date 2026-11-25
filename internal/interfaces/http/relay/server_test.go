@@ -211,10 +211,10 @@ func TestRouteToManualProviderClearsInvalidBoundSessionAndFallsBackToDefault(t *
 		Headers:   map[string]string{"Accept": "application/json"},
 		Profile: routingdomain.RouteProfile{
 			Platform:          kernel.PlatformClaude,
-			DefaultProviderID: intPtr(1),
+			DefaultProviderID: idPtr("p1"),
 			Providers: []routingdomain.Provider{
 				{
-					ID:     1,
+					ID:     "p1",
 					Name:   "default-provider",
 					APIURL: upstream.URL,
 					APIKey: "test-key",
@@ -291,10 +291,10 @@ func TestRouteToManualProviderRefreshesBoundSessionBeforeForwarding(t *testing.T
 			}
 			profile := routingdomain.RouteProfile{
 				Platform:          kernel.PlatformClaude,
-				DefaultProviderID: intPtr(2),
+				DefaultProviderID: idPtr("p2"),
 				Providers: []routingdomain.Provider{
-					{ID: 1, Name: "provider-a", APIURL: upstream.URL, APIKey: "test-key-a", Position: 1},
-					{ID: 2, Name: "provider-b", APIURL: upstream.URL, APIKey: "test-key-b", Position: 2},
+					{ID: "p1", Name: "provider-a", APIURL: upstream.URL, APIKey: "test-key-a", Position: 1},
+					{ID: "p2", Name: "provider-b", APIURL: upstream.URL, APIKey: "test-key-b", Position: 2},
 				},
 			}
 
@@ -368,17 +368,17 @@ func TestRouteToManualProviderIgnoresStaleSuccessAfterUnbindAndRebindsNextReques
 	}
 	profile := routingdomain.RouteProfile{
 		Platform:          kernel.PlatformClaude,
-		DefaultProviderID: intPtr(2),
+		DefaultProviderID: idPtr("p2"),
 		Providers: []routingdomain.Provider{
 			{
-				ID:       1,
+				ID:       "p1",
 				Name:     "provider-a",
 				APIURL:   upstream.URL,
 				APIKey:   "test-key-a",
 				Position: 1,
 			},
 			{
-				ID:       2,
+				ID:       "p2",
 				Name:     "provider-b",
 				APIURL:   upstream.URL,
 				APIKey:   "test-key-b",
@@ -455,10 +455,10 @@ func TestRouteToManualProviderRewritesMappedModelAndInjectsCredentials(t *testin
 		},
 		Profile: routingdomain.RouteProfile{
 			Platform:          kernel.PlatformClaude,
-			DefaultProviderID: intPtr(1),
+			DefaultProviderID: idPtr("p1"),
 			Providers: []routingdomain.Provider{
 				{
-					ID:     1,
+					ID:     "p1",
 					Name:   "mapped-provider",
 					APIURL: upstream.URL,
 					APIKey: "sk-stale",
@@ -519,9 +519,9 @@ func TestRouteToManualProviderPassesThroughUpstreamError(t *testing.T) {
 
 	profile := routingdomain.RouteProfile{
 		Platform:          kernel.PlatformClaude,
-		DefaultProviderID: intPtr(1),
+		DefaultProviderID: idPtr("p1"),
 		Providers: []routingdomain.Provider{
-			{ID: 1, Name: "p", APIURL: upstream.URL, APIKey: "k", Position: 1},
+			{ID: "p1", Name: "p", APIURL: upstream.URL, APIKey: "k", Position: 1},
 		},
 	}
 	ok, err := server.routeToManualProvider(&RelayContext{
@@ -582,6 +582,6 @@ func newClaudeRelayContext(profile routingdomain.RouteProfile, sessionID string)
 	}
 }
 
-func intPtr(value int) *int {
+func idPtr(value kernel.ProviderID) *kernel.ProviderID {
 	return &value
 }

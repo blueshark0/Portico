@@ -6,13 +6,14 @@ import BaseInput from '../common/BaseInput.vue'
 import ProviderAPIKeysEditor from './ProviderAPIKeysEditor.vue'
 import { providerTabs } from '../../constants/platforms'
 import type { ProviderForm } from './useProviderDirectory'
+import type { ProviderID } from '../../services/routing'
 
 const props = defineProps<{
   state: {
     open: boolean
     editing: boolean
     platform: string
-    providerId: number
+    providerId: ProviderID
     form: ProviderForm
     errors: { name: string; apiUrl: string; proxyUrl: string; apiKeys: string }
     saving: boolean

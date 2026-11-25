@@ -36,7 +36,7 @@ const actionNotice = ref('')
 let loadSerial = 0
 
 const platform = computed(() => String(route.params.platform ?? ''))
-const providerID = computed(() => Number(route.params.providerId))
+const providerID = computed(() => String(route.params.providerId ?? ''))
 const provider = computed(() =>
   profile.value?.providers.find((item) => item.id === providerID.value) ?? null,
 )

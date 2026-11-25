@@ -22,10 +22,10 @@ func TestSQLiteStoreSaveProfilePersistsRequestBodyReplacements(t *testing.T) {
 
 	saved, err := store.SaveProfile(context.Background(), domain.RouteProfile{
 		Platform:          kernel.PlatformClaude,
-		DefaultProviderID: intPtr(1),
+		DefaultProviderID: idPtr("p1"),
 		Providers: []domain.Provider{
 			{
-				ID:       1,
+				ID:       "p1",
 				Name:     "alpha",
 				APIURL:   "https://alpha.example",
 				APIKey:   "secret",
@@ -60,7 +60,7 @@ func TestSQLiteStoreSaveProfilePersistsRequestBodyReplacements(t *testing.T) {
 	}
 }
 
-func intPtr(value int) *int {
+func idPtr(value kernel.ProviderID) *kernel.ProviderID {
 	return &value
 }
 
@@ -77,10 +77,10 @@ func TestSQLiteStoreSaveProfilePersistsArchivedFlag(t *testing.T) {
 
 	profile := domain.RouteProfile{
 		Platform:          kernel.PlatformClaude,
-		DefaultProviderID: intPtr(1),
+		DefaultProviderID: idPtr("p1"),
 		Providers: []domain.Provider{
-			{ID: 1, Name: "alpha", APIURL: "https://alpha.example", APIKey: "secret", Position: 1},
-			{ID: 2, Name: "beta", APIURL: "https://beta.example", APIKey: "secret", Position: 2},
+			{ID: "p1", Name: "alpha", APIURL: "https://alpha.example", APIKey: "secret", Position: 1},
+			{ID: "p2", Name: "beta", APIURL: "https://beta.example", APIKey: "secret", Position: 2},
 		},
 	}
 	if _, err := store.SaveProfile(context.Background(), profile); err != nil {
@@ -150,12 +150,12 @@ func TestSQLiteStoreSaveProfilePersistsModelMappingSchemes(t *testing.T) {
 
 	profile := domain.RouteProfile{
 		Platform:          kernel.PlatformClaude,
-		DefaultProviderID: intPtr(1),
+		DefaultProviderID: idPtr("p1"),
 		Providers: []domain.Provider{{
-			ID: 1, Name: "alpha", APIURL: "https://alpha.example", Position: 1,
+			ID: "p1", Name: "alpha", APIURL: "https://alpha.example", Position: 1,
 			ModelMappingSchemes: []domain.ModelMappingScheme{
 				{Name: "Daily", Mapping: map[string]string{"claude-*": "vendor/claude-*"},
-					CopiedFromProviderID: 2, CopiedFromProviderName: "backup", CopiedFromSchemeName: "Source Daily"},
+					CopiedFromProviderID: "p2", CopiedFromProviderName: "backup", CopiedFromSchemeName: "Source Daily"},
 				{Name: "Deep", Mapping: map[string]string{"claude-sonnet-4-5": "vendor/opus"}},
 			},
 			ActiveModelMappingScheme: "Deep",
@@ -182,7 +182,7 @@ func TestSQLiteStoreSaveProfilePersistsModelMappingSchemes(t *testing.T) {
 	if provider.ActiveModelMappingScheme != "" || len(provider.ModelMapping) != 0 || len(provider.ModelMappingSchemes) != 2 {
 		t.Fatalf("deactivated scheme persistence failed: %+v", provider)
 	}
-	if provider.ModelMappingSchemes[0].CopiedFromProviderID != 2 ||
+	if provider.ModelMappingSchemes[0].CopiedFromProviderID != "p2" ||
 		provider.ModelMappingSchemes[0].CopiedFromProviderName != "backup" ||
 		provider.ModelMappingSchemes[0].CopiedFromSchemeName != "Source Daily" {
 		t.Fatalf("copy provenance did not survive SQLite round trip: %+v", provider.ModelMappingSchemes[0])
@@ -200,9 +200,9 @@ func TestSQLiteStoreAPIKeysRoundTripAndClear(t *testing.T) {
 	ctx := context.Background()
 	profile := domain.RouteProfile{
 		Platform:          kernel.PlatformClaude,
-		DefaultProviderID: intPtr(1),
+		DefaultProviderID: idPtr("p1"),
 		Providers: []domain.Provider{{
-			ID: 1, Name: "alpha", APIURL: "https://alpha.example", Position: 1, APIKey: "stale",
+			ID: "p1", Name: "alpha", APIURL: "https://alpha.example", Position: 1, APIKey: "stale",
 			APIKeys: []domain.ProviderAPIKey{
 				{ID: " first ", Value: " first-secret ", Note: " daily "},
 				{ID: "second", Value: "second-secret", Note: "backup"},
@@ -250,7 +250,7 @@ func TestSQLiteStoreAPIKeysRoundTripAndClear(t *testing.T) {
 	}
 	var apiKey, activeID, apiKeysJSON string
 	if err := db.QueryRow(`SELECT api_key, active_api_key_id, api_keys_json FROM providers
-		WHERE platform = 'claude' AND id = 1`).Scan(&apiKey, &activeID, &apiKeysJSON); err != nil {
+		WHERE platform = 'claude' AND id = 'p1'`).Scan(&apiKey, &activeID, &apiKeysJSON); err != nil {
 		t.Fatalf("query cleared API key columns: %v", err)
 	}
 	if apiKey != "" || activeID != "" || apiKeysJSON != "[]" {

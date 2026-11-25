@@ -5,7 +5,7 @@ import type {
   AccountUsageResult,
   AccountUsageSnapshot,
 } from '../../bindings/portico/internal/routing/domain/models'
-import type { ProviderRecord } from './routing'
+import type { ProviderID, ProviderRecord } from './routing'
 
 export type {
   AccountUsageCounterMetric,
@@ -16,7 +16,7 @@ export type {
 
 export type AccountUsageQuery = (
   platform: string,
-  providerID: number,
+  providerID: ProviderID,
 ) => Promise<AccountUsageResult>
 
 export const queryAccountUsage: AccountUsageQuery = (platform, providerID) =>

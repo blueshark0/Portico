@@ -33,7 +33,7 @@ const saved = ref(false)
 let loadSerial = 0
 
 const platform = computed(() => String(route.params.platform ?? ''))
-const providerID = computed(() => Number(route.params.providerId))
+const providerID = computed(() => String(route.params.providerId ?? ''))
 const creating = computed(() => route.path.endsWith('/new'))
 const sourceName = computed(() => {
   const value = creating.value ? route.query.copy : route.query.scheme

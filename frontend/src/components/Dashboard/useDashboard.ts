@@ -1,6 +1,6 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { providerTabs, type ProviderTab } from '../../constants/platforms'
-import { fetchRouteProfile, type ProviderRecord, type RouteProfile } from '../../services/routing'
+import { fetchRouteProfile, type ProviderID, type ProviderRecord, type RouteProfile } from '../../services/routing'
 import { saveActiveProviderAPIKey } from '../../services/providers'
 import { activeProviderAPIKey } from '../Providers/providerAPIKeys'
 import { disableProxy, enableProxy, fetchProxyStatus } from '../../services/claudeSettings'
@@ -22,7 +22,7 @@ export type DashboardClient = {
   label: string
   proxyEnabled: boolean
   providerName: string
-  providerId: number
+  providerId: ProviderID
   provider: ProviderRecord | null
   activeMappingScheme: string
   model: string
@@ -45,7 +45,7 @@ const providerFields = (profile: RouteProfile) => {
   const current = profile?.providers?.find((provider) => provider.id === profile.defaultProviderId)
   return {
     providerName: current?.name ?? '',
-    providerId: current?.id ?? 0,
+    providerId: current?.id ?? '',
     provider: current ?? null,
     activeMappingScheme: current?.activeModelMappingScheme ?? '',
     model: current ? modelOf(current.supportedModels) : '',

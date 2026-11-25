@@ -37,7 +37,7 @@ func NewAccountUsageService(
 func (s *AccountUsageService) Query(
 	ctx context.Context,
 	platform string,
-	providerID int,
+	providerID kernel.ProviderID,
 ) (domain.AccountUsageResult, error) {
 	parsed, err := kernel.ParsePlatform(platform)
 	if err != nil {

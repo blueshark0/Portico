@@ -3,7 +3,8 @@
 // 数据刻意做成「看起来真实」：同一批请求日志派生统计、会话聚合与热力图，互相一致。
 
 export type MockProvider = {
-  id: number
+  // 与后端一致：稳定标识是 UUID 文本，新建时为空、由（模拟的）后端分配。
+  id: string
   name: string
   apiUrl: string
   apiKey: string
@@ -18,7 +19,7 @@ export type MockProvider = {
   modelMappingSchemes?: {
     name: string
     mapping: Record<string, string>
-    copiedFromProviderId?: number
+    copiedFromProviderId?: string
     copiedFromProviderName?: string
     copiedFromSchemeName?: string
   }[]
@@ -28,7 +29,7 @@ export type MockProvider = {
 
 export type MockProfile = {
   platform: string
-  defaultProviderId: number | null
+  defaultProviderId: string | null
   providers: MockProvider[]
 }
 
@@ -125,10 +126,10 @@ export const mockAccountUsageSnapshot = (variant: 'new' | 'old') => {
 export const mockProfiles: MockProfile[] = [
   {
     platform: 'claude',
-    defaultProviderId: 1,
+    defaultProviderId: '7d3c9a10-5b2e-4f6a-9c1d-000000000001',
     providers: [
       {
-        id: 1,
+        id: '7d3c9a10-5b2e-4f6a-9c1d-000000000001',
         name: 'Kimi Coding',
         apiUrl: 'https://api.kimi.com/coding',
         apiKey: 'sk-mockKimiCodingKey9f2c71d8',
@@ -164,7 +165,7 @@ export const mockProfiles: MockProfile[] = [
         activeModelMappingScheme: '日常编码',
       },
       {
-        id: 2,
+        id: '7d3c9a10-5b2e-4f6a-9c1d-000000000002',
         name: 'DeepSeek',
         apiUrl: 'https://api.deepseek.com/anthropic',
         apiKey: 'sk-mockDeepSeekKey41aa07be',
@@ -191,7 +192,7 @@ export const mockProfiles: MockProfile[] = [
         ],
       },
       {
-        id: 3,
+        id: '7d3c9a10-5b2e-4f6a-9c1d-000000000003',
         name: 'AnyRouter',
         apiUrl: 'https://api.anyrouter.top/v1',
         apiKey: 'sk-mockAnyRouterKey88d3e0c1',
@@ -209,10 +210,10 @@ export const mockProfiles: MockProfile[] = [
   },
   {
     platform: 'codex',
-    defaultProviderId: 4,
+    defaultProviderId: '7d3c9a10-5b2e-4f6a-9c1d-000000000004',
     providers: [
       {
-        id: 4,
+        id: '7d3c9a10-5b2e-4f6a-9c1d-000000000004',
         name: 'OpenAI Official',
         apiUrl: 'https://api.openai.com/v1',
         apiKey: 'sk-mockOpenAIKeyc207f51a',
@@ -227,7 +228,7 @@ export const mockProfiles: MockProfile[] = [
         },
       },
       {
-        id: 5,
+        id: '7d3c9a10-5b2e-4f6a-9c1d-000000000005',
         name: 'AnyRouter',
         apiUrl: 'https://api.anyrouter.top/v1',
         apiKey: 'sk-mockAnyRouterKey88d3e0c1',
@@ -244,10 +245,10 @@ export const mockProfiles: MockProfile[] = [
   },
   {
     platform: 'gemini',
-    defaultProviderId: 6,
+    defaultProviderId: '7d3c9a10-5b2e-4f6a-9c1d-000000000006',
     providers: [
       {
-        id: 6,
+        id: '7d3c9a10-5b2e-4f6a-9c1d-000000000006',
         name: 'Google AI Studio',
         apiUrl: 'https://generativelanguage.googleapis.com',
         apiKey: 'AIzaSyMockGoogleKey7d41b209',
@@ -262,7 +263,7 @@ export const mockProfiles: MockProfile[] = [
         },
       },
       {
-        id: 7,
+        id: '7d3c9a10-5b2e-4f6a-9c1d-000000000007',
         name: '302.AI',
         apiUrl: 'https://api.302.ai/gemini',
         apiKey: 'sk-mock302Key5e96c2d4',

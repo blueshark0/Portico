@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,7 +49,7 @@ func TestServiceGetProfileUsesCache(t *testing.T) {
 			kernel.PlatformClaude: {
 				Platform: kernel.PlatformClaude,
 				Providers: []domain.Provider{
-					{ID: 1, Name: "alpha", Position: 1, Archived: true, ArchivedAt: &archivedAt},
+					{ID: "p1", Name: "alpha", Position: 1, Archived: true, ArchivedAt: &archivedAt},
 				},
 			},
 		},
@@ -83,9 +84,9 @@ func TestServiceSaveProfileRefreshesCache(t *testing.T) {
 		profiles: map[kernel.Platform]domain.RouteProfile{
 			kernel.PlatformClaude: {
 				Platform:          kernel.PlatformClaude,
-				DefaultProviderID: intPtr(1),
+				DefaultProviderID: idPtr("p1"),
 				Providers: []domain.Provider{
-					{ID: 1, Name: "alpha", Position: 1},
+					{ID: "p1", Name: "alpha", Position: 1},
 				},
 			},
 		},
@@ -94,9 +95,9 @@ func TestServiceSaveProfileRefreshesCache(t *testing.T) {
 
 	saved, err := service.SaveProfile(context.Background(), domain.RouteProfile{
 		Platform:          kernel.PlatformClaude,
-		DefaultProviderID: intPtr(1),
+		DefaultProviderID: idPtr("p1"),
 		Providers: []domain.Provider{
-			{ID: 1, Name: "alpha", Position: 1, APIURL: "https://example.com", APIKey: "secret"},
+			{ID: "p1", Name: "alpha", Position: 1, APIURL: "https://example.com", APIKey: "secret"},
 		},
 	})
 	if err != nil {
@@ -121,7 +122,123 @@ func TestServiceSaveProfileRefreshesCache(t *testing.T) {
 	}
 }
 
-func intPtr(value int) *int {
+func TestServiceSaveProfileAssignsIDsToNewProviders(t *testing.T) {
+	repo := &routingRepoStub{profiles: map[kernel.Platform]domain.RouteProfile{
+		kernel.PlatformClaude: {Platform: kernel.PlatformClaude, Providers: []domain.Provider{
+			{ID: "p1", Name: "alpha", Position: 1},
+		}},
+	}}
+	service := NewService(repo)
+
+	saved, err := service.SaveProfile(context.Background(), domain.RouteProfile{
+		Platform: kernel.PlatformClaude,
+		Providers: []domain.Provider{
+			{ID: "", Name: "fresh", Position: 1},
+			{ID: "p1", Name: "alpha", Position: 2},
+			{ID: "", Name: "other", Position: 3},
+		},
+	})
+	if err != nil {
+		t.Fatalf("save profile: %v", err)
+	}
+	fresh, other := saved.Providers[0].ID, saved.Providers[2].ID
+	if fresh.IsZero() || other.IsZero() || fresh == other || fresh == "p1" || other == "p1" {
+		t.Fatalf("新建供应商必须各自得到全新标识: fresh=%q other=%q", fresh, other)
+	}
+	if saved.Providers[1].ID != "p1" {
+		t.Fatalf("已有供应商的标识不得变化: %q", saved.Providers[1].ID)
+	}
+}
+
+// 删除后同名重建：界面提交的是空标识，得到的必然是新标识，不会继承旧绑定。
+func TestServiceSaveProfileRecreatedProviderGetsNewID(t *testing.T) {
+	repo := &routingRepoStub{profiles: map[kernel.Platform]domain.RouteProfile{
+		kernel.PlatformClaude: {Platform: kernel.PlatformClaude, Providers: []domain.Provider{
+			{ID: "p1", Name: "alpha", Position: 1},
+		}},
+	}}
+	service := NewService(repo)
+	ctx := context.Background()
+
+	if _, err := service.SaveProfile(ctx, domain.RouteProfile{Platform: kernel.PlatformClaude}); err != nil {
+		t.Fatalf("delete provider: %v", err)
+	}
+	saved, err := service.SaveProfile(ctx, domain.RouteProfile{
+		Platform:  kernel.PlatformClaude,
+		Providers: []domain.Provider{{Name: "alpha", Position: 1}},
+	})
+	if err != nil {
+		t.Fatalf("recreate provider: %v", err)
+	}
+	if got := saved.Providers[0].ID; got.IsZero() || got == "p1" {
+		t.Fatalf("同名重建必须得到新标识，得到 %q", got)
+	}
+}
+
+func TestServiceSaveProfileRejectsUnknownIDs(t *testing.T) {
+	repo := &routingRepoStub{profiles: map[kernel.Platform]domain.RouteProfile{
+		kernel.PlatformClaude: {Platform: kernel.PlatformClaude, Providers: []domain.Provider{
+			{ID: "p1", Name: "alpha", Position: 1},
+		}},
+	}}
+	service := NewService(repo)
+
+	// 陈旧页面提交已被删除的标识，或界面自造标识，都不能落库。
+	_, err := service.SaveProfile(context.Background(), domain.RouteProfile{
+		Platform: kernel.PlatformClaude,
+		Providers: []domain.Provider{
+			{ID: "p1", Name: "alpha", Position: 1},
+			{ID: "deleted-elsewhere", Name: "ghost", Position: 2},
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "不存在或已被删除") {
+		t.Fatalf("expected unknown id to be rejected, got %v", err)
+	}
+	if repo.saveProfileCalls != 0 {
+		t.Fatalf("rejected save must not persist, got %d calls", repo.saveProfileCalls)
+	}
+}
+
+func TestServiceReplaceAllRejectsInvalidSnapshotIDs(t *testing.T) {
+	newRepo := func() *routingRepoStub {
+		return &routingRepoStub{profiles: map[kernel.Platform]domain.RouteProfile{}}
+	}
+	cases := []struct {
+		name     string
+		profiles []domain.RouteProfile
+		want     string
+	}{
+		{
+			name: "empty id",
+			profiles: []domain.RouteProfile{{Platform: kernel.PlatformClaude, Providers: []domain.Provider{
+				{Name: "alpha", Position: 1},
+			}}},
+			want: "provider id is required",
+		},
+		{
+			name: "same id on two platforms",
+			profiles: []domain.RouteProfile{
+				{Platform: kernel.PlatformClaude, Providers: []domain.Provider{{ID: "shared", Name: "alpha", Position: 1}}},
+				{Platform: kernel.PlatformCodex, Providers: []domain.Provider{{ID: "shared", Name: "alpha", Position: 1}}},
+			},
+			want: "同时出现在",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newRepo()
+			err := NewService(repo).ReplaceAll(context.Background(), domain.DefaultAppPreferences(), tc.profiles...)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+			if len(repo.profiles) != 0 {
+				t.Fatalf("rejected snapshot must not persist: %+v", repo.profiles)
+			}
+		})
+	}
+}
+
+func idPtr(value kernel.ProviderID) *kernel.ProviderID {
 	return &value
 }
 
@@ -131,7 +248,7 @@ func TestServiceModelMappingSchemeLifecycle(t *testing.T) {
 			kernel.PlatformClaude: {
 				Platform: kernel.PlatformClaude,
 				Providers: []domain.Provider{
-					{ID: 1, Name: "alpha", Position: 1},
+					{ID: "p1", Name: "alpha", Position: 1},
 				},
 			},
 		},
@@ -139,7 +256,7 @@ func TestServiceModelMappingSchemeLifecycle(t *testing.T) {
 	service := NewService(repo)
 	ctx := context.Background()
 
-	saved, err := service.SaveModelMappingScheme(ctx, "claude", 1, "", domain.ModelMappingScheme{
+	saved, err := service.SaveModelMappingScheme(ctx, "claude", "p1", "", domain.ModelMappingScheme{
 		Name: "Daily", Mapping: map[string]string{"claude-*": "vendor/claude-*"},
 	}, false)
 	if err != nil {
@@ -149,7 +266,7 @@ func TestServiceModelMappingSchemeLifecycle(t *testing.T) {
 		t.Fatalf("new scheme must not activate itself: %+v", saved.Providers[0])
 	}
 
-	saved, err = service.SetActiveModelMappingScheme(ctx, "claude", 1, "Daily")
+	saved, err = service.SetActiveModelMappingScheme(ctx, "claude", "p1", "Daily")
 	if err != nil {
 		t.Fatalf("activate scheme: %v", err)
 	}
@@ -157,14 +274,14 @@ func TestServiceModelMappingSchemeLifecycle(t *testing.T) {
 		t.Fatalf("active scheme mirror not updated: %q", got)
 	}
 
-	_, err = service.SaveModelMappingScheme(ctx, "claude", 1, "", domain.ModelMappingScheme{
+	_, err = service.SaveModelMappingScheme(ctx, "claude", "p1", "", domain.ModelMappingScheme{
 		Name: "daily", Mapping: map[string]string{},
 	}, false)
 	if err == nil {
 		t.Fatal("expected case-insensitive duplicate scheme name to fail")
 	}
 
-	saved, err = service.SaveModelMappingScheme(ctx, "claude", 1, "", domain.ModelMappingScheme{
+	saved, err = service.SaveModelMappingScheme(ctx, "claude", "p1", "", domain.ModelMappingScheme{
 		Name: "Deep", Mapping: map[string]string{"claude-sonnet-4-5": "vendor/opus"},
 	}, true)
 	if err != nil {
@@ -174,7 +291,7 @@ func TestServiceModelMappingSchemeLifecycle(t *testing.T) {
 		t.Fatalf("second scheme was not activated: %+v", saved.Providers[0])
 	}
 
-	saved, err = service.SaveModelMappingScheme(ctx, "claude", 1, "Deep", domain.ModelMappingScheme{
+	saved, err = service.SaveModelMappingScheme(ctx, "claude", "p1", "Deep", domain.ModelMappingScheme{
 		Name: "Deep Reasoning", Mapping: map[string]string{"claude-sonnet-4-5": "vendor/opus-next"},
 	}, false)
 	if err != nil {
@@ -186,14 +303,14 @@ func TestServiceModelMappingSchemeLifecycle(t *testing.T) {
 	}
 
 	beforeFailedDelete := repo.saveProfileCalls
-	if _, err := service.DeleteModelMappingScheme(ctx, "claude", 1, "Deep Reasoning"); err == nil {
+	if _, err := service.DeleteModelMappingScheme(ctx, "claude", "p1", "Deep Reasoning"); err == nil {
 		t.Fatal("expected deleting active scheme to fail")
 	}
 	if repo.saveProfileCalls != beforeFailedDelete {
 		t.Fatal("failed delete must not persist a mutation")
 	}
 
-	saved, err = service.SetActiveModelMappingScheme(ctx, "claude", 1, "")
+	saved, err = service.SetActiveModelMappingScheme(ctx, "claude", "p1", "")
 	if err != nil {
 		t.Fatalf("deactivate mapping: %v", err)
 	}
@@ -204,7 +321,7 @@ func TestServiceModelMappingSchemeLifecycle(t *testing.T) {
 		t.Fatalf("deactivation must preserve schemes: %+v", saved.Providers[0].ModelMappingSchemes)
 	}
 
-	saved, err = service.DeleteModelMappingScheme(ctx, "claude", 1, "Deep Reasoning")
+	saved, err = service.DeleteModelMappingScheme(ctx, "claude", "p1", "Deep Reasoning")
 	if err != nil {
 		t.Fatalf("delete inactive scheme: %v", err)
 	}
@@ -229,10 +346,10 @@ func TestServiceCopyModelMappingSchemeAcrossProviders(t *testing.T) {
 			kernel.PlatformClaude: {
 				Platform: kernel.PlatformClaude,
 				Providers: []domain.Provider{
-					{ID: 1, Name: "target", Position: 1, ModelMappingSchemes: []domain.ModelMappingScheme{
+					{ID: "p1", Name: "target", Position: 1, ModelMappingSchemes: []domain.ModelMappingScheme{
 						{Name: "Current", Mapping: map[string]string{"claude-haiku-*": "target/haiku-*"}},
 					}, ActiveModelMappingScheme: "Current"},
-					{ID: 2, Name: "backup", Position: 2, ModelMappingSchemes: []domain.ModelMappingScheme{
+					{ID: "p2", Name: "backup", Position: 2, ModelMappingSchemes: []domain.ModelMappingScheme{
 						{Name: "Deep", Mapping: map[string]string{
 							"claude-sonnet-4-5": "backup/opus",
 							"claude-*":          "backup/*",
@@ -245,12 +362,12 @@ func TestServiceCopyModelMappingSchemeAcrossProviders(t *testing.T) {
 	service := NewService(repo)
 	ctx := context.Background()
 
-	saved, err := service.CopyModelMappingScheme(ctx, "claude", 2, "Deep", 1, " Deep Copy ")
+	saved, err := service.CopyModelMappingScheme(ctx, "claude", "p2", "Deep", "p1", " Deep Copy ")
 	if err != nil {
 		t.Fatalf("copy across providers: %v", err)
 	}
-	target := saved.FindProviderByID(1)
-	source := saved.FindProviderByID(2)
+	target := saved.FindProviderByID("p1")
+	source := saved.FindProviderByID("p2")
 	if target == nil || source == nil || len(target.ModelMappingSchemes) != 2 {
 		t.Fatalf("unexpected copied profile: %+v", saved)
 	}
@@ -259,7 +376,7 @@ func TestServiceCopyModelMappingSchemeAcrossProviders(t *testing.T) {
 		copied.Mapping["claude-*"] != "backup/*" {
 		t.Fatalf("copy did not preserve trimmed name and rules: %+v", copied)
 	}
-	if copied.CopiedFromProviderID != 2 || copied.CopiedFromProviderName != "backup" ||
+	if copied.CopiedFromProviderID != "p2" || copied.CopiedFromProviderName != "backup" ||
 		copied.CopiedFromSchemeName != "Deep" {
 		t.Fatalf("copy provenance not recorded: %+v", copied)
 	}
@@ -276,19 +393,19 @@ func TestServiceCopyModelMappingSchemeAcrossProviders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get cached profile: %v", err)
 	}
-	if got := cached.FindProviderByID(1).ModelMappingSchemes[1].Mapping["claude-*"]; got != "backup/*" {
+	if got := cached.FindProviderByID("p1").ModelMappingSchemes[1].Mapping["claude-*"]; got != "backup/*" {
 		t.Fatalf("cached copy mutated through returned profile: %q", got)
 	}
 
 	// 后续编辑只改副本，并保留最初来源信息。
-	saved, err = service.SaveModelMappingScheme(ctx, "claude", 1, "Deep Copy", domain.ModelMappingScheme{
+	saved, err = service.SaveModelMappingScheme(ctx, "claude", "p1", "Deep Copy", domain.ModelMappingScheme{
 		Name: "Renamed Copy", Mapping: map[string]string{"claude-opus-*": "target/opus-*"},
 	}, false)
 	if err != nil {
 		t.Fatalf("edit copied scheme: %v", err)
 	}
-	edited := saved.FindProviderByID(1).ModelMappingSchemes[1]
-	if edited.CopiedFromProviderID != 2 || edited.CopiedFromProviderName != "backup" ||
+	edited := saved.FindProviderByID("p1").ModelMappingSchemes[1]
+	if edited.CopiedFromProviderID != "p2" || edited.CopiedFromProviderName != "backup" ||
 		edited.CopiedFromSchemeName != "Deep" || edited.Mapping["claude-opus-*"] != "target/opus-*" {
 		t.Fatalf("editing copy lost provenance or saved wrong rules: %+v", edited)
 	}
@@ -296,16 +413,16 @@ func TestServiceCopyModelMappingSchemeAcrossProviders(t *testing.T) {
 	before := repo.saveProfileCalls
 	for _, test := range []struct {
 		name             string
-		sourceProviderID int
+		sourceProviderID kernel.ProviderID
 		sourceScheme     string
-		targetProviderID int
+		targetProviderID kernel.ProviderID
 		targetScheme     string
 	}{
-		{name: "same provider", sourceProviderID: 2, sourceScheme: "Deep", targetProviderID: 2, targetScheme: "Copy"},
-		{name: "duplicate", sourceProviderID: 2, sourceScheme: "Deep", targetProviderID: 1, targetScheme: "current"},
-		{name: "missing source scheme", sourceProviderID: 2, sourceScheme: "Missing", targetProviderID: 1, targetScheme: "Copy"},
-		{name: "missing source provider", sourceProviderID: 99, sourceScheme: "Deep", targetProviderID: 1, targetScheme: "Copy"},
-		{name: "empty name", sourceProviderID: 2, sourceScheme: "Deep", targetProviderID: 1, targetScheme: " "},
+		{name: "same provider", sourceProviderID: "p2", sourceScheme: "Deep", targetProviderID: "p2", targetScheme: "Copy"},
+		{name: "duplicate", sourceProviderID: "p2", sourceScheme: "Deep", targetProviderID: "p1", targetScheme: "current"},
+		{name: "missing source scheme", sourceProviderID: "p2", sourceScheme: "Missing", targetProviderID: "p1", targetScheme: "Copy"},
+		{name: "missing source provider", sourceProviderID: "p99", sourceScheme: "Deep", targetProviderID: "p1", targetScheme: "Copy"},
+		{name: "empty name", sourceProviderID: "p2", sourceScheme: "Deep", targetProviderID: "p1", targetScheme: " "},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if _, err := service.CopyModelMappingScheme(
@@ -325,12 +442,12 @@ func TestServiceDefaultProviderSwitchPreservesPerProviderSchemes(t *testing.T) {
 		profiles: map[kernel.Platform]domain.RouteProfile{
 			kernel.PlatformClaude: {
 				Platform:          kernel.PlatformClaude,
-				DefaultProviderID: intPtr(1),
+				DefaultProviderID: idPtr("p1"),
 				Providers: []domain.Provider{
-					{ID: 1, Name: "alpha", Position: 1, ModelMappingSchemes: []domain.ModelMappingScheme{
+					{ID: "p1", Name: "alpha", Position: 1, ModelMappingSchemes: []domain.ModelMappingScheme{
 						{Name: "Alpha Daily", Mapping: map[string]string{"claude-*": "alpha/*"}},
 					}, ActiveModelMappingScheme: "Alpha Daily"},
-					{ID: 2, Name: "beta", Position: 2, ModelMappingSchemes: []domain.ModelMappingScheme{
+					{ID: "p2", Name: "beta", Position: 2, ModelMappingSchemes: []domain.ModelMappingScheme{
 						{Name: "Beta Daily", Mapping: map[string]string{"claude-*": "beta/*"}},
 					}, ActiveModelMappingScheme: "Beta Daily"},
 				},
@@ -342,7 +459,7 @@ func TestServiceDefaultProviderSwitchPreservesPerProviderSchemes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get profile: %v", err)
 	}
-	profile.DefaultProviderID = intPtr(2)
+	profile.DefaultProviderID = idPtr("p2")
 	saved, err := service.SaveProfile(context.Background(), profile)
 	if err != nil {
 		t.Fatalf("switch default provider: %v", err)
@@ -357,7 +474,7 @@ func TestServiceDefaultProviderSwitchPreservesPerProviderSchemes(t *testing.T) {
 
 func TestCloneRouteProfileDeepCopiesAPIKeys(t *testing.T) {
 	profile := domain.RouteProfile{Platform: kernel.PlatformClaude, Providers: []domain.Provider{{
-		ID: 1, Name: "alpha", Position: 1,
+		ID: "p1", Name: "alpha", Position: 1,
 		APIKeys: []domain.ProviderAPIKey{{ID: "daily", Value: "secret", Note: "note"}},
 	}}}
 	cloned := cloneRouteProfile(profile)

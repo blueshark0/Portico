@@ -61,7 +61,7 @@ const manageKeys = (client: DashboardClient) => {
   if (!client.providerId) return
   void router.push({
     path: '/providers',
-    query: { platform: client.platform, providerId: String(client.providerId), edit: '1' },
+    query: { platform: client.platform, providerId: client.providerId, edit: '1' },
   })
 }
 
@@ -237,7 +237,7 @@ const copyEndpoint = async () => {
     <MappingSchemeSwitchModal
       :open="!!mappingClient"
       :platform="mappingClient?.platform ?? ''"
-      :provider-id="mappingClient?.providerId ?? 0"
+      :provider-id="mappingClient?.providerId ?? ''"
       :platform-label="mappingClient?.label ?? ''"
       :provider-name="mappingClient?.providerName ?? ''"
       @close="mappingClient = null"

@@ -159,10 +159,10 @@ func routeCodexTestStream(t *testing.T, payload string, trailingErr error) (bool
 	ginCtx.Request = httptest.NewRequest(http.MethodPost, "/responses", nil)
 	profile := routingdomain.RouteProfile{
 		Platform:          kernel.PlatformCodex,
-		DefaultProviderID: intPtr(1),
+		DefaultProviderID: idPtr("p1"),
 		Providers: []routingdomain.Provider{
 			{
-				ID:       1,
+				ID:       "p1",
 				Name:     "provider-1",
 				APIURL:   "https://provider.example",
 				APIKey:   "test-key",

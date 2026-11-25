@@ -1,4 +1,4 @@
-import type { ModelMappingScheme, ProviderRecord } from '../services/routing'
+import type { ModelMappingScheme, ProviderID, ProviderRecord } from '../services/routing'
 
 export const schemeMapping = (scheme?: ModelMappingScheme | null): Record<string, string> =>
   Object.fromEntries(
@@ -16,15 +16,15 @@ export const activeSchemeOf = (provider?: ProviderRecord | null): ModelMappingSc
 export const activeMappingOf = (provider?: ProviderRecord | null): Record<string, string> =>
   schemeMapping(activeSchemeOf(provider))
 
-export const mappingManagerPath = (platform: string, providerID: number) =>
-  `/providers/${encodeURIComponent(platform)}/${providerID}/mapping`
+export const mappingManagerPath = (platform: string, providerID: ProviderID) =>
+  `/providers/${encodeURIComponent(platform)}/${encodeURIComponent(providerID)}/mapping`
 
-export const mappingCreatePath = (platform: string, providerID: number, copyFrom = '') => {
+export const mappingCreatePath = (platform: string, providerID: ProviderID, copyFrom = '') => {
   const query = copyFrom ? `?copy=${encodeURIComponent(copyFrom)}` : ''
   return `${mappingManagerPath(platform, providerID)}/new${query}`
 }
 
-export const mappingEditPath = (platform: string, providerID: number, name: string) =>
+export const mappingEditPath = (platform: string, providerID: ProviderID, name: string) =>
   `${mappingManagerPath(platform, providerID)}/edit?scheme=${encodeURIComponent(name)}`
 
 export const firstMappingPair = (scheme: ModelMappingScheme) => {

@@ -56,9 +56,9 @@ type ModelMappingScheme struct {
 	Mapping map[string]string `json:"mapping"`
 	// CopiedFrom* 记录跨供应商复制时的来源，仅用于界面展示；映射规则保存后
 	// 与来源方案完全独立，后续编辑不会同步回来源供应商。
-	CopiedFromProviderID   int    `json:"copiedFromProviderId,omitempty"`
-	CopiedFromProviderName string `json:"copiedFromProviderName,omitempty"`
-	CopiedFromSchemeName   string `json:"copiedFromSchemeName,omitempty"`
+	CopiedFromProviderID   kernel.ProviderID `json:"copiedFromProviderId,omitempty"`
+	CopiedFromProviderName string            `json:"copiedFromProviderName,omitempty"`
+	CopiedFromSchemeName   string            `json:"copiedFromSchemeName,omitempty"`
 }
 
 type ProviderAPIKey struct {
@@ -68,7 +68,8 @@ type ProviderAPIKey struct {
 }
 
 type Provider struct {
-	ID                       int                      `json:"id"`
+	// ID 是稳定标识，由后端在首次保存时分配；新建供应商提交时留空。
+	ID                       kernel.ProviderID        `json:"id"`
 	Name                     string                   `json:"name"`
 	APIURL                   string                   `json:"apiUrl"`
 	APIKey                   string                   `json:"apiKey"`
@@ -139,9 +140,9 @@ type RequestBodyReplacement struct {
 }
 
 type RouteProfile struct {
-	Platform          kernel.Platform `json:"platform"`
-	DefaultProviderID *int            `json:"defaultProviderId"`
-	Providers         []Provider      `json:"providers"`
+	Platform          kernel.Platform    `json:"platform"`
+	DefaultProviderID *kernel.ProviderID `json:"defaultProviderId"`
+	Providers         []Provider         `json:"providers"`
 }
 
 func (p RouteProfile) Normalize() RouteProfile {
@@ -300,12 +301,12 @@ func (p RouteProfile) Validate() error {
 	if p.Platform == "" {
 		return fmt.Errorf("platform is required")
 	}
-	seenIDs := make(map[int]struct{}, len(p.Providers))
+	seenIDs := make(map[kernel.ProviderID]struct{}, len(p.Providers))
 	seenNames := make(map[string]struct{}, len(p.Providers))
 	seenPositions := make(map[int]struct{}, len(p.Providers))
 	var defaultProvider *Provider
 	for _, provider := range p.Providers {
-		if provider.ID == 0 {
+		if provider.ID.IsZero() {
 			return fmt.Errorf("provider id is required")
 		}
 		normalizedName := strings.ToLower(strings.TrimSpace(provider.Name))
@@ -317,7 +318,7 @@ func (p RouteProfile) Validate() error {
 		}
 		seenNames[normalizedName] = struct{}{}
 		if _, ok := seenIDs[provider.ID]; ok {
-			return fmt.Errorf("duplicate provider id: %d", provider.ID)
+			return fmt.Errorf("duplicate provider id: %s", provider.ID)
 		}
 		seenIDs[provider.ID] = struct{}{}
 		if provider.Position <= 0 {
@@ -336,7 +337,7 @@ func (p RouteProfile) Validate() error {
 	}
 	if p.DefaultProviderID != nil {
 		if defaultProvider == nil {
-			return fmt.Errorf("default provider %d not found", *p.DefaultProviderID)
+			return fmt.Errorf("default provider %s not found", *p.DefaultProviderID)
 		}
 		if defaultProvider.Archived {
 			return fmt.Errorf("默认供应商 %s 已归档，请先恢复或另设默认", defaultProvider.Name)
@@ -345,7 +346,7 @@ func (p RouteProfile) Validate() error {
 	return nil
 }
 
-func (p RouteProfile) FindProviderByID(id int) *Provider {
+func (p RouteProfile) FindProviderByID(id kernel.ProviderID) *Provider {
 	for idx := range p.Providers {
 		if p.Providers[idx].ID == id {
 			return &p.Providers[idx]
@@ -370,14 +371,14 @@ func (p RouteProfile) DefaultProvider() *Provider {
 	return p.FindProviderByID(*p.DefaultProviderID)
 }
 
-func (p *RouteProfile) SetDefaultProvider(id *int) error {
+func (p *RouteProfile) SetDefaultProvider(id *kernel.ProviderID) error {
 	if id == nil {
 		p.DefaultProviderID = nil
 		return nil
 	}
 	provider := p.FindProviderByID(*id)
 	if provider == nil {
-		return fmt.Errorf("provider %d not found", *id)
+		return fmt.Errorf("provider %s not found", *id)
 	}
 	value := *id
 	p.DefaultProviderID = &value

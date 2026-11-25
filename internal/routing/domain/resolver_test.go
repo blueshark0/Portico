@@ -8,16 +8,16 @@ import (
 )
 
 func resolverTestProfile() RouteProfile {
-	defaultID := 1
+	defaultID := kernel.ProviderID("p1")
 	return RouteProfile{
 		Platform:          kernel.PlatformClaude,
 		DefaultProviderID: &defaultID,
 		Providers: []Provider{
-			{ID: 1, Name: "default-p", APIURL: "https://a.example.com", APIKey: "k1", Position: 1},
-			{ID: 2, Name: "limited-p", APIURL: "https://b.example.com", APIKey: "k2", Position: 2,
+			{ID: "p1", Name: "default-p", APIURL: "https://a.example.com", APIKey: "k1", Position: 1},
+			{ID: "p2", Name: "limited-p", APIURL: "https://b.example.com", APIKey: "k2", Position: 2,
 				SupportedModels: map[string]bool{"claude-opus-4": true}},
-			{ID: 3, Name: "broken-p", APIURL: "", APIKey: "", Position: 3},
-			{ID: 4, Name: "archived-p", APIURL: "https://c.example.com", APIKey: "k4", Position: 4, Archived: true},
+			{ID: "p3", Name: "broken-p", APIURL: "", APIKey: "", Position: 3},
+			{ID: "p4", Name: "archived-p", APIURL: "https://c.example.com", APIKey: "k4", Position: 4, Archived: true},
 		},
 	}
 }
@@ -60,12 +60,12 @@ func TestResolveProvider(t *testing.T) {
 }
 
 func TestResolveProviderUsesEffectiveAPIKey(t *testing.T) {
-	defaultID := 1
+	defaultID := kernel.ProviderID("p1")
 	profile := RouteProfile{
 		Platform:          kernel.PlatformClaude,
 		DefaultProviderID: &defaultID,
 		Providers: []Provider{{
-			ID: 1, Name: "multi-key", APIURL: "https://a.example.com", APIKey: "stale", Position: 1,
+			ID: "p1", Name: "multi-key", APIURL: "https://a.example.com", APIKey: "stale", Position: 1,
 			APIKeys: []ProviderAPIKey{{ID: "one", Value: "first"}, {ID: "two", Value: "selected"}}, ActiveAPIKeyID: "two",
 		}},
 	}
@@ -92,12 +92,12 @@ func TestResolveProviderWithoutDefault(t *testing.T) {
 }
 
 func TestResolveProviderArchivedDefault(t *testing.T) {
-	defaultID := 9
+	defaultID := kernel.ProviderID("p9")
 	profile := RouteProfile{
 		Platform:          kernel.PlatformClaude,
 		DefaultProviderID: &defaultID,
 		Providers: []Provider{
-			{ID: 9, Name: "default-p", APIURL: "https://a.example.com", APIKey: "k1", Position: 1, Archived: true},
+			{ID: "p9", Name: "default-p", APIURL: "https://a.example.com", APIKey: "k1", Position: 1, Archived: true},
 		},
 	}
 	if _, err := profile.ResolveProvider("", "claude-sonnet-4"); err == nil || !strings.Contains(err.Error(), "已归档") {

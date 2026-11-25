@@ -33,7 +33,9 @@ type Service struct {
 	profileCacheMu sync.RWMutex
 	profileCache   map[kernel.Platform]domain.RouteProfile
 
-	modelMappingMu sync.Mutex
+	// writeMu 串行化全部 profile 写入（整份保存、快照恢复、模型映射变更）：
+	// 分配标识、校验"标识必须已存在"以及保存前后求差，都必须基于同一个当前版本。
+	writeMu sync.Mutex
 
 	proxySinkMu sync.RWMutex
 	proxySink   ProxyConfigSink
@@ -55,7 +57,9 @@ func (s *Service) GetProfile(ctx context.Context, platform string) (domain.Route
 }
 
 func (s *Service) SaveProfile(ctx context.Context, profile domain.RouteProfile) (domain.RouteProfile, error) {
-	return s.saveProfile(ctx, profile, true)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.saveProfileLocked(ctx, profile, true)
 }
 
 // SaveModelMappingScheme creates or updates one scheme without changing the
@@ -64,7 +68,7 @@ func (s *Service) SaveProfile(ctx context.Context, profile domain.RouteProfile) 
 func (s *Service) SaveModelMappingScheme(
 	ctx context.Context,
 	platform string,
-	providerID int,
+	providerID kernel.ProviderID,
 	originalName string,
 	scheme domain.ModelMappingScheme,
 	activate bool,
@@ -101,7 +105,7 @@ func (s *Service) SaveModelMappingScheme(
 		if index < 0 {
 			// 普通新建/同供应商复制不携带来源信息；跨供应商复制必须走
 			// CopyModelMappingScheme，由后端从当前 profile 写入可信来源。
-			scheme.CopiedFromProviderID = 0
+			scheme.CopiedFromProviderID = ""
 			scheme.CopiedFromProviderName = ""
 			scheme.CopiedFromSchemeName = ""
 			provider.ModelMappingSchemes = append(provider.ModelMappingSchemes, scheme)
@@ -128,9 +132,9 @@ func (s *Service) SaveModelMappingScheme(
 func (s *Service) CopyModelMappingScheme(
 	ctx context.Context,
 	platform string,
-	sourceProviderID int,
+	sourceProviderID kernel.ProviderID,
 	sourceSchemeName string,
-	targetProviderID int,
+	targetProviderID kernel.ProviderID,
 	targetSchemeName string,
 ) (domain.RouteProfile, error) {
 	targetSchemeName = strings.TrimSpace(targetSchemeName)
@@ -144,11 +148,11 @@ func (s *Service) CopyModelMappingScheme(
 	return s.mutateModelMappingProfile(ctx, platform, func(profile *domain.RouteProfile) error {
 		target := profile.FindProviderByID(targetProviderID)
 		if target == nil {
-			return fmt.Errorf("provider %d not found", targetProviderID)
+			return fmt.Errorf("provider %s not found", targetProviderID)
 		}
 		source := profile.FindProviderByID(sourceProviderID)
 		if source == nil {
-			return fmt.Errorf("来源供应商不存在：%d", sourceProviderID)
+			return fmt.Errorf("来源供应商不存在：%s", sourceProviderID)
 		}
 		if source.Archived {
 			return fmt.Errorf("不能从已归档供应商复制模型映射方案")
@@ -176,7 +180,7 @@ func (s *Service) CopyModelMappingScheme(
 func (s *Service) DeleteModelMappingScheme(
 	ctx context.Context,
 	platform string,
-	providerID int,
+	providerID kernel.ProviderID,
 	name string,
 ) (domain.RouteProfile, error) {
 	return s.mutateModelMapping(ctx, platform, providerID, func(provider *domain.Provider) error {
@@ -200,7 +204,7 @@ func (s *Service) DeleteModelMappingScheme(
 func (s *Service) SetActiveModelMappingScheme(
 	ctx context.Context,
 	platform string,
-	providerID int,
+	providerID kernel.ProviderID,
 	name string,
 ) (domain.RouteProfile, error) {
 	return s.mutateModelMapping(ctx, platform, providerID, func(provider *domain.Provider) error {
@@ -221,13 +225,13 @@ func (s *Service) SetActiveModelMappingScheme(
 func (s *Service) mutateModelMapping(
 	ctx context.Context,
 	platform string,
-	providerID int,
+	providerID kernel.ProviderID,
 	mutate func(*domain.Provider) error,
 ) (domain.RouteProfile, error) {
 	return s.mutateModelMappingProfile(ctx, platform, func(profile *domain.RouteProfile) error {
 		provider := profile.FindProviderByID(providerID)
 		if provider == nil {
-			return fmt.Errorf("provider %d not found", providerID)
+			return fmt.Errorf("provider %s not found", providerID)
 		}
 		return mutate(provider)
 	})
@@ -238,8 +242,8 @@ func (s *Service) mutateModelMappingProfile(
 	platform string,
 	mutate func(*domain.RouteProfile) error,
 ) (domain.RouteProfile, error) {
-	s.modelMappingMu.Lock()
-	defer s.modelMappingMu.Unlock()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 
 	parsed, err := kernel.ParsePlatform(platform)
 	if err != nil {
@@ -252,7 +256,23 @@ func (s *Service) mutateModelMappingProfile(
 	if err := mutate(&profile); err != nil {
 		return domain.RouteProfile{}, err
 	}
-	return s.saveProfile(ctx, profile, true)
+	return s.saveProfileLocked(ctx, profile, true)
+}
+
+// assignProviderIDs 为新建供应商（标识为空）分配标识，并拒绝当前配置里不存在的
+// 非空标识：标识只能由后端产生，界面既不能自造，也不能把已删除的供应商复活。
+func assignProviderIDs(profile *domain.RouteProfile, current domain.RouteProfile) error {
+	for idx := range profile.Providers {
+		provider := &profile.Providers[idx]
+		if provider.ID.IsZero() {
+			provider.ID = kernel.NewProviderID()
+			continue
+		}
+		if current.FindProviderByID(provider.ID) == nil {
+			return fmt.Errorf("供应商 %s 不存在或已被删除，请刷新后重试", provider.Name)
+		}
+	}
+	return nil
 }
 
 func findModelMappingScheme(schemes []domain.ModelMappingScheme, name string) int {
@@ -266,26 +286,35 @@ func findModelMappingScheme(schemes []domain.ModelMappingScheme, name string) in
 }
 
 func (s *Service) ReplaceProfile(ctx context.Context, profile domain.RouteProfile) (domain.RouteProfile, error) {
-	return s.saveProfile(ctx, profile, false)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.saveProfileLocked(ctx, profile, false)
 }
 
-func (s *Service) saveProfile(ctx context.Context, profile domain.RouteProfile, enforceStableNames bool) (domain.RouteProfile, error) {
+// saveProfileLocked 要求调用方持有 writeMu。
+func (s *Service) saveProfileLocked(ctx context.Context, profile domain.RouteProfile, enforceStableNames bool) (domain.RouteProfile, error) {
 	profile = profile.Normalize()
+	if _, err := kernel.ParsePlatform(profile.Platform.String()); err != nil {
+		return domain.RouteProfile{}, err
+	}
+	current, err := s.getProfile(ctx, profile.Platform)
+	if err != nil {
+		return domain.RouteProfile{}, err
+	}
+	if err := assignProviderIDs(&profile, current); err != nil {
+		return domain.RouteProfile{}, err
+	}
 	if err := profile.Validate(); err != nil {
 		return domain.RouteProfile{}, err
 	}
 	if enforceStableNames {
-		current, err := s.getProfile(ctx, profile.Platform)
-		if err != nil {
-			return domain.RouteProfile{}, err
-		}
-		originalNames := make(map[int]string, len(current.Providers))
+		originalNames := make(map[kernel.ProviderID]string, len(current.Providers))
 		for _, provider := range current.Providers {
 			originalNames[provider.ID] = provider.Name
 		}
 		for _, provider := range profile.Providers {
 			if oldName, ok := originalNames[provider.ID]; ok && oldName != provider.Name {
-				return domain.RouteProfile{}, fmt.Errorf("provider id %d 的 name 不可修改", provider.ID)
+				return domain.RouteProfile{}, fmt.Errorf("provider id %s 的 name 不可修改", provider.ID)
 			}
 		}
 	}
@@ -313,12 +342,24 @@ func (s *Service) SaveAppPreferences(ctx context.Context, preferences domain.App
 // ReplaceAll 原子替换应用偏好与全部平台 profile（云端快照恢复入口）：
 // 全部校验通过后单事务落库，避免恢复到一半失败留下混合状态；
 // 成功后刷新缓存并推送代理配置到 relay。
+//
+// 快照里的标识原样采用（它们本就由某台设备的后端生成），但必须非空且跨平台唯一。
 func (s *Service) ReplaceAll(ctx context.Context, preferences domain.AppPreferences, profiles ...domain.RouteProfile) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
 	normalized := make([]domain.RouteProfile, 0, len(profiles))
+	owners := make(map[kernel.ProviderID]kernel.Platform)
 	for _, profile := range profiles {
 		next := profile.Normalize()
 		if err := next.Validate(); err != nil {
 			return err
+		}
+		for _, provider := range next.Providers {
+			if owner, dup := owners[provider.ID]; dup {
+				return fmt.Errorf("供应商标识 %s 同时出现在 %s 与 %s 平台", provider.ID, owner, next.Platform)
+			}
+			owners[provider.ID] = next.Platform
 		}
 		normalized = append(normalized, next)
 	}

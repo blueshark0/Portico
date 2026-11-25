@@ -24,7 +24,7 @@ const snapshot = (usedRatio = 0.3225): AccountUsageSnapshot => ({
 })
 
 const provider = (overrides: Partial<ProviderRecord> = {}): ProviderRecord => ({
-  id: 1,
+  id: 'p1',
   name: 'Kimi Coding',
   apiUrl: 'https://api.kimi.com/coding',
   apiKey: 'sk-first',
@@ -102,7 +102,7 @@ describe('account usage explicit query state machine', () => {
 
     const oldRequest = usage.query()
     entry.value = directoryEntry(provider({
-      id: 2,
+      id: 'p2',
       apiKeys: [{ id: 'second', value: 'sk-second', note: '' }],
       activeApiKeyId: 'second',
     }))
@@ -137,7 +137,7 @@ describe('account usage explicit query state machine', () => {
 
     const oldRequest = usage.query()
     entry.value = directoryEntry(provider({
-      id: 2,
+      id: 'p2',
       apiKeys: [{ id: 'second', value: 'sk-second', note: '' }],
       activeApiKeyId: 'second',
     }))
