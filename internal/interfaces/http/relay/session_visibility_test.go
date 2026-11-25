@@ -58,7 +58,7 @@ func TestCodexBackgroundTaskKeepsBindingAndRecordsVisibility(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("route failed: ok=%v err=%v", ok, err)
 	}
-	if got := sessionRepo.bindings["codex:background-session"]; got != "provider-a" {
+	if got := sessionRepo.bindings["codex:background-session"]; got != "p1" {
 		t.Fatalf("background task must retain provider stickiness, got %q", got)
 	}
 	background, recorded := sessionRepo.backgroundRecords["codex:background-session"]

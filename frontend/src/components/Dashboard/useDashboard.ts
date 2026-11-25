@@ -32,6 +32,7 @@ export type RecentSession = {
   platform: ProviderTab
   platformLabel: string
   providerName: string
+  providerRemoved: boolean
   sessionId: string
   lastSuccessAt: unknown
 }
@@ -126,6 +127,7 @@ export const useDashboard = () => {
       platform: binding.platform as ProviderTab,
       platformLabel: providerTabs.find((tab) => tab.id === binding.platform)?.label ?? binding.platform,
       providerName: binding.provider_name,
+      providerRemoved: binding.provider_removed,
       sessionId: binding.session_id,
       lastSuccessAt: binding.last_success_at,
     }))

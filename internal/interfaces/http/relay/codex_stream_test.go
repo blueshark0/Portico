@@ -90,8 +90,8 @@ func TestCodexSessionBindingUsesCompletedEventBeforeTransportCancellation(t *tes
 	if !ok {
 		t.Fatal("expected completed Codex stream to succeed despite trailing context cancellation")
 	}
-	if got := repo.bindings[repo.key("codex", "session-1")]; got != "provider-1" {
-		t.Fatalf("session binding = %q, want provider-1", got)
+	if got := repo.bindings[repo.key("codex", "session-1")]; got != "p1" {
+		t.Fatalf("session binding = %q, want p1", got)
 	}
 }
 
@@ -144,7 +144,7 @@ func routeCodexTestStream(t *testing.T, payload string, trailingErr error) (bool
 		}, nil
 	})}
 
-	repo := &relaySessionRepoStub{bindings: make(map[string]string)}
+	repo := &relaySessionRepoStub{bindings: make(map[string]kernel.ProviderID)}
 	service := sessionapp.NewService(repo)
 	server := &Server{
 		sessionService: service,

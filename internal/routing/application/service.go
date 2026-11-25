@@ -27,6 +27,13 @@ type ProxyConfigSink interface {
 	SetProxyConfig(enabled bool, url string)
 }
 
+// ProviderLifecycleSink 在供应商退出路由（被删除或被归档）并已落库后接收通知，
+// 由组合根接到会话上下文，解除指向这些供应商的会话绑定。routing 不依赖 sessions；
+// 所有写入口（界面保存、模型映射变更、configsync 快照恢复）都经同一处通知。
+type ProviderLifecycleSink interface {
+	ProvidersRetired(platform kernel.Platform, ids []kernel.ProviderID)
+}
+
 type Service struct {
 	repo Repository
 
@@ -39,6 +46,9 @@ type Service struct {
 
 	proxySinkMu sync.RWMutex
 	proxySink   ProxyConfigSink
+
+	lifecycleSinkMu sync.RWMutex
+	lifecycleSink   ProviderLifecycleSink
 }
 
 func NewService(repo Repository) *Service {
@@ -323,6 +333,7 @@ func (s *Service) saveProfileLocked(ctx context.Context, profile domain.RoutePro
 		return domain.RouteProfile{}, err
 	}
 	s.storeProfileCache(saved)
+	s.notifyProvidersRetired(current, saved)
 	return saved, nil
 }
 
@@ -349,6 +360,7 @@ func (s *Service) ReplaceAll(ctx context.Context, preferences domain.AppPreferen
 	defer s.writeMu.Unlock()
 
 	normalized := make([]domain.RouteProfile, 0, len(profiles))
+	previous := make([]domain.RouteProfile, 0, len(profiles))
 	owners := make(map[kernel.ProviderID]kernel.Platform)
 	for _, profile := range profiles {
 		next := profile.Normalize()
@@ -361,6 +373,11 @@ func (s *Service) ReplaceAll(ctx context.Context, preferences domain.AppPreferen
 			}
 			owners[provider.ID] = next.Platform
 		}
+		current, err := s.getProfile(ctx, next.Platform)
+		if err != nil {
+			return err
+		}
+		previous = append(previous, current)
 		normalized = append(normalized, next)
 	}
 	if err := s.repo.ReplaceAll(ctx, preferences, normalized); err != nil {
@@ -368,6 +385,9 @@ func (s *Service) ReplaceAll(ctx context.Context, preferences domain.AppPreferen
 	}
 	for _, profile := range normalized {
 		s.storeProfileCache(profile)
+	}
+	for idx, profile := range normalized {
+		s.notifyProvidersRetired(previous[idx], profile)
 	}
 	s.notifyProxyConfig(preferences)
 	return nil
@@ -379,6 +399,41 @@ func (s *Service) RegisterProxyConfigSink(sink ProxyConfigSink) {
 	s.proxySinkMu.Lock()
 	s.proxySink = sink
 	s.proxySinkMu.Unlock()
+}
+
+// RegisterProviderLifecycleSink 由组合根在装配期调用。
+func (s *Service) RegisterProviderLifecycleSink(sink ProviderLifecycleSink) {
+	s.lifecycleSinkMu.Lock()
+	s.lifecycleSink = sink
+	s.lifecycleSinkMu.Unlock()
+}
+
+// notifyProvidersRetired 在新配置已落库、缓存已刷新之后调用：此时新请求已解析
+// 不到这些供应商，再解除绑定就不会被并发请求重新绑回去。
+func (s *Service) notifyProvidersRetired(before, after domain.RouteProfile) {
+	retired := retiredProviderIDs(before, after)
+	if len(retired) == 0 {
+		return
+	}
+	s.lifecycleSinkMu.RLock()
+	sink := s.lifecycleSink
+	s.lifecycleSinkMu.RUnlock()
+	if sink != nil {
+		sink.ProvidersRetired(after.Platform, retired)
+	}
+}
+
+// retiredProviderIDs 返回本次写入后退出路由的供应商：被删除的，以及本次被归档的。
+// 改名、改配置不算退役：会话绑定只认标识，改名后继续路由到同一个供应商。
+func retiredProviderIDs(before, after domain.RouteProfile) []kernel.ProviderID {
+	var retired []kernel.ProviderID
+	for _, previous := range before.Providers {
+		next := after.FindProviderByID(previous.ID)
+		if next == nil || (next.Archived && !previous.Archived) {
+			retired = append(retired, previous.ID)
+		}
+	}
+	return retired
 }
 
 func (s *Service) notifyProxyConfig(preferences domain.AppPreferences) {

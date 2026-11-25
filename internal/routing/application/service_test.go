@@ -497,3 +497,104 @@ func TestCloneRouteProfileDeepCopiesAPIKeys(t *testing.T) {
 		t.Fatal("clone must preserve a legacy nil API key collection")
 	}
 }
+
+type retiredRecorder struct {
+	calls []string
+}
+
+func (r *retiredRecorder) ProvidersRetired(platform kernel.Platform, ids []kernel.ProviderID) {
+	for _, id := range ids {
+		r.calls = append(r.calls, platform.String()+":"+id.String())
+	}
+}
+
+func TestServiceNotifiesRetiredProviders(t *testing.T) {
+	base := func() domain.RouteProfile {
+		return domain.RouteProfile{Platform: kernel.PlatformClaude, Providers: []domain.Provider{
+			{ID: "p1", Name: "alpha", Position: 1},
+			{ID: "p2", Name: "beta", Position: 2},
+			{ID: "p3", Name: "gamma", Position: 3, Archived: true},
+		}}
+	}
+	cases := []struct {
+		name   string
+		mutate func(*domain.RouteProfile)
+		want   string
+	}{
+		{name: "delete", mutate: func(p *domain.RouteProfile) { p.Providers = p.Providers[1:] }, want: "claude:p1"},
+		{name: "archive", mutate: func(p *domain.RouteProfile) { p.Providers[1].Archived = true }, want: "claude:p2"},
+		{name: "delete already archived", mutate: func(p *domain.RouteProfile) { p.Providers = p.Providers[:2] }, want: "claude:p3"},
+		{name: "rename keeps bindings", mutate: func(p *domain.RouteProfile) { p.Providers[0].APIURL = "https://changed" }, want: ""},
+		{name: "restore is not retirement", mutate: func(p *domain.RouteProfile) { p.Providers[2].Archived = false }, want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &routingRepoStub{profiles: map[kernel.Platform]domain.RouteProfile{kernel.PlatformClaude: base()}}
+			service := NewService(repo)
+			recorder := &retiredRecorder{}
+			service.RegisterProviderLifecycleSink(recorder)
+
+			next := base()
+			tc.mutate(&next)
+			if _, err := service.SaveProfile(context.Background(), next); err != nil {
+				t.Fatalf("save: %v", err)
+			}
+			if got := strings.Join(recorder.calls, ","); got != tc.want {
+				t.Fatalf("retired = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestServiceDoesNotNotifyWhenSaveFails(t *testing.T) {
+	repo := &routingRepoStub{profiles: map[kernel.Platform]domain.RouteProfile{kernel.PlatformClaude: {
+		Platform: kernel.PlatformClaude, Providers: []domain.Provider{{ID: "p1", Name: "alpha", Position: 1}},
+	}}}
+	service := NewService(repo)
+	recorder := &retiredRecorder{}
+	service.RegisterProviderLifecycleSink(recorder)
+
+	// 删除 p1 的同时提交一个不存在的标识：整次保存被拒，不能有任何退役通知。
+	_, err := service.SaveProfile(context.Background(), domain.RouteProfile{
+		Platform:  kernel.PlatformClaude,
+		Providers: []domain.Provider{{ID: "ghost", Name: "ghost", Position: 1}},
+	})
+	if err == nil {
+		t.Fatal("expected save to fail")
+	}
+	if len(recorder.calls) != 0 {
+		t.Fatalf("failed save must not notify, got %v", recorder.calls)
+	}
+}
+
+// 快照恢复：同名但标识不同的供应商替换了原供应商，原标识必须作为退役通知出去，
+// 否则旧会话会一直绑在一个已不存在的标识上直到下一次请求。
+func TestServiceReplaceAllNotifiesRetiredProvidersPerPlatform(t *testing.T) {
+	repo := &routingRepoStub{profiles: map[kernel.Platform]domain.RouteProfile{
+		kernel.PlatformClaude: {Platform: kernel.PlatformClaude, Providers: []domain.Provider{
+			{ID: "local-alpha", Name: "alpha", Position: 1},
+			{ID: "kept", Name: "kept", Position: 2},
+		}},
+		kernel.PlatformCodex: {Platform: kernel.PlatformCodex, Providers: []domain.Provider{
+			{ID: "codex-old", Name: "old", Position: 1},
+		}},
+	}}
+	service := NewService(repo)
+	recorder := &retiredRecorder{}
+	service.RegisterProviderLifecycleSink(recorder)
+
+	err := service.ReplaceAll(context.Background(), domain.DefaultAppPreferences(),
+		domain.RouteProfile{Platform: kernel.PlatformClaude, Providers: []domain.Provider{
+			{ID: "remote-alpha", Name: "alpha", Position: 1},
+			{ID: "kept", Name: "kept renamed", Position: 2},
+		}},
+		domain.RouteProfile{Platform: kernel.PlatformCodex},
+		domain.RouteProfile{Platform: kernel.PlatformGemini},
+	)
+	if err != nil {
+		t.Fatalf("ReplaceAll: %v", err)
+	}
+	if got := strings.Join(recorder.calls, ","); got != "claude:local-alpha,codex:codex-old" {
+		t.Fatalf("retired = %q", got)
+	}
+}

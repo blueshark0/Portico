@@ -189,7 +189,7 @@ const copyEndpoint = async () => {
               class="dash-recent-row"
               @click="goToSessions"
             >
-              <span class="dash-recent-name">{{ session.providerName }} · {{ session.platformLabel }}</span>
+              <span class="dash-recent-name">{{ session.providerRemoved ? t('sessionsPage.providerRemoved') : (session.providerName || '—') }} · {{ session.platformLabel }}</span>
               <span class="dash-recent-meta cs-mono" :title="session.sessionId">{{ shortSessionId(session.sessionId) }}</span>
               <span class="dash-recent-time">{{ formatSessionTime(session.lastSuccessAt) }}</span>
               <hr v-if="index < recentSessions.length - 1" class="cs-divider" />

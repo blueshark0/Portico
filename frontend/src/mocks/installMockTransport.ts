@@ -308,8 +308,8 @@ const handlers: Record<number, (...args: any[]) => any> = {
     ['claude', 'codex', 'gemini'].flatMap((platform) => mockSessions(platform))
       .sort((a, b) => new Date(b.last_success_at).getTime() - new Date(a.last_success_at).getTime())
       .slice(0, Math.min(limit > 0 ? limit : 5, 50))
-      .map(({ platform, session_id, provider_name, last_success_at, created_at }) =>
-        ({ platform, session_id, provider_name, last_success_at, created_at })),
+      .map(({ platform, session_id, provider_id, provider_name, provider_removed, last_success_at, created_at }) =>
+        ({ platform, session_id, provider_id, provider_name, provider_removed, last_success_at, created_at })),
   ),
   2856418829: (platform: string) => clone(mockSessions(platform)),
   2191426179: (platform: string, sessionID: string) => {

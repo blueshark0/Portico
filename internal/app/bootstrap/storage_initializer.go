@@ -80,14 +80,11 @@ func (i *Initializer) runMigrations() error {
 	if err != nil {
 		return err
 	}
-	sessionDBPath, err := storage.AppDataPath("session.db")
-	if err != nil {
-		return err
-	}
 	store := routinginfra.NewSQLiteStore()
+	// 早期版本的会话绑定存在 app.db 里，不再搬迁：绑定一小时即过期，那批数据早已失效；
+	// 按位置的 SELECT * 还会把旧名称写进新表的供应商标识列。
 	errs := []error{
 		migrateLegacyTables(storage.CoreDBName, storage.RequestLogDBName, requestLogDBPath, "request_log"),
-		migrateLegacyTables(storage.CoreDBName, storage.SessionDBName, sessionDBPath, "session_provider_binding"),
 	}
 	if err := routinginfra.NewLegacyImporter(store).EnsureImported(context.Background()); err != nil {
 		errs = append(errs, fmt.Errorf("legacy config import: %w", err))

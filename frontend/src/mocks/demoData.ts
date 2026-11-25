@@ -38,7 +38,9 @@ export type MockRequestLog = {
   platform: string
   model: string
   response_model: string
+  // provider 是写入时的名称快照；provider_id 是关联用的稳定标识。
   provider: string
+  provider_id: string
   session_id: string
   http_code: number
   input_tokens: number
@@ -309,6 +311,17 @@ const mulberry32 = (seed: number): Rng => {
 
 const pick = <T>(rng: Rng, items: readonly T[]): T => items[Math.floor(rng() * items.length)]
 
+const mockProviderIDByName = (platform: string, name: string) =>
+  mockProfiles.find((p) => p.platform === platform)?.providers.find((item) => item.name === name)?.id ?? ''
+
+// 与后端一致：会话与日志只记标识，展示时按当前配置取名称；配置里已没有该标识即视为已删除。
+export const mockProviderView = (platform: string, providerID: string) => {
+  const provider = mockProfiles.find((p) => p.platform === platform)?.providers.find((item) => item.id === providerID)
+  return provider
+    ? { provider_id: providerID, provider_name: provider.name, provider_removed: false }
+    : { provider_id: providerID, provider_name: '', provider_removed: true }
+}
+
 const buildLogs = (): MockRequestLog[] => {
   const rng = mulberry32(20261105)
   const sessions: { platform: string; provider: string; model: string; id: string }[] = [
@@ -346,6 +359,7 @@ const buildLogs = (): MockRequestLog[] => {
         model: s.model,
         response_model: s.platform === 'gemini' ? '' : s.model,
         provider: s.provider,
+        provider_id: mockProviderIDByName(s.platform, s.provider),
         session_id: s.id,
         http_code: failed ? pick(rng, [401, 429, 500] as const) : 200,
         input_tokens: input,
@@ -421,7 +435,7 @@ export const mockSessions = (platform: string) => {
     .map(([sessionId, logs]) => ({
       platform,
       session_id: sessionId,
-      provider_name: logs[0].provider,
+      ...mockProviderView(platform, logs[0].provider_id),
       last_success_at: logs.map((l) => l.created_at).sort().at(-1) ?? logs[0].created_at,
       created_at: logs.map((l) => l.created_at).sort()[0],
       requests: logs.length,

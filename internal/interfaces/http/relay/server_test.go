@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,26 +63,26 @@ func (r *relayRoutingRepoStub) ReplaceAll(_ context.Context, _ routingdomain.App
 }
 
 type relaySessionRepoStub struct {
-	bindings          map[string]string
+	bindings          map[string]kernel.ProviderID
 	backgroundRecords map[string]bool
 	bindCalls         int
 	updateCalls       int
 	unbindCalls       int
 }
 
-func (r *relaySessionRepoStub) GetSessionProvider(platform, sessionID string) (string, error) {
+func (r *relaySessionRepoStub) GetSessionProvider(platform, sessionID string) (kernel.ProviderID, error) {
 	if r.bindings == nil {
 		return "", nil
 	}
 	return r.bindings[r.key(platform, sessionID)], nil
 }
 
-func (r *relaySessionRepoStub) BindSessionToProvider(platform, sessionID, providerName string) error {
+func (r *relaySessionRepoStub) BindSessionToProvider(platform, sessionID string, providerID kernel.ProviderID) error {
 	if r.bindings == nil {
-		r.bindings = make(map[string]string)
+		r.bindings = make(map[string]kernel.ProviderID)
 	}
 	r.bindCalls++
-	r.bindings[r.key(platform, sessionID)] = providerName
+	r.bindings[r.key(platform, sessionID)] = providerID
 	return nil
 }
 
@@ -98,8 +99,30 @@ func (r *relaySessionRepoStub) RecordSessionBackground(platform, sessionID strin
 	return nil
 }
 
-func (r *relaySessionRepoStub) GetProviderSessions(platform, providerName string) ([]sessiondomain.SessionBinding, error) {
-	return nil, nil
+func (r *relaySessionRepoStub) ListSessionsBoundTo(platform string, providerIDs []kernel.ProviderID) ([]string, error) {
+	var sessionIDs []string
+	for key, bound := range r.bindings {
+		if !strings.HasPrefix(key, platform+":") {
+			continue
+		}
+		if slices.Contains(providerIDs, bound) {
+			sessionIDs = append(sessionIDs, strings.TrimPrefix(key, platform+":"))
+		}
+	}
+	return sessionIDs, nil
+}
+
+func (r *relaySessionRepoStub) ListSessionsNotBoundTo(platform string, providerIDs []kernel.ProviderID) ([]string, error) {
+	var sessionIDs []string
+	for key, bound := range r.bindings {
+		if !strings.HasPrefix(key, platform+":") {
+			continue
+		}
+		if !slices.Contains(providerIDs, bound) {
+			sessionIDs = append(sessionIDs, strings.TrimPrefix(key, platform+":"))
+		}
+	}
+	return sessionIDs, nil
 }
 
 func (r *relaySessionRepoStub) GetRecentPlatformSessions(platform string, limit int) ([]sessiondomain.SessionBinding, error) {
@@ -178,8 +201,9 @@ func TestRouteToManualProviderClearsInvalidBoundSessionAndFallsBackToDefault(t *
 	defer upstream.Close()
 
 	sessionRepo := &relaySessionRepoStub{
-		bindings: map[string]string{
-			"claude:session-1": "missing-provider",
+		bindings: map[string]kernel.ProviderID{
+			// 指向一个已被删除的供应商标识。
+			"claude:session-1": "deleted-provider-id",
 		},
 	}
 	sessionService := sessionapp.NewService(sessionRepo)
@@ -245,7 +269,7 @@ func TestRouteToManualProviderClearsInvalidBoundSessionAndFallsBackToDefault(t *
 	if sessionRepo.bindCalls != 1 {
 		t.Fatalf("expected fallback provider to be rebound once, got %d", sessionRepo.bindCalls)
 	}
-	if got := sessionRepo.bindings[sessionRepo.key("claude", "session-1")]; got != "default-provider" {
+	if got := sessionRepo.bindings[sessionRepo.key("claude", "session-1")]; got != "p1" {
 		t.Fatalf("expected session to be rebound to default provider, got %q", got)
 	}
 	if recorder.Code != http.StatusOK {
@@ -282,7 +306,7 @@ func TestRouteToManualProviderRefreshesBoundSessionBeforeForwarding(t *testing.T
 
 			sessionRepo := &relaySessionRepoStub{}
 			if tc.bound {
-				sessionRepo.bindings = map[string]string{"claude:session-activity": "provider-a"}
+				sessionRepo.bindings = map[string]kernel.ProviderID{"claude:session-activity": "p1"}
 			}
 			sessionService := sessionapp.NewService(sessionRepo)
 			server := &Server{
@@ -318,9 +342,9 @@ func TestRouteToManualProviderRefreshesBoundSessionBeforeForwarding(t *testing.T
 				t.Fatalf("unexpected bind/unbind calls: bind=%d unbind=%d", sessionRepo.bindCalls, sessionRepo.unbindCalls)
 			}
 			gotBinding := sessionRepo.bindings[sessionRepo.key("claude", "session-activity")]
-			wantBinding := ""
+			var wantBinding kernel.ProviderID
 			if tc.bound {
-				wantBinding = "provider-a"
+				wantBinding = "p1"
 			}
 			if gotBinding != wantBinding {
 				t.Fatalf("binding = %q, want %q", gotBinding, wantBinding)
@@ -347,8 +371,8 @@ func TestRouteToManualProviderIgnoresStaleSuccessAfterUnbindAndRebindsNextReques
 	defer upstream.Close()
 
 	sessionRepo := &relaySessionRepoStub{
-		bindings: map[string]string{
-			"claude:session-race": "provider-a",
+		bindings: map[string]kernel.ProviderID{
+			"claude:session-race": "p1",
 		},
 	}
 	sessionService := sessionapp.NewService(sessionRepo)
@@ -419,7 +443,7 @@ func TestRouteToManualProviderIgnoresStaleSuccessAfterUnbindAndRebindsNextReques
 	if !ok {
 		t.Fatal("expected second route to succeed")
 	}
-	if got := sessionRepo.bindings[sessionRepo.key("claude", "session-race")]; got != "provider-b" {
+	if got := sessionRepo.bindings[sessionRepo.key("claude", "session-race")]; got != "p2" {
 		t.Fatalf("expected next request to rebind default provider, got %q", got)
 	}
 }

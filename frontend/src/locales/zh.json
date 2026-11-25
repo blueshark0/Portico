@@ -1031,6 +1031,7 @@
     "unbind": "解绑会话",
     "usage": "{count} 次请求 · ↑{input} ↓{output} · {cost}",
     "noUsage": "暂无用量记录",
+    "providerRemoved": "供应商已删除",
     "messages": {
       "unbound": "已解绑",
       "unbindFailed": "解绑失败，请重试"

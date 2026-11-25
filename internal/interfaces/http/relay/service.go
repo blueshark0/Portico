@@ -36,11 +36,11 @@ type sessionUpdateRequest struct {
 // SessionBinder 是 relay 对会话粘滞缓存的窄依赖（由 sessions/infrastructure.Cache
 // 实现、组合根装配注入）：relay 不再直接 import 其他上下文的 infrastructure。
 type SessionBinder interface {
-	GetSessionProviderSnapshot(platform, sessionID string) (string, uint64, error)
+	GetSessionProviderSnapshot(platform, sessionID string) (kernel.ProviderID, uint64, error)
 	SessionGeneration(platform, sessionID string) uint64
 	InvalidateSession(platform, sessionID string)
-	BindSessionToProviderGeneration(platform, sessionID, providerName string, generation uint64) error
-	RecordSessionSuccessGeneration(platform, sessionID, providerName string, generation uint64) (current, persist bool)
+	BindSessionToProviderGeneration(platform, sessionID string, providerID kernel.ProviderID, generation uint64) error
+	RecordSessionSuccessGeneration(platform, sessionID string, providerID kernel.ProviderID, generation uint64) (current, persist bool)
 	UpdateSessionSuccessGeneration(platform, sessionID string, generation uint64) error
 	ClearPendingSessionSuccess(platform, sessionID string)
 	// RecordSessionBackground 记录 Codex 会话可见性，已知不变时跳过写库。
@@ -140,6 +140,7 @@ func NewServer(routingService *routingapp.Service, sessionService *sessionapp.Se
 }
 
 func (s *Server) Start() error {
+	s.reconcileSessionBindings()
 	if warnings := s.validateConfig(); len(warnings) > 0 {
 		log.Println("======== Provider 配置验证警告 ========")
 		for _, warn := range warnings {

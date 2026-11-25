@@ -1031,6 +1031,7 @@
     "unbind": "Unbind session",
     "usage": "{count} requests · ↑{input} ↓{output} · {cost}",
     "noUsage": "No usage recorded yet",
+    "providerRemoved": "Provider removed",
     "messages": {
       "unbound": "Unbound",
       "unbindFailed": "Unbind failed, please retry"

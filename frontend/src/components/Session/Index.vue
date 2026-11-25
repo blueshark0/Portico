@@ -64,7 +64,7 @@ const visibleRows = computed(() => {
   const query = keyword.value.trim().toLowerCase()
   if (!query) return rows.value
   return rows.value.filter((row) =>
-    `${row.session_id} ${row.title ?? ''} ${row.project_name ?? ''} ${row.git_branch ?? ''} ${row.provider_name} ${row.platformLabel} ${(row.models ?? []).join(' ')}`
+    `${row.session_id} ${row.title ?? ''} ${row.project_name ?? ''} ${row.git_branch ?? ''} ${providerLabel(row)} ${row.platformLabel} ${(row.models ?? []).join(' ')}`
       .toLowerCase()
       .includes(query),
   )
@@ -91,10 +91,14 @@ const formatTime = (value: unknown) => {
   }).format(date)
 }
 
+// 会话只记供应商标识，名称由后端按当前配置回填；供应商已被删除时显示提示。
+const providerLabel = (row: SessionRow) =>
+  row.provider_removed ? t('sessionsPage.providerRemoved') : row.provider_name
+
 const hasReadableTitle = (row: SessionRow) => Boolean(row.title?.trim())
 const sessionTitle = (row: SessionRow) => row.title?.trim() || displaySessionId(row.session_id)
 const sessionMetadata = (row: SessionRow) =>
-  [row.project_name?.trim(), row.git_branch?.trim(), row.platformLabel, row.provider_name]
+  [row.project_name?.trim(), row.git_branch?.trim(), row.platformLabel, providerLabel(row)]
     .filter(Boolean)
     .join(' · ')
 

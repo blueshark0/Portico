@@ -355,15 +355,6 @@ func (p RouteProfile) FindProviderByID(id kernel.ProviderID) *Provider {
 	return nil
 }
 
-func (p RouteProfile) FindProviderByName(name string) *Provider {
-	for idx := range p.Providers {
-		if p.Providers[idx].Name == name {
-			return &p.Providers[idx]
-		}
-	}
-	return nil
-}
-
 func (p RouteProfile) DefaultProvider() *Provider {
 	if p.DefaultProviderID == nil {
 		return nil

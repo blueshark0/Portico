@@ -26,7 +26,7 @@ func TestCacheRecordSessionSuccessRespectsPersistInterval(t *testing.T) {
 	cache := NewCache(nil)
 	key := cache.cacheKey("claude", "session-2")
 	cache.cache.Add(key, &sessionCacheEntry{
-		providerName:    "beta",
+		providerID:      "beta",
 		lastPersistedAt: timeNow().Add(-30 * time.Second),
 	})
 
@@ -84,7 +84,7 @@ func TestCacheSessionProviderExpiresAfterOneHour(t *testing.T) {
 			cache := NewCache(nil)
 			key := cache.cacheKey(platform, "session-expiry")
 			entry := &sessionCacheEntry{
-				providerName:  "alpha",
+				providerID:    "alpha",
 				lastSuccessAt: time.Now().Add(-30 * time.Minute),
 			}
 			cache.cache.Add(key, entry)
@@ -104,7 +104,7 @@ func TestCachePersistenceDoesNotAdvanceSessionActivity(t *testing.T) {
 	cache := NewCache(nil)
 	key := cache.cacheKey("claude", "session-activity")
 	activityAt := time.Now().Add(-time.Minute)
-	entry := &sessionCacheEntry{providerName: "alpha", lastSuccessAt: activityAt}
+	entry := &sessionCacheEntry{providerID: "alpha", lastSuccessAt: activityAt}
 	cache.cache.Add(key, entry)
 
 	if err := cache.UpdateSessionSuccessGeneration("claude", "session-activity", 0); err != nil {

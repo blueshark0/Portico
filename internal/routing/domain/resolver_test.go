@@ -27,22 +27,28 @@ func TestResolveProvider(t *testing.T) {
 
 	tests := []struct {
 		name         string
-		providerName string
+		boundID      kernel.ProviderID // 空表示会话未绑定，走默认供应商
 		model        string
 		wantProvider string
 		wantErr      string
 	}{
-		{name: "empty name resolves default", providerName: "", model: "claude-sonnet-4", wantProvider: "default-p"},
-		{name: "bound provider by name", providerName: "limited-p", model: "claude-opus-4", wantProvider: "limited-p"},
-		{name: "unknown provider", providerName: "ghost", wantErr: "不存在"},
-		{name: "incomplete configuration", providerName: "broken-p", wantErr: "配置不完整"},
-		{name: "unsupported model", providerName: "limited-p", model: "claude-sonnet-4", wantErr: "不支持模型"},
-		{name: "empty model skips support check", providerName: "limited-p", model: "", wantProvider: "limited-p"},
-		{name: "archived provider is unreachable", providerName: "archived-p", wantErr: "已归档"},
+		{name: "unbound session resolves default", model: "claude-sonnet-4", wantProvider: "default-p"},
+		{name: "bound provider by id", boundID: "p2", model: "claude-opus-4", wantProvider: "limited-p"},
+		{name: "unknown id", boundID: "ghost", wantErr: "已不存在"},
+		{name: "incomplete configuration", boundID: "p3", wantErr: "配置不完整"},
+		{name: "unsupported model", boundID: "p2", model: "claude-sonnet-4", wantErr: "不支持模型"},
+		{name: "empty model skips support check", boundID: "p2", model: "", wantProvider: "limited-p"},
+		{name: "archived provider is unreachable", boundID: "p4", wantErr: "已归档"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			provider, err := profile.ResolveProvider(tt.providerName, tt.model)
+			var provider *Provider
+			var err error
+			if tt.boundID.IsZero() {
+				provider, err = profile.ResolveDefaultProvider(tt.model)
+			} else {
+				provider, err = profile.ResolveBoundProvider(tt.boundID, tt.model)
+			}
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("err = %v, want containing %q", err, tt.wantErr)
@@ -59,6 +65,21 @@ func TestResolveProvider(t *testing.T) {
 	}
 }
 
+// 绑定只认标识：改名不影响解析，删除后同名重建得到的新供应商也不会被旧绑定命中。
+func TestResolveBoundProviderIgnoresNames(t *testing.T) {
+	profile := resolverTestProfile()
+	profile.Providers[1].Name = "renamed"
+	provider, err := profile.ResolveBoundProvider("p2", "claude-opus-4")
+	if err != nil || provider.Name != "renamed" {
+		t.Fatalf("renamed provider must still resolve by id: provider=%+v err=%v", provider, err)
+	}
+
+	profile.Providers[1] = Provider{ID: "p2-recreated", Name: "limited-p", APIURL: "https://new.example.com", APIKey: "k", Position: 2}
+	if _, err := profile.ResolveBoundProvider("p2", ""); err == nil {
+		t.Fatal("a recreated provider with the same name must not inherit the old binding")
+	}
+}
+
 func TestResolveProviderUsesEffectiveAPIKey(t *testing.T) {
 	defaultID := kernel.ProviderID("p1")
 	profile := RouteProfile{
@@ -69,9 +90,9 @@ func TestResolveProviderUsesEffectiveAPIKey(t *testing.T) {
 			APIKeys: []ProviderAPIKey{{ID: "one", Value: "first"}, {ID: "two", Value: "selected"}}, ActiveAPIKeyID: "two",
 		}},
 	}
-	provider, err := profile.ResolveProvider("", "any")
+	provider, err := profile.ResolveDefaultProvider("any")
 	if err != nil {
-		t.Fatalf("ResolveProvider with selected key: %v", err)
+		t.Fatalf("ResolveDefaultProvider with selected key: %v", err)
 	}
 	if got := provider.EffectiveAPIKey(); got != "selected" {
 		t.Fatalf("EffectiveAPIKey() = %q, want selected", got)
@@ -79,14 +100,14 @@ func TestResolveProviderUsesEffectiveAPIKey(t *testing.T) {
 
 	profile.Providers[0].APIKeys = []ProviderAPIKey{}
 	profile.Providers[0].ActiveAPIKeyID = ""
-	if _, err := profile.ResolveProvider("", "any"); err == nil || !strings.Contains(err.Error(), "配置不完整") {
+	if _, err := profile.ResolveDefaultProvider("any"); err == nil || !strings.Contains(err.Error(), "配置不完整") {
 		t.Fatalf("empty key collection must not use stale APIKey mirror, got %v", err)
 	}
 }
 
 func TestResolveProviderWithoutDefault(t *testing.T) {
 	profile := RouteProfile{Platform: kernel.PlatformClaude}
-	if _, err := profile.ResolveProvider("", "any"); err == nil || !strings.Contains(err.Error(), "默认供应商") {
+	if _, err := profile.ResolveDefaultProvider("any"); err == nil || !strings.Contains(err.Error(), "默认供应商") {
 		t.Fatalf("expected missing default provider error, got %v", err)
 	}
 }
@@ -100,7 +121,7 @@ func TestResolveProviderArchivedDefault(t *testing.T) {
 			{ID: "p9", Name: "default-p", APIURL: "https://a.example.com", APIKey: "k1", Position: 1, Archived: true},
 		},
 	}
-	if _, err := profile.ResolveProvider("", "claude-sonnet-4"); err == nil || !strings.Contains(err.Error(), "已归档") {
+	if _, err := profile.ResolveDefaultProvider("claude-sonnet-4"); err == nil || !strings.Contains(err.Error(), "已归档") {
 		t.Fatalf("expected archived default provider error, got %v", err)
 	}
 }
