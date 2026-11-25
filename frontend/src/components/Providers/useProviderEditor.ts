@@ -108,8 +108,8 @@ export const useProviderEditor = (t: TranslateFn, store: ProviderProfilesStore) 
           if (editorState.editing) {
             const index = providers.findIndex((p) => p.id === editorState.providerId)
             if (index < 0) return false
-            // 后端约束：已有供应商的 name 不可修改（id 稳定名）。
-            providers.splice(index, 1, { ...providers[index], ...patch })
+            // 名称只是展示属性，可以修改：会话绑定、默认供应商与历史用量都只认标识。
+            providers.splice(index, 1, { ...providers[index], ...patch, name: editorState.form.name.trim() })
             return true
           }
           // 标识由后端在保存时分配（UUID，永不复用）；前端不生成标识，

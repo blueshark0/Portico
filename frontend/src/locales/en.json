@@ -664,7 +664,6 @@
       "subtitle": "Keys are shown in plaintext locally; copy and edit freely",
       "name": "Profile name",
       "namePlaceholder": "e.g. Anthropic Official",
-      "nameLocked": "The name of an existing provider cannot be changed (stable identifier).",
       "platform": "Service type",
       "apiUrl": "API Base URL",
       "officialSite": "Official site (optional)",

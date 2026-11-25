@@ -598,3 +598,39 @@ func TestServiceReplaceAllNotifiesRetiredProvidersPerPlatform(t *testing.T) {
 		t.Fatalf("retired = %q", got)
 	}
 }
+
+// 名称只是展示属性：改名直接保存，标识不变；改名后与已有供应商重名仍按名称查重拒绝。
+func TestServiceSaveProfileAllowsRenaming(t *testing.T) {
+	repo := &routingRepoStub{profiles: map[kernel.Platform]domain.RouteProfile{kernel.PlatformClaude: {
+		Platform: kernel.PlatformClaude, Providers: []domain.Provider{
+			{ID: "p1", Name: "alpha", Position: 1},
+			{ID: "p2", Name: "beta", Position: 2},
+		},
+	}}}
+	service := NewService(repo)
+	recorder := &retiredRecorder{}
+	service.RegisterProviderLifecycleSink(recorder)
+	ctx := context.Background()
+
+	saved, err := service.SaveProfile(ctx, domain.RouteProfile{Platform: kernel.PlatformClaude, Providers: []domain.Provider{
+		{ID: "p1", Name: "beta", Position: 1},
+		{ID: "p2", Name: "alpha", Position: 2},
+	}})
+	if err != nil {
+		t.Fatalf("swap names: %v", err)
+	}
+	if saved.Providers[0].ID != "p1" || saved.Providers[0].Name != "beta" || saved.Providers[1].Name != "alpha" {
+		t.Fatalf("rename did not keep ids: %+v", saved.Providers)
+	}
+	if len(recorder.calls) != 0 {
+		t.Fatalf("rename must not retire providers: %v", recorder.calls)
+	}
+
+	_, err = service.SaveProfile(ctx, domain.RouteProfile{Platform: kernel.PlatformClaude, Providers: []domain.Provider{
+		{ID: "p1", Name: "Same", Position: 1},
+		{ID: "p2", Name: " same ", Position: 2},
+	}})
+	if err == nil || !strings.Contains(err.Error(), "duplicate provider name") {
+		t.Fatalf("expected duplicate name to be rejected, got %v", err)
+	}
+}

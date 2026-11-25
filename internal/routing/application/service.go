@@ -69,7 +69,7 @@ func (s *Service) GetProfile(ctx context.Context, platform string) (domain.Route
 func (s *Service) SaveProfile(ctx context.Context, profile domain.RouteProfile) (domain.RouteProfile, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.saveProfileLocked(ctx, profile, true)
+	return s.saveProfileLocked(ctx, profile)
 }
 
 // SaveModelMappingScheme creates or updates one scheme without changing the
@@ -266,7 +266,7 @@ func (s *Service) mutateModelMappingProfile(
 	if err := mutate(&profile); err != nil {
 		return domain.RouteProfile{}, err
 	}
-	return s.saveProfileLocked(ctx, profile, true)
+	return s.saveProfileLocked(ctx, profile)
 }
 
 // assignProviderIDs 为新建供应商（标识为空）分配标识，并拒绝当前配置里不存在的
@@ -295,14 +295,9 @@ func findModelMappingScheme(schemes []domain.ModelMappingScheme, name string) in
 	return -1
 }
 
-func (s *Service) ReplaceProfile(ctx context.Context, profile domain.RouteProfile) (domain.RouteProfile, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.saveProfileLocked(ctx, profile, false)
-}
-
-// saveProfileLocked 要求调用方持有 writeMu。
-func (s *Service) saveProfileLocked(ctx context.Context, profile domain.RouteProfile, enforceStableNames bool) (domain.RouteProfile, error) {
+// saveProfileLocked 要求调用方持有 writeMu。名称可以自由修改：一切关联都只认标识，
+// 改名不影响会话绑定、默认供应商、模型映射来源与历史用量。
+func (s *Service) saveProfileLocked(ctx context.Context, profile domain.RouteProfile) (domain.RouteProfile, error) {
 	profile = profile.Normalize()
 	if _, err := kernel.ParsePlatform(profile.Platform.String()); err != nil {
 		return domain.RouteProfile{}, err
@@ -316,17 +311,6 @@ func (s *Service) saveProfileLocked(ctx context.Context, profile domain.RoutePro
 	}
 	if err := profile.Validate(); err != nil {
 		return domain.RouteProfile{}, err
-	}
-	if enforceStableNames {
-		originalNames := make(map[kernel.ProviderID]string, len(current.Providers))
-		for _, provider := range current.Providers {
-			originalNames[provider.ID] = provider.Name
-		}
-		for _, provider := range profile.Providers {
-			if oldName, ok := originalNames[provider.ID]; ok && oldName != provider.Name {
-				return domain.RouteProfile{}, fmt.Errorf("provider id %s 的 name 不可修改", provider.ID)
-			}
-		}
 	}
 	saved, err := s.repo.SaveProfile(ctx, profile)
 	if err != nil {

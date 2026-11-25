@@ -42,11 +42,9 @@ const title = computed(() =>
         <label class="cs-label">{{ t('providersPage.editor.name') }}</label>
         <BaseInput
           v-model="state.form.name"
-          :disabled="state.editing"
           :placeholder="t('providersPage.editor.namePlaceholder')"
         />
         <p v-if="state.errors.name" class="cs-field-error">{{ state.errors.name }}</p>
-        <p v-else-if="state.editing" class="cs-field-hint">{{ t('providersPage.editor.nameLocked') }}</p>
       </div>
 
       <div v-if="!state.editing" class="pedit-field">

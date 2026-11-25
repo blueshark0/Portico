@@ -311,9 +311,6 @@ const mulberry32 = (seed: number): Rng => {
 
 const pick = <T>(rng: Rng, items: readonly T[]): T => items[Math.floor(rng() * items.length)]
 
-const mockProviderIDByName = (platform: string, name: string) =>
-  mockProfiles.find((p) => p.platform === platform)?.providers.find((item) => item.name === name)?.id ?? ''
-
 // 与后端一致：会话与日志只记标识，展示时按当前配置取名称；配置里已没有该标识即视为已删除。
 export const mockProviderView = (platform: string, providerID: string) => {
   const provider = mockProfiles.find((p) => p.platform === platform)?.providers.find((item) => item.id === providerID)
@@ -324,15 +321,15 @@ export const mockProviderView = (platform: string, providerID: string) => {
 
 const buildLogs = (): MockRequestLog[] => {
   const rng = mulberry32(20261105)
-  const sessions: { platform: string; provider: string; model: string; id: string }[] = [
-    { platform: 'claude', provider: 'Kimi Coding', model: 'claude-sonnet-4-5', id: 'a1f42c9e-session-01' },
-    { platform: 'claude', provider: 'DeepSeek', model: 'claude-opus-4-1', id: 'b8d31107-session-02' },
-    { platform: 'claude', provider: 'Kimi Coding', model: 'claude-sonnet-4-5', id: 'c22019fa-session-03' },
-    { platform: 'codex', provider: 'OpenAI Official', model: 'gpt-5-codex', id: 'd14e88b0-session-04' },
-    { platform: 'codex', provider: 'AnyRouter', model: 'gpt-5', id: 'e90a63d2-session-05' },
-    { platform: 'gemini', provider: 'Google AI Studio', model: 'gemini-2.5-pro', id: 'f3110c44-session-06' },
-    { platform: 'gemini', provider: '302.AI', model: 'gemini-2.5-flash', id: '04bb77e9-session-07' },
-    { platform: 'gemini', provider: 'Google AI Studio', model: 'gemini-3-pro-preview', id: '12c8aa5f-session-08' },
+  const sessions: { platform: string; providerId: string; model: string; id: string }[] = [
+    { platform: 'claude', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000001', model: 'claude-sonnet-4-5', id: 'a1f42c9e-session-01' },
+    { platform: 'claude', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000002', model: 'claude-opus-4-1', id: 'b8d31107-session-02' },
+    { platform: 'claude', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000001', model: 'claude-sonnet-4-5', id: 'c22019fa-session-03' },
+    { platform: 'codex', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000004', model: 'gpt-5-codex', id: 'd14e88b0-session-04' },
+    { platform: 'codex', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000005', model: 'gpt-5', id: 'e90a63d2-session-05' },
+    { platform: 'gemini', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000006', model: 'gemini-2.5-pro', id: 'f3110c44-session-06' },
+    { platform: 'gemini', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000007', model: 'gemini-2.5-flash', id: '04bb77e9-session-07' },
+    { platform: 'gemini', providerId: '7d3c9a10-5b2e-4f6a-9c1d-000000000006', model: 'gemini-3-pro-preview', id: '12c8aa5f-session-08' },
   ]
 
   const logs: MockRequestLog[] = []
@@ -358,8 +355,8 @@ const buildLogs = (): MockRequestLog[] => {
         platform: s.platform,
         model: s.model,
         response_model: s.platform === 'gemini' ? '' : s.model,
-        provider: s.provider,
-        provider_id: mockProviderIDByName(s.platform, s.provider),
+        provider: mockProviderView(s.platform, s.providerId).provider_name,
+        provider_id: s.providerId,
         session_id: s.id,
         http_code: failed ? pick(rng, [401, 429, 500] as const) : 200,
         input_tokens: input,

@@ -664,7 +664,6 @@
       "subtitle": "本地 Key 明文展示；支持复制和编辑",
       "name": "配置名称",
       "namePlaceholder": "如 Anthropic Official",
-      "nameLocked": "已有供应商的名称不可修改（作为稳定标识）。",
       "platform": "服务类型",
       "apiUrl": "API Base URL",
       "officialSite": "官方站点（可选）",
