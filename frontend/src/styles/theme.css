@@ -140,6 +140,12 @@ body {
   transition: background 0.25s ease, color 0.25s ease;
 }
 
+/* WebKitGTK 会把真正溢出的滚动容器提升为透明合成层，亚像素（LCD）文字画在透明像素上
+   边缘会发黑变粗。Linux 下统一改用灰阶抗锯齿；Chromium 忽略该属性，macOS 不打 linux 类。 */
+html.linux {
+  -webkit-font-smoothing: antialiased;
+}
+
 #app {
   width: 100%;
   height: 100vh;
