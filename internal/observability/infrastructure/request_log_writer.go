@@ -10,11 +10,15 @@ import (
 	modelpricing "portico/resources/model-pricing"
 )
 
-// RequestLogWriter 在写入前按当时定价物化 total_cost/has_pricing，
-// 让费用档位过滤与统计可以下推到 SQL。pricing 为 nil 时使用共享定价服务
-// （测试可注入固定价格表）。
+// RequestLogWriter 在写入前按当时的价格计算并落库 total_cost / has_pricing / pricing_kind /
+// pricing_key：费用随行冻结，统计与档位过滤直接读这几列。
 type RequestLogWriter struct {
 	pricing *modelpricing.Service
+}
+
+// NewRequestLogWriter 使用组合根构建的定价服务；与查询、成本维护共用同一份价格。
+func NewRequestLogWriter(pricing *modelpricing.Service) *RequestLogWriter {
+	return &RequestLogWriter{pricing: pricing}
 }
 
 const (
@@ -23,10 +27,10 @@ const (
 )
 
 func (w *RequestLogWriter) pricingService() *modelpricing.Service {
-	if w != nil && w.pricing != nil {
-		return w.pricing
+	if w == nil {
+		return nil
 	}
-	return sharedPricingService()
+	return w.pricing
 }
 
 func (w *RequestLogWriter) Process(batch []*observabilitydomain.RequestLog) error {
@@ -38,29 +42,31 @@ func (w *RequestLogWriter) Process(batch []*observabilitydomain.RequestLog) erro
 			logs = append(logs, logEntry)
 		}
 	}
-	return insertRequestLogsWithRetry(logs)
+	return insertRequestLogsWithRetry(logs, pricing != nil)
 }
 
 func (w *RequestLogWriter) ProcessSingle(item *observabilitydomain.RequestLog) error {
 	if item == nil {
 		return nil
 	}
-	decorateRequestLogCost(w.pricingService(), item)
-	err := insertRequestLogsWithRetry([]*observabilitydomain.RequestLog{item})
+	pricing := w.pricingService()
+	decorateRequestLogCost(pricing, item)
+	err := insertRequestLogsWithRetry([]*observabilitydomain.RequestLog{item}, pricing != nil)
 	if err != nil {
 		log.Printf("写入 request_log 失败: %v\n", err)
 	}
 	return err
 }
 
-func insertRequestLogsWithRetry(logs []*observabilitydomain.RequestLog) error {
+// costComputed 为 false 时（定价服务不可用）费用列写 NULL，留给启动维护回填。
+func insertRequestLogsWithRetry(logs []*observabilitydomain.RequestLog, costComputed bool) error {
 	if len(logs) == 0 {
 		return nil
 	}
 
 	var err error
 	for attempt := 1; attempt <= requestLogWriteAttempts; attempt++ {
-		err = insertRequestLogs(logs)
+		err = insertRequestLogs(logs, costComputed)
 		if err == nil {
 			return nil
 		}
@@ -76,7 +82,7 @@ func insertRequestLogsWithRetry(logs []*observabilitydomain.RequestLog) error {
 	return nil
 }
 
-func insertRequestLogs(logs []*observabilitydomain.RequestLog) error {
+func insertRequestLogs(logs []*observabilitydomain.RequestLog, costComputed bool) error {
 	db, err := storage.DB(storage.RequestLogDBName)
 	if err != nil {
 		return err
@@ -116,8 +122,10 @@ func insertRequestLogs(logs []*observabilitydomain.RequestLog) error {
 		created_at,
 		total_cost,
 		has_pricing,
+		pricing_kind,
+		pricing_key,
 		session_id
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	stmt, err := tx.PrepareContext(ctx, insertSQL)
 	if err != nil {
 		return err
@@ -146,8 +154,10 @@ func insertRequestLogs(logs []*observabilitydomain.RequestLog) error {
 			logEntry.DurationSec,
 			logEntry.TTFTSec,
 			requestLogCreatedAt(logEntry.CreatedAt),
-			logEntry.TotalCost,
-			boolToInt(logEntry.HasPricing),
+			costColumn(costComputed, logEntry.TotalCost),
+			costColumn(costComputed, boolToInt(logEntry.HasPricing)),
+			costColumn(costComputed, logEntry.PricingKind),
+			costColumn(costComputed, logEntry.PricingKey),
 			logEntry.SessionID,
 		); err != nil {
 			return err
@@ -160,4 +170,12 @@ func insertRequestLogs(logs []*observabilitydomain.RequestLog) error {
 	committed = true
 	markRequestLogDataChanged()
 	return nil
+}
+
+// costColumn 在费用未计算时返回 nil（写入 NULL）。
+func costColumn(computed bool, value any) any {
+	if !computed {
+		return nil
+	}
+	return value
 }

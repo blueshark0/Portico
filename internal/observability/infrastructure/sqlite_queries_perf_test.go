@@ -132,7 +132,7 @@ func TestStatsSince_CacheInvalidatedByRequestLogWrite(t *testing.T) {
 		Model:     "gpt-4.1",
 		HttpCode:  200,
 		CreatedAt: time.Date(2026, time.March, 16, 11, 0, 0, 0, loc).UTC().Format(timeLayout),
-	}}); err != nil {
+	}}, true); err != nil {
 		t.Fatalf("insertRequestLogs: %v", err)
 	}
 	fresh, err := queries.StatsSince("claude", "", "today", "all", "all")
@@ -172,7 +172,7 @@ func TestQueriesUseReadPoolWhenRegistered(t *testing.T) {
 		Model:     "gpt-4.1",
 		HttpCode:  200,
 		CreatedAt: time.Date(2026, time.March, 16, 9, 0, 0, 0, loc).UTC().Format(timeLayout),
-	}}); err != nil {
+	}}, true); err != nil {
 		t.Fatalf("insertRequestLogs: %v", err)
 	}
 	page, err := NewSQLiteQueries().ListRequestLogs("", "", "today", "all", "all", 1, 15)

@@ -21,23 +21,23 @@ var (
 	nameReplacer   = strings.NewReplacer("-", "", "_", "", ".", "", ":", "", "/", "", " ", "")
 )
 
-// pricingLookup 缓存一次完整的模型名解析，包括未命中结果。
-type pricingLookup struct {
-	entry      *PricingEntry
-	hasPricing bool
-}
-
-type fuzzyPricingKey struct {
-	key        string
-	normalized string
-}
-
 // Service 提供模型价格相关的计算能力。
+//
+// 价格分层合并，后者覆盖前者：内置表 < 下载表 < 覆盖文件 < 自定义价格。
+// 内置表与下载表会剔除输入、输出单价都不大于 0 的条目（多为按次计费或占位条目，
+// 拿来计 token 费用只会得到误导性的 $0）；覆盖文件与自定义价格里的 0 价按原样生效。
 type Service struct {
-	pricingMap   map[string]*PricingEntry
-	normalized   map[string]string
-	fuzzyKeys    []fuzzyPricingKey
-	lookupCache  map[string]pricingLookup
+	builtin    map[string]*PricingEntry
+	downloaded map[string]*PricingEntry
+	override   map[string]*PricingEntry
+	custom     map[string]*PricingEntry // 键为 customKey(model)
+
+	pricingMap  map[string]*PricingEntry // builtin < downloaded < override 合并结果
+	normalized  map[string]string
+	byTail      map[string][]string
+	byStem      map[string][]string
+	lookupCache map[string]pricingLookup
+
 	ephemeral1h  map[string]float64
 	longContexts map[string]LongContextPricing
 	mu           sync.RWMutex
@@ -54,6 +54,9 @@ type PricingEntry struct {
 	InputCostPerTokenAbove200k          float64 `json:"input_cost_per_token_above_200k_tokens"`
 	InputCostPerTokenAbove128k          float64 `json:"input_cost_per_token_above_128k_tokens"`
 	OutputCostPerTokenAbove200k         float64 `json:"output_cost_per_token_above_200k_tokens"`
+	LiteLLMProvider                     string  `json:"litellm_provider"`
+
+	customModel string // 自定义价格的原始模型名，仅自定义层使用
 }
 
 // UsageSnapshot 描述一次请求的 token 用量。
@@ -83,6 +86,9 @@ type CostBreakdown struct {
 	TotalCost       float64 `json:"total_cost"`
 	HasPricing      bool    `json:"has_pricing"`
 	IsLongContext   bool    `json:"is_long_context"`
+	// MatchKind 说明价格来源；MatchedKey 是命中的价格表条目或自定义模型名。
+	MatchKind  MatchKind `json:"match_kind"`
+	MatchedKey string    `json:"matched_key"`
 }
 
 // LongContextPricing 描述 1M 上下文模型的单价。
@@ -101,35 +107,53 @@ func DefaultService() (*Service, error) {
 
 // NewService 从嵌入的 JSON 创建服务实例。
 func NewService() (*Service, error) {
-	raw := make(map[string]PricingEntry)
-	if err := json.Unmarshal(pricingFile, &raw); err != nil {
+	builtin, err := parseTable(pricingFile, true)
+	if err != nil {
 		return nil, fmt.Errorf("parse pricing file: %w", err)
 	}
-	pricing := make(map[string]*PricingEntry, len(raw))
-	normalized := make(map[string]string, len(raw))
-	keys := make([]string, 0, len(raw))
-	for key := range raw {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		item := raw[key]
-		ensureCachePricing(&item)
-		pricing[key] = &item
-		norm := normalizeName(key)
-		if _, exists := normalized[norm]; !exists {
-			normalized[norm] = key
-		}
-	}
 	svc := &Service{
-		pricingMap:   pricing,
-		normalized:   normalized,
-		lookupCache:  make(map[string]pricingLookup),
+		builtin:      builtin,
+		override:     map[string]*PricingEntry{},
+		custom:       map[string]*PricingEntry{},
 		ephemeral1h:  buildEphemeral1hPricing(),
 		longContexts: buildLongContextPricing(),
 	}
-	svc.rebuildFuzzyKeysLocked()
+	svc.rebuildLocked()
 	return svc, nil
+}
+
+// parseTable 解析 LiteLLM 格式的价格表。dropUnpriced 时剔除输入、输出单价都不大于 0 的条目。
+// LiteLLM 表里还有 sample_spec 等非价格条目，字段对不上时按缺省值处理，不会报错。
+func parseTable(data []byte, dropUnpriced bool) (map[string]*PricingEntry, error) {
+	raw := make(map[string]json.RawMessage)
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	table := make(map[string]*PricingEntry, len(raw))
+	for key, value := range raw {
+		var item PricingEntry
+		if err := json.Unmarshal(value, &item); err != nil {
+			continue
+		}
+		if dropUnpriced && item.InputCostPerToken <= 0 && item.OutputCostPerToken <= 0 {
+			continue
+		}
+		ensureCachePricing(&item)
+		table[key] = &item
+	}
+	return table, nil
+}
+
+// rebuildLocked 合并各层价格表并重建索引。调用方必须持有 s.mu 的写锁。
+func (s *Service) rebuildLocked() {
+	merged := make(map[string]*PricingEntry, len(s.builtin)+len(s.downloaded)+len(s.override))
+	for _, layer := range []map[string]*PricingEntry{s.builtin, s.downloaded, s.override} {
+		for key, entry := range layer {
+			merged[key] = entry
+		}
+	}
+	s.pricingMap = merged
+	s.rebuildIndexesLocked()
 }
 
 // CalculateCost 根据模型与 token 用量返回费用明细（美元）。
@@ -137,13 +161,19 @@ func (s *Service) CalculateCost(model string, usage UsageSnapshot) CostBreakdown
 	if s == nil || model == "" {
 		return CostBreakdown{}
 	}
-	entry, hasPricing := s.getPricing(model)
-	breakdown := CostBreakdown{HasPricing: hasPricing}
-	if entry == nil && !strings.Contains(strings.ToLower(model), "[1m]") {
-		return breakdown
-	}
-	longTier, useLong := s.longContextTier(model, usage)
+	lookup := s.lookup(model)
+	breakdown := CostBreakdown{MatchKind: lookup.kind, MatchedKey: lookup.key}
+	entry := lookup.entry
+	longTier, longKey, useLong := s.longContextTier(model, usage)
 	if entry == nil {
+		if !useLong {
+			breakdown.MatchKind = MatchNone
+			breakdown.MatchedKey = ""
+			return breakdown
+		}
+		// 价格表里没有这个 [1m] 模型，但长上下文单价可用：按长上下文价估算。
+		breakdown.MatchKind = MatchEstimated
+		breakdown.MatchedKey = longKey
 		entry = &PricingEntry{}
 	}
 	if useLong {
@@ -165,9 +195,7 @@ func (s *Service) CalculateCost(model string, usage UsageSnapshot) CostBreakdown
 	if usage.IsFast {
 		applyCostMultiplier(&breakdown, 2)
 	}
-	if breakdown.TotalCost > 0 {
-		breakdown.HasPricing = true
-	}
+	breakdown.HasPricing = breakdown.MatchKind != MatchNone
 	return breakdown
 }
 
@@ -184,86 +212,48 @@ func applyCostMultiplier(breakdown *CostBreakdown, multiplier float64) {
 	breakdown.TotalCost *= multiplier
 }
 
-func (s *Service) getPricing(model string) (*PricingEntry, bool) {
+// lookup 返回模型的解析结果，命中与未命中都会缓存；价格表或自定义价格变化时缓存整体失效。
+func (s *Service) lookup(model string) pricingLookup {
 	if s == nil || model == "" {
-		return nil, false
+		return pricingLookup{kind: MatchNone}
 	}
 	s.mu.RLock()
-	lookup, ok := s.lookupCache[model]
+	cached, ok := s.lookupCache[model]
 	s.mu.RUnlock()
 	if ok {
-		return lookup.entry, lookup.hasPricing
+		return cached
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if lookup, ok := s.lookupCache[model]; ok {
-		return lookup.entry, lookup.hasPricing
+	if cached, ok := s.lookupCache[model]; ok {
+		return cached
 	}
-	if s.fuzzyKeys == nil {
-		s.rebuildFuzzyKeysLocked()
+	if s.pricingMap == nil {
+		s.rebuildLocked()
 	}
-	lookup = s.resolvePricingLocked(model)
+	resolved := s.resolvePricingLocked(model)
 	if s.lookupCache == nil {
 		s.lookupCache = make(map[string]pricingLookup)
 	}
-	s.lookupCache[model] = lookup
-	return lookup.entry, lookup.hasPricing
+	s.lookupCache[model] = resolved
+	return resolved
 }
 
-// resolvePricingLocked 保留原有匹配优先级；fuzzy 只按预排序候选取第一个，
-// 不再受 Go map 遍历顺序影响。调用方必须持有 s.mu 的写锁。
-func (s *Service) resolvePricingLocked(model string) pricingLookup {
-	if entry, ok := s.pricingMap[model]; ok {
-		return pricingLookup{entry: entry, hasPricing: true}
-	}
-	withoutRegion := stripRegionPrefix(model)
-	if entry, ok := s.pricingMap[withoutRegion]; ok {
-		return pricingLookup{entry: entry, hasPricing: true}
-	}
-	withoutProvider := strings.TrimPrefix(withoutRegion, "anthropic.")
-	if entry, ok := s.pricingMap[withoutProvider]; ok {
-		return pricingLookup{entry: entry, hasPricing: true}
-	}
-	normalizedTarget := normalizeName(model)
-	if key, ok := s.normalized[normalizedTarget]; ok {
-		return pricingLookup{entry: s.pricingMap[key], hasPricing: true}
-	}
-	for _, candidate := range s.fuzzyKeys {
-		if strings.Contains(candidate.normalized, normalizedTarget) || strings.Contains(normalizedTarget, candidate.normalized) {
-			return pricingLookup{entry: s.pricingMap[candidate.key], hasPricing: true}
-		}
-	}
-	return pricingLookup{}
-}
-
-// rebuildFuzzyKeysLocked 预计算并排序候选，避免每次未命中都重复规范化整张表。
-// 调用方必须持有 s.mu 的写锁；构造阶段尚无并发，可直接调用。
-func (s *Service) rebuildFuzzyKeysLocked() {
-	candidates := make([]fuzzyPricingKey, 0, len(s.pricingMap))
-	for key := range s.pricingMap {
-		candidates = append(candidates, fuzzyPricingKey{key: key, normalized: normalizeName(key)})
-	}
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].normalized != candidates[j].normalized {
-			return candidates[i].normalized < candidates[j].normalized
-		}
-		return candidates[i].key < candidates[j].key
-	})
-	s.fuzzyKeys = candidates
-}
-
-func (s *Service) longContextTier(model string, usage UsageSnapshot) (LongContextPricing, bool) {
+func (s *Service) longContextTier(model string, usage UsageSnapshot) (LongContextPricing, string, bool) {
 	totalInput := usage.InputTokens + usage.CacheCreateTokens + usage.CacheReadTokens
-	if strings.Contains(strings.ToLower(model), "[1m]") && totalInput > 200000 && len(s.longContexts) > 0 {
-		if tier, ok := s.longContexts[model]; ok {
-			return tier, true
-		}
-		for _, tier := range s.longContexts {
-			return tier, true
-		}
+	if !strings.Contains(strings.ToLower(model), "[1m]") || totalInput <= 200000 || len(s.longContexts) == 0 {
+		return LongContextPricing{}, "", false
 	}
-	return LongContextPricing{}, false
+	if tier, ok := s.longContexts[model]; ok {
+		return tier, model, true
+	}
+	keys := make([]string, 0, len(s.longContexts))
+	for key := range s.longContexts {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return s.longContexts[keys[0]], keys[0], true
 }
 
 func (s *Service) getEphemeral1hPricing(model string) float64 {
@@ -383,37 +373,38 @@ func NewServiceWithFile(path string) (*Service, error) {
 		}
 		return svc, nil
 	}
-	var external map[string]PricingEntry
-	if err := json.Unmarshal(data, &external); err != nil {
+	external, err := parseTable(data, false)
+	if err != nil {
 		log.Printf("[model-pricing] 解析外部定价文件失败 (%s)，已回退内置价格: %v\n", path, err)
 		return svc, nil
 	}
-	svc.mergeExternal(external)
+	svc.setOverride(external)
 	return svc, nil
 }
 
-// mergeExternal 将外部定价合并到现有映射中。
+// mergeExternal 把外部条目并入覆盖层（同名覆盖），然后重建索引。
 func (s *Service) mergeExternal(external map[string]PricingEntry) {
+	entries := make(map[string]*PricingEntry, len(external))
+	for key, item := range external {
+		item := item
+		ensureCachePricing(&item)
+		entries[key] = &item
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	keys := make([]string, 0, len(external))
-	for key := range external {
-		keys = append(keys, key)
+	if s.override == nil {
+		s.override = map[string]*PricingEntry{}
 	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		item := external[key]
-		ensureCachePricing(&item)
-		s.pricingMap[key] = &item
-
-		norm := normalizeName(key)
-		if _, exists := s.normalized[norm]; !exists {
-			s.normalized[norm] = key
-		}
+	for key, entry := range entries {
+		s.override[key] = entry
 	}
-	// 外部文件可能覆盖旧价格，也可能让之前未命中的模型变为可计价；
-	// 正向和负向缓存都必须失效，候选的规范化结果也一并重建。
-	s.rebuildFuzzyKeysLocked()
-	s.lookupCache = make(map[string]pricingLookup)
+	s.rebuildLocked()
+}
+
+// setOverride 用外部文件的全部条目替换覆盖层。
+func (s *Service) setOverride(entries map[string]*PricingEntry) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.override = entries
+	s.rebuildLocked()
 }

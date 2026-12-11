@@ -5,8 +5,7 @@
 //     以及 price.go 中硬编码的 ephemeral-1h / long-context 价格表。
 //   - 仅使用 NewService / DefaultService / NewServiceWithFile(t.TempDir 内文件)，
 //     不读取用户 HOME 或任何真实外部文件。
-//   - 模糊匹配用例均为"单一候选"场景（已逐一核对内置表），避免 map 遍历序带来的
-//     非确定性。long-context 兜底 for-range 遍历的 map 只有一个条目，同样确定。
+//   - long-context 兜底 for-range 遍历的 map 只有一个条目，同样确定。
 package modelpricing_test
 
 import (
@@ -455,9 +454,8 @@ func TestGetPricingResolution(t *testing.T) {
 			wantInputCost: inputTokens * sonnet45In,
 		},
 		{
-			// [ ] 不在归一化替换字符集内，因此该名字只能走双向子串模糊匹配；
-			// 内置表中唯一候选是 claude-sonnet-4-20250514（已核对）。
-			name:          "双向子串模糊匹配：单一候选",
+			// 末尾的 [1m] 是上下文标记，去掉后按规范化名精确命中基础条目。
+			name:          "去掉 [1m] 标记后精确命中",
 			model:         "claude-sonnet-4-20250514[1m]",
 			wantHas:       true,
 			wantInputCost: inputTokens * sonnet4In,

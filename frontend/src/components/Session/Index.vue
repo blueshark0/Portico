@@ -107,7 +107,8 @@ const usageLabel = (row: SessionRow) =>
     count: row.requests,
     input: formatTokenCount(row.input_tokens),
     output: formatTokenCount(row.output_tokens),
-    cost: formatUsd(row.total_cost),
+    // 会话内没有任何已定价请求时金额显示「—」，不显示误导性的 $0.0000。
+    cost: row.priced_requests === 0 ? '—' : formatUsd(row.total_cost),
   })
 
 const toggleMenu = (key: string) => {
@@ -200,6 +201,11 @@ onUnmounted(() => {
           >{{ sessionTitle(row) }}</span>
           <span class="sess-sub" :title="sessionMetadata(row)">{{ sessionMetadata(row) }}</span>
           <span v-if="row.requests > 0" class="sess-usage">{{ usageLabel(row) }}</span>
+          <span
+            v-if="row.unpriced_requests > 0"
+            class="cs-pill cs-pill--warning sess-unpriced"
+            :title="t('modelPricing.session.unpricedTitle', { count: row.unpriced_requests })"
+          >{{ t('modelPricing.session.unpriced') }}</span>
           <span v-else class="sess-usage sess-usage--empty">{{ t('sessionsPage.noUsage') }}</span>
         </div>
         <span class="sess-time">{{ formatTime(row.last_success_at) }}</span>
@@ -300,6 +306,12 @@ onUnmounted(() => {
 .sess-usage {
   font-size: 10px;
   color: var(--cs-text);
+}
+
+.sess-unpriced {
+  height: 18px;
+  padding: 0 6px;
+  margin-left: 6px;
 }
 
 .sess-usage--empty {

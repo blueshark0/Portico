@@ -6,6 +6,7 @@ import ListItem from '../Setting/ListRow.vue'
 import LanguageSwitcher from '../Setting/LanguageSwitcher.vue'
 import ThemeSetting from '../Setting/ThemeSetting.vue'
 import WebDavSyncSection from './WebDavSyncSection.vue'
+import ModelPricingSection from './ModelPricingSection.vue'
 import { useAppSettingsStore } from '../../composables/useAppSettingsStore'
 import { runWithToast } from '../../utils/runWithToast'
 
@@ -114,6 +115,7 @@ onMounted(() => {
         </div>
       </section>
 
+      <ModelPricingSection />
       <WebDavSyncSection @restored="reloadApplicationSettings" />
     </div>
   </div>

@@ -5,11 +5,12 @@ import (
 	"testing"
 )
 
-func TestFuzzyPricingIsDeterministicAcrossServices(t *testing.T) {
-	const model = "zz-deterministic-alias"
+func TestTailMatchIsDeterministicAcrossServices(t *testing.T) {
+	// 同一模型名只有第三方转售价：候选按「排名 → 前缀层级 → key」稳定排序，aa-provider 优先。
+	const model = "zz-deterministic-alias-pro"
 	external := map[string]PricingEntry{
-		"zz-provider/" + model + "-pro": {InputCostPerToken: 1},
-		"aa-provider/" + model + "-pro": {InputCostPerToken: 2},
+		"zz-provider/" + model: {InputCostPerToken: 1},
+		"aa-provider/" + model: {InputCostPerToken: 2},
 	}
 	for i := 0; i < 8; i++ {
 		svc, err := NewService()
@@ -19,9 +20,8 @@ func TestFuzzyPricingIsDeterministicAcrossServices(t *testing.T) {
 		svc.mergeExternal(external)
 		for j := 0; j < 10; j++ {
 			got := svc.CalculateCost(model, UsageSnapshot{InputTokens: 1})
-			// 候选按 normalized key 排序，aa-provider 必须稳定优先。
-			if got.TotalCost != 2 || !got.HasPricing {
-				t.Fatalf("第 %d 个服务第 %d 次结果 = %+v, want stable aa-provider price", i, j, got)
+			if got.TotalCost != 2 || got.MatchKind != MatchEstimated || got.MatchedKey != "aa-provider/"+model {
+				t.Fatalf("第 %d 个服务第 %d 次结果 = %+v, want stable estimated aa-provider price", i, j, got)
 			}
 		}
 	}

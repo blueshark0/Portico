@@ -86,5 +86,5 @@ func (s proxyStateStore) save(state proxyState) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return atomicWriteFile(path, payload, 0o600)
+	return storage.AtomicWriteFile(path, payload, 0o600)
 }

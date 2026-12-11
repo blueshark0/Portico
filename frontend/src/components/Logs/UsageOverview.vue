@@ -56,6 +56,8 @@ const successRate = computed(() => {
   if (total <= 0) return null
   return ((total - (stats.value?.failed_requests ?? 0)) / total) * 100
 })
+// 未定价请求不计入金额：在金额卡片里提示次数，并引导去设置页补价（只影响之后的新请求）。
+const unpricedRequests = computed(() => stats.value?.unpriced_requests ?? 0)
 const metrics = computed(() => [
   {
     key: 'cost',
@@ -116,6 +118,10 @@ const tokenItems = computed(() => {
         <p class="overview-metric-label">{{ metric.label }}</p>
         <p class="overview-metric-value" :class="`overview-metric-value--${metric.tone}`">{{ metric.value }}</p>
         <p class="overview-metric-hint">{{ metric.hint }}</p>
+        <p v-if="metric.key === 'cost' && unpricedRequests > 0" class="overview-metric-unpriced">
+          {{ t('modelPricing.overview.unpriced', { count: unpricedRequests.toLocaleString() }) }} ·
+          <RouterLink :to="{ path: '/settings', hash: '#model-pricing' }">{{ t('modelPricing.overview.setPrice') }}</RouterLink>
+        </p>
       </article>
     </div>
 
@@ -173,7 +179,8 @@ const tokenItems = computed(() => {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 20px;
-  height: 119px;
+  /* 金额卡片可能多一行未定价提示：整行随之加高，四张卡片保持等高。 */
+  min-height: 119px;
   margin-top: 16px;
   transition: opacity 0.15s ease;
 }
@@ -183,7 +190,7 @@ const tokenItems = computed(() => {
 }
 
 .overview-metric {
-  height: 119px;
+  min-height: 119px;
   padding: 15px 17px;
   border-radius: 13px;
 }
@@ -218,6 +225,18 @@ const tokenItems = computed(() => {
   margin-top: 4px !important;
   color: var(--cs-text-secondary);
   font-size: 11px;
+}
+
+.overview-metric-unpriced {
+  margin-top: 6px !important;
+  color: var(--cs-warning);
+  font-size: 11px;
+}
+
+.overview-metric-unpriced a {
+  color: var(--cs-brand);
+  font-weight: 500;
+  text-decoration: none;
 }
 
 .overview-token-card {

@@ -14,6 +14,7 @@ import (
 	routinginfra "portico/internal/routing/infrastructure"
 	sessionsinfra "portico/internal/sessions/infrastructure"
 	"portico/internal/shared/storage"
+	modelpricing "portico/resources/model-pricing"
 )
 
 type Initializer struct {
@@ -52,7 +53,6 @@ func (i *Initializer) Initialize() error {
 		return fmt.Errorf("初始化 request_log 只读连接失败: %w", err)
 	}
 	i.initialized = true
-	i.runStartupMaintenanceAsync()
 	return nil
 }
 
@@ -71,6 +71,9 @@ func (i *Initializer) ensureSchemas() error {
 	}
 	if err := mcpgatewayinfra.NewSQLiteStore().EnsureSchema(); err != nil {
 		return fmt.Errorf("初始化 mcp_servers 表失败: %w", err)
+	}
+	if err := observabilityinfra.NewCustomPriceStore().EnsureSchema(); err != nil {
+		return fmt.Errorf("初始化 model_custom_prices 表失败: %w", err)
 	}
 	return nil
 }
@@ -92,12 +95,15 @@ func (i *Initializer) runMigrations() error {
 	return errors.Join(errs...)
 }
 
-func (i *Initializer) runStartupMaintenanceAsync() {
+// startStartupMaintenance 在后台依次清理过期日志、回填尚未计算的费用与供应商标识。
+// 费用回填要用组合根构建的定价服务（已加载自定义价格），所以由 Initialize 在构建完
+// 服务后调用，而不是在建表时触发。
+func startStartupMaintenance(pricing *modelpricing.Service) {
 	go func() {
 		if err := observabilityinfra.CleanupOldRequestLogs(observabilityinfra.RequestLogRetentionDays); err != nil {
 			log.Printf("启动维护警告: %v\n", err)
 		}
-		if err := observabilityinfra.RunRequestLogCostMaintenance(); err != nil {
+		if err := observabilityinfra.RunRequestLogCostMaintenance(pricing); err != nil {
 			log.Printf("费用回填警告: %v\n", err)
 		}
 		if err := observabilityinfra.RunRequestLogProviderMaintenance(); err != nil {

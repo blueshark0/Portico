@@ -148,7 +148,7 @@ Each request goes through five steps:
 2. **Resolve.** The session's bound provider wins; otherwise the CLI's current provider is used. A request whose model the provider does not allow is rejected rather than silently rerouted. Upstream errors are returned verbatim and never bind a session.
 3. **Rewrite.** The requested model is mapped to the provider's own model name, and your body-rewrite rules are applied. The body stays raw bytes throughout — unknown fields are preserved.
 4. **Forward.** Client credentials are stripped, the provider key is injected, and the request goes out through a shared HTTP client using the provider's proxy and TLS settings. Cancelling the CLI request cancels the upstream one.
-5. **Record.** Token usage is parsed from SSE `data:` lines or the response JSON without altering the stream, and written to `request_log.db` in the background. Cost is estimated from the bundled pricing table.
+5. **Record.** Token usage is parsed from SSE `data:` lines or the response JSON without altering the stream, and written to `request_log.db` in the background. Cost is estimated once, when the request is recorded, and stays fixed for that record.
 
 ### What changes on disk
 
@@ -190,7 +190,7 @@ Everything lives in `~/.portico/` on your machine:
 
 - **API keys are stored in plaintext** in the local SQLite database, and the UI displays them so you can copy and edit them. Protect your user account accordingly.
 - **No telemetry.** Portico has no analytics, update pinging or hard-coded service endpoints. Network traffic goes only to the providers, MCP upstreams and WebDAV server you configure.
-- **No request contents.** Only structured metrics are logged — never prompts, completions or raw SSE events. Costs are estimates in USD from the bundled pricing table, not your provider's invoice.
+- **No request contents.** Only structured metrics are logged — never prompts, completions or raw SSE events. Costs are estimates in USD from the LiteLLM price table or your custom prices, not your provider's invoice.
 - **WebDAV sync is optional** and off until you configure it. Snapshots are encrypted on your machine with your passphrase before upload.
 
 Report vulnerabilities privately — see [SECURITY.md](SECURITY.md).
@@ -224,7 +224,13 @@ Check the provider's supported-model allowlist and the active mapping scheme. An
 <details>
 <summary><strong>Costs or token counts look off</strong></summary>
 
-Costs are derived from the bundled LiteLLM price table and may differ from your provider's billing, especially for cached or reasoning tokens. Total tokens = input + output; cache and reasoning tokens may already be included in those numbers.
+Each request's cost is estimated when it is recorded and never changes afterwards. Prices come from, in increasing priority: the bundled LiteLLM price table, the table fetched with *Settings → Model prices → Update price table* (saved to `~/.portico/model-pricing/`), your own override file `~/.portico/model_prices_and_context_window.json`, and custom prices set in the app.
+
+- **Unpriced** requests matched no price and are left out of totals. Click the badge, or open *Settings → Model prices*, to set a price (`$0` works for subscription plans).
+- **Estimated** requests were priced from a closely related model, for example the same model without a date suffix; hover the badge to see which one.
+- New prices and price-table updates apply to new requests only. Records already written keep their original cost.
+
+Estimates may still differ from your provider's billing, especially for cached or reasoning tokens. Total tokens = input + output; cache and reasoning tokens may already be included in those numbers.
 </details>
 
 **Debug logging:** set `PORTICO_DEBUG_RELAY=1` before launching Portico for verbose per-request relay logs. *Usage logs → Application logs* shows startup, MCP connection and upstream errors.
@@ -321,7 +327,7 @@ internal/
   mcpgateway/                        upstream pool, tool registry, aggregation
   configsync/                        encrypted WebDAV config sync
   shared/                            kernel types, storage, logging, background worker
-resources/model-pricing/             bundled pricing table and cost calculation
+resources/model-pricing/             bundled pricing table, model matching and cost calculation
 frontend/                            Vue 3 + TypeScript + Vite + Tailwind UI
 build/                               per-platform packaging configuration
 ```

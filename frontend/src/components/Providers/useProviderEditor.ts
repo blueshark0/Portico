@@ -2,13 +2,14 @@ import { reactive } from 'vue'
 import { providerTabs, type ProviderTab } from '../../constants/platforms'
 import type { ProviderRecord } from '../../services/providers'
 import type { ProviderID } from '../../services/routing'
+import { isWebUrl, normalizeWebUrl } from '../../utils/externalUrl'
 import { showToast } from '../../utils/toast'
 import type { TranslateFn } from '../../types/i18n'
 import { entryKey, type DirectoryEntry } from './directoryEntry'
 import { emptyProviderForm, formToProviderPatch, providerToForm } from './providerForm'
 import type { ProviderProfilesStore } from './useProviderProfiles'
 
-const emptyProviderErrors = () => ({ name: '', apiUrl: '', proxyUrl: '', apiKeys: '' })
+const emptyProviderErrors = () => ({ name: '', apiUrl: '', officialSite: '', proxyUrl: '', apiKeys: '' })
 
 const PROXY_PREFIXES = ['http://', 'https://', 'socks5://', 'socks5h://']
 
@@ -51,6 +52,7 @@ export const useProviderEditor = (t: TranslateFn, store: ProviderProfilesStore) 
     const name = form.name.trim()
     editorState.errors.name = ''
     editorState.errors.apiUrl = ''
+    editorState.errors.officialSite = ''
     editorState.errors.proxyUrl = ''
     editorState.errors.apiKeys = ''
 
@@ -75,6 +77,13 @@ export const useProviderEditor = (t: TranslateFn, store: ProviderProfilesStore) 
       if (!/^https?:/.test(parsed.protocol)) throw new Error('protocol')
     } catch {
       editorState.errors.apiUrl = t('providersPage.form.errors.invalidUrl')
+      ok = false
+    }
+
+    // 官网可选；按保存时的补全规则（缺协议补 https://）校验。
+    const officialSite = normalizeWebUrl(form.officialSite)
+    if (officialSite && !isWebUrl(officialSite)) {
+      editorState.errors.officialSite = t('providersPage.form.errors.invalidUrl')
       ok = false
     }
 
@@ -129,7 +138,9 @@ export const useProviderEditor = (t: TranslateFn, store: ProviderProfilesStore) 
       )
       if (ok) {
         editorState.open = false
-        showToast(t('providersPage.messages.savedWithKeys', { count: patch.apiKeys.length }))
+        showToast(t('providersPage.messages.savedWithKeys', { count: patch.apiKeys.length }), 'success', {
+          tag: t('common.toast.saved'),
+        })
       }
     } finally {
       editorState.saving = false

@@ -97,6 +97,45 @@ describe('provider identity in the editor', () => {
   })
 })
 
+describe('official site in the editor', () => {
+  const editAlpha = () => {
+    const { store, submitted } = fakeStore()
+    const editor = useProviderEditor(t, store)
+    editor.openEdit({ platform: 'claude', platformLabel: 'Claude Code', provider: clone(alpha) })
+    return { editor, submitted }
+  }
+
+  // 没写协议时按 https:// 补全后保存。
+  it('saves a scheme-less official site with https://', async () => {
+    const { editor, submitted } = editAlpha()
+    editor.editorState.form.officialSite = '  console.anthropic.com  '
+    await editor.submitEditor()
+
+    expect(editor.editorState.errors.officialSite).toBe('')
+    expect(submitted[0][0].officialSite).toBe('https://console.anthropic.com')
+  })
+
+  it('rejects an official site that is not an http(s) address', async () => {
+    for (const value of ['console anthropic.com', 'ftp://example.com', 'javascript:alert(1)']) {
+      const { editor, submitted } = editAlpha()
+      editor.editorState.form.officialSite = value
+      await editor.submitEditor()
+
+      expect(editor.editorState.errors.officialSite).toBe('providersPage.form.errors.invalidUrl')
+      expect(submitted).toHaveLength(0)
+    }
+  })
+
+  it('keeps an empty official site empty', async () => {
+    const { editor, submitted } = editAlpha()
+    editor.editorState.form.officialSite = '   '
+    await editor.submitEditor()
+
+    expect(editor.editorState.errors.officialSite).toBe('')
+    expect(submitted[0][0].officialSite).toBe('')
+  })
+})
+
 describe('app settings', () => {
   // 默认供应商属于路由配置、按标识修改；保存偏好不能再按名称反查并改写它。
   it('saves preferences without reading or writing route profiles', async () => {

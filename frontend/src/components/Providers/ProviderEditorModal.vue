@@ -15,7 +15,7 @@ const props = defineProps<{
     platform: string
     providerId: ProviderID
     form: ProviderForm
-    errors: { name: string; apiUrl: string; proxyUrl: string; apiKeys: string }
+    errors: { name: string; apiUrl: string; officialSite: string; proxyUrl: string; apiKeys: string }
     saving: boolean
   }
 }>()
@@ -43,6 +43,7 @@ const title = computed(() =>
         <BaseInput
           v-model="state.form.name"
           :placeholder="t('providersPage.editor.namePlaceholder')"
+          :aria-invalid="!!state.errors.name"
         />
         <p v-if="state.errors.name" class="cs-field-error">{{ state.errors.name }}</p>
       </div>
@@ -56,13 +57,27 @@ const title = computed(() =>
 
       <div class="pedit-field">
         <label class="cs-label">{{ t('providersPage.editor.apiUrl') }}</label>
-        <BaseInput v-model="state.form.apiUrl" class="cs-mono" placeholder="https://api.example.com" />
+        <BaseInput
+          v-model="state.form.apiUrl"
+          class="cs-mono"
+          placeholder="https://api.example.com"
+          :aria-invalid="!!state.errors.apiUrl"
+        />
         <p v-if="state.errors.apiUrl" class="cs-field-error">{{ state.errors.apiUrl }}</p>
       </div>
 
       <div class="pedit-field">
-        <label class="cs-label">{{ t('providersPage.editor.officialSite') }}</label>
-        <BaseInput v-model="state.form.officialSite" class="cs-mono" placeholder="https://" />
+        <div class="pedit-label-row">
+          <label class="cs-label">{{ t('providersPage.editor.officialSite') }}</label>
+          <span class="pedit-hint">{{ t('providersPage.editor.officialSiteHint') }}</span>
+        </div>
+        <BaseInput
+          v-model="state.form.officialSite"
+          class="cs-mono"
+          placeholder="https://"
+          :aria-invalid="!!state.errors.officialSite"
+        />
+        <p v-if="state.errors.officialSite" class="cs-field-error">{{ state.errors.officialSite }}</p>
       </div>
 
       <ProviderAPIKeysEditor
@@ -91,5 +106,27 @@ const title = computed(() =>
 
 .pedit-field :deep(.cs-input) {
   font-family: var(--cs-font-mono);
+}
+
+.pedit-field :deep(.cs-input[aria-invalid='true']) {
+  border-color: var(--cs-danger);
+}
+
+.pedit-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+}
+
+.pedit-label-row .cs-label {
+  margin: 0;
+}
+
+.pedit-hint {
+  font-size: 10px;
+  color: var(--cs-text-secondary);
+  text-align: right;
 }
 </style>

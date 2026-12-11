@@ -393,7 +393,14 @@
     "save": "Save",
     "saving": "Saving…",
     "deleting": "Deleting…",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "toast": {
+      "success": "Success",
+      "error": "Failed",
+      "applied": "Applied",
+      "saved": "Saved"
+    },
+    "openLinkFailed": "Couldn't open the link"
   },
   "shell": {
     "nav": {
@@ -430,11 +437,6 @@
   "dashboard": {
     "title": "Dashboard",
     "subtitle": "Your AI coding environment, all set.",
-    "quickSwitch": {
-      "label": "Quick-switch the current CLI provider",
-      "hint": "Pick a client, search a profile, press Enter to apply",
-      "open": "Open switch panel"
-    },
     "clients": {
       "title": "Your coding clients",
       "subtitle": "Each client manages its own configuration independently.",
@@ -596,7 +598,9 @@
       "apiKey": "API Key · local plaintext",
       "manageMapping": "Manage schemes",
       "copy": "Copy",
-      "privacyNote": "Local plaintext view shows the API key currently in use."
+      "privacyNote": "Local plaintext view shows the API key currently in use.",
+      "officialSite": "Official site",
+      "openOfficialSite": "Open {host} in your browser"
     },
     "keys": {
       "count": "{count} keys",
@@ -668,7 +672,8 @@
       "apiUrl": "API Base URL",
       "officialSite": "Official site (optional)",
       "apiKey": "API Keys",
-      "save": "Save"
+      "save": "Save",
+      "officialSiteHint": "https:// is added if you leave out the scheme"
     },
     "advanced": {
       "title": "Advanced",
@@ -1280,6 +1285,105 @@
       "passphraseHint": "Uses the saved passphrase by default; enter a different one if the cloud snapshot was encrypted with it.",
       "confirm": "Restore",
       "restoring": "Restoring…"
+    }
+  },
+  "modelPricing": {
+    "badge": {
+      "none": "Unpriced",
+      "estimated": "Estimated",
+      "custom": "Custom",
+      "noneTitle": "No price when recorded; not counted in totals · Click to set a price",
+      "noneHasPriceTitle": "No price when recorded; not counted in totals. This model now has a price that applies to new requests",
+      "estimatedTitle": "Estimated from {key} · Click to set a price",
+      "customTitle": "Priced with your custom price · Click to edit"
+    },
+    "dialog": {
+      "title": "Set model price",
+      "subtitle": "Prices are in USD per million tokens. Saving only affects new requests; existing records keep the price they were recorded with.",
+      "model": "Model",
+      "modelPlaceholder": "e.g. kimi-for-coding",
+      "reference": "Start from a listed model (optional)",
+      "referenceHint": "Only copies the numbers",
+      "referencePlaceholder": "Search the price table, e.g. minimax/MiniMax-M2.7",
+      "referenceEmpty": "No matching models",
+      "referencePrice": "Input ${input} · Output ${output}",
+      "input": "Input",
+      "output": "Output",
+      "cacheRead": "Cache read",
+      "cacheWrite": "Cache write",
+      "unit": "/ 1M tokens",
+      "inputPlaceholder": "e.g. 0.30",
+      "outputPlaceholder": "e.g. 1.20",
+      "derivedPlaceholder": "Input × {factor}",
+      "derivedValue": "Input × {factor} ({value})",
+      "zero": "Set to $0 (plan)",
+      "zeroHint": "Models covered by a subscription can count as $0 so logs stop showing \"Unpriced\".",
+      "derivedHint": "Leave cache prices empty to derive them from the input price (read × 0.1, write × 1.25); 0 means free.",
+      "save": "Save price",
+      "delete": "Delete custom price",
+      "confirmDelete": "Confirm delete"
+    },
+    "errors": {
+      "modelRequired": "Enter a model name",
+      "required": "Enter a price",
+      "invalid": "Enter a number between 0 and 10000"
+    },
+    "toast": {
+      "saved": "The price for \"{model}\" applies to new requests",
+      "deleted": "Deleted the custom price for \"{model}\"",
+      "saveFailed": "Couldn't save the price",
+      "deleteFailed": "Couldn't delete the price",
+      "loadFailed": "Couldn't load pricing",
+      "refreshed": "Price table updated: {count} entries"
+    },
+    "refreshErrors": {
+      "in_progress": "The price table is already updating",
+      "network": "Couldn't reach the download source. Check your network or proxy settings",
+      "timeout": "The download timed out. Check your network or proxy settings",
+      "http_status": "The download source returned an error ({detail})",
+      "too_large": "The downloaded price table was too large and was discarded",
+      "invalid": "The download isn't a valid price table",
+      "proxy": "Invalid proxy setting: {detail}",
+      "write_failed": "Couldn't save the price table: {detail}",
+      "unknown": "Couldn't update the price table"
+    },
+    "section": {
+      "title": "Model prices",
+      "subtitle": "Price tables, custom prices and unpriced models. Price changes only affect new requests; existing records keep the price they were recorded with.",
+      "table": "Price table",
+      "builtin": "Built-in price table · ships with the app · {count} entries",
+      "downloaded": "LiteLLM community price table · from {source} · updated {time} · {count} entries",
+      "stale": "Stale",
+      "staleInfo": "The built-in table changed in an app update, so the downloaded table is disabled; using the built-in table · {count} entries",
+      "override": "{count} entries in your override file take precedence over the price table",
+      "refresh": "Update price table",
+      "refreshing": "Updating…",
+      "refreshAgain": "Update again",
+      "customTitle": "Custom prices",
+      "add": "＋ Add custom price",
+      "customEmpty": "No custom prices yet",
+      "customPrices": "Input ${input} · Output ${output} · Cache read {cacheRead} · Cache write {cacheWrite}",
+      "derived": "input × {factor}",
+      "zeroPlan": "Plan · $0",
+      "updatedAt": "Updated {time}",
+      "edit": "Edit",
+      "delete": "Delete",
+      "confirmDelete": "Delete?",
+      "attentionTitle": "Unpriced or estimated models in the last 30 days",
+      "attentionHint": "Sorted by request count",
+      "attentionEmpty": "No unpriced or estimated requests in the last 30 days",
+      "requests": "{count} requests · last {time}",
+      "estimatedFrom": "Priced as {key}",
+      "hasPrice": "Price set · applies to new requests",
+      "setPrice": "Set price"
+    },
+    "overview": {
+      "unpriced": "{count} unpriced requests not counted",
+      "setPrice": "Set price"
+    },
+    "session": {
+      "unpriced": "Unpriced",
+      "unpricedTitle": "{count} unpriced requests are not counted in the total"
     }
   }
 }

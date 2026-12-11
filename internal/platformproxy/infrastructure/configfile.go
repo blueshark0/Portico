@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"portico/internal/shared/storage"
 )
 
 func readConfigFile(path string, missingContent []byte) (data []byte, existed bool, err error) {
@@ -25,7 +27,7 @@ func writeConfigFileIfChanged(path string, before, after []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return atomicWriteFile(path, after, 0o600)
+	return storage.AtomicWriteFile(path, after, 0o600)
 }
 
 func removeConfigFile(path string) error {

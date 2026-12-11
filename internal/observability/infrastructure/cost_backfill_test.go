@@ -28,7 +28,7 @@ func TestCostBackfillBatchesResumeAndPreserveExistingCosts(t *testing.T) {
 		WHEN NEW.id>501 BEGIN SELECT RAISE(ABORT,'simulated interruption'); END;`); err != nil {
 		t.Fatal(err)
 	}
-	pricing := newRangeTestQueriesWithPricing(t).pricing
+	pricing := newTestPricing(t)
 	if err := backfillRequestLogCosts(db, pricing); err == nil {
 		t.Fatal("expected second batch interruption")
 	}
@@ -94,7 +94,7 @@ func TestEnsureRequestLogTableLeavesCostBackfillToMaintenance(t *testing.T) {
 	if err := db.QueryRow("SELECT COUNT(*) FROM request_log WHERE total_cost IS NULL").Scan(&pending); err != nil || pending != 1 {
 		t.Fatalf("EnsureRequestLogTableWithDB must not backfill: pending=%d err=%v", pending, err)
 	}
-	if err := RunRequestLogCostMaintenance(); err != nil {
+	if err := RunRequestLogCostMaintenance(newTestPricing(t)); err != nil {
 		t.Fatalf("RunRequestLogCostMaintenance: %v", err)
 	}
 	if err := db.QueryRow("SELECT COUNT(*) FROM request_log WHERE total_cost IS NULL").Scan(&pending); err != nil || pending != 0 {

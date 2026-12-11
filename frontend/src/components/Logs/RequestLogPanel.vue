@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { providerTabs } from '../../constants/platforms'
 import type { LogCostTier, RequestLog } from '../../services/logs'
+import { fetchCustomPrices, findCustomPrice, type CustomPrice } from '../../services/pricing'
+import ModelPriceDialog from '../Pricing/ModelPriceDialog.vue'
 import RequestLogSummary from './RequestLogSummary.vue'
 import RequestLogTable from './RequestLogTable.vue'
+import { pricingBadgeKind } from './pricingBadge'
 import { useLogsDashboard } from './useLogsDashboard'
 
 const { t } = useI18n()
@@ -54,6 +57,30 @@ const costTierOptions = computed<Array<{ value: LogCostTier; label: string }>>((
 
 const pageStart = computed(() => totalLogs.value === 0 ? 0 : (page.value - 1) * pageSize.value + 1)
 const pageEnd = computed(() => totalLogs.value === 0 ? 0 : Math.min(totalLogs.value, pageStart.value + pagedLogs.value.length - 1))
+
+// 计价标记点开「设置模型价格」。价格只影响之后的新请求，已加载的日志不需要刷新。
+const customPrices = ref<CustomPrice[]>([])
+const customPriceModels = computed(() => new Set(customPrices.value.map((price) => price.model.trim().toLowerCase())))
+const loadCustomPrices = async () => {
+  try {
+    customPrices.value = await fetchCustomPrices()
+  } catch (error) {
+    console.error(error)
+  }
+}
+onMounted(() => void loadCustomPrices())
+
+const priceDialog = reactive({ open: false, model: '', status: '', price: null as CustomPrice | null })
+const openPriceDialog = (log: RequestLog) => {
+  priceDialog.model = log.model
+  priceDialog.status = pricingBadgeKind(log) ?? ''
+  priceDialog.price = findCustomPrice(customPrices.value, log.model) ?? null
+  priceDialog.open = true
+}
+const onPriceChanged = () => {
+  priceDialog.open = false
+  void loadCustomPrices()
+}
 
 const traceSession = (log: RequestLog) => {
   if (!log.session_id) return
@@ -128,7 +155,13 @@ const traceSession = (log: RequestLog) => {
 
       <RequestLogSummary :stats="summaryStats" :loading="loading" />
 
-      <RequestLogTable :logs="pagedLogs" :loading="loading" @trace="traceSession" />
+      <RequestLogTable
+        :logs="pagedLogs"
+        :loading="loading"
+        :custom-price-models="customPriceModels"
+        @trace="traceSession"
+        @set-price="openPriceDialog"
+      />
       <div v-if="pagedLogs.length === 0" class="cs-empty logs-request-empty" role="status">
         {{ loading ? t('logsPage.loading') : t('logsPage.empty') }}
       </div>
@@ -146,6 +179,15 @@ const traceSession = (log: RequestLog) => {
         </div>
       </div>
     </section>
+    <ModelPriceDialog
+      :open="priceDialog.open"
+      :model="priceDialog.model"
+      :status="priceDialog.status"
+      :price="priceDialog.price"
+      @close="priceDialog.open = false"
+      @saved="onPriceChanged"
+      @deleted="onPriceChanged"
+    />
   </div>
 </template>
 

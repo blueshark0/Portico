@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown } from 'lucide-vue-next'
+import { ChevronDown, ExternalLink } from 'lucide-vue-next'
 import type { DirectoryEntry } from './useProviderDirectory'
 import ProviderAPIKeyMenu from './ProviderAPIKeyMenu.vue'
 import { activeProviderAPIKey, providerAPIKeys } from './providerAPIKeys'
 import { activeSchemeOf, schemesOf } from '../../utils/modelMapping'
 import { getErrorMessage } from '../../utils/errors'
+import { normalizeWebUrl, parseWebUrl } from '../../utils/externalUrl'
+import { openExternal } from '../../utils/openExternal'
 import { showToast } from '../../utils/toast'
 
 const props = withDefaults(
@@ -58,6 +60,25 @@ const selectMapping = (event: Event) => {
   emit('select-mapping', name)
 }
 
+// 官网只显示主机部分，悬停看完整地址。不合法的旧值照样展示，点击时由 openExternal 再校验并提示。
+const officialSite = computed(() => {
+  const raw = props.entry.provider.officialSite?.trim() ?? ''
+  if (!raw) return null
+  const href = normalizeWebUrl(raw)
+  const url = parseWebUrl(href)
+  return { href: url?.href ?? href, host: url?.host ?? raw }
+})
+
+const openOfficialSite = async () => {
+  if (!officialSite.value) return
+  try {
+    await openExternal(officialSite.value.href)
+  } catch (error) {
+    console.error(error)
+    showToast(t('common.openLinkFailed'), 'error')
+  }
+}
+
 const copyApiKey = async (value: string) => {
   try {
     await navigator.clipboard.writeText(value)
@@ -78,6 +99,20 @@ const copyApiKey = async (value: string) => {
 
     <p class="prov-detail-label">{{ t('providersPage.detail.baseUrl') }}</p>
     <p class="prov-detail-value cs-mono">{{ entry.provider.apiUrl }}</p>
+
+    <template v-if="officialSite">
+      <p class="prov-detail-label">{{ t('providersPage.detail.officialSite') }}</p>
+      <button
+        type="button"
+        class="prov-detail-link"
+        :title="officialSite.href"
+        :aria-label="t('providersPage.detail.openOfficialSite', { host: officialSite.host })"
+        @click="openOfficialSite"
+      >
+        <span class="cs-mono">{{ officialSite.host }}</span>
+        <ExternalLink :size="12" :stroke-width="2" aria-hidden="true" />
+      </button>
+    </template>
 
     <hr class="cs-divider" />
 
@@ -190,6 +225,36 @@ const copyApiKey = async (value: string) => {
   color: var(--cs-text);
   word-break: break-all;
   user-select: text;
+}
+
+.prov-detail-link {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cs-brand);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.prov-detail-link span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prov-detail-link:hover span {
+  text-decoration: underline;
+}
+
+.prov-detail-link svg {
+  flex-shrink: 0;
 }
 
 .prov-detail-heading {

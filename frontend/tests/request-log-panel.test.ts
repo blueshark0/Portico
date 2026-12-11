@@ -17,6 +17,13 @@ vi.mock('../src/components/Logs/useLogsDashboard', () => ({
   useLogsDashboard: mocks.useLogsDashboard,
 }))
 
+// 面板挂载时加载自定义价格（用于计价标记的提示）；测试里不走真实 binding。
+const pricing = vi.hoisted(() => ({ fetchCustomPrices: vi.fn() }))
+vi.mock('../src/services/pricing', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/services/pricing')>()),
+  fetchCustomPrices: pricing.fetchCustomPrices,
+}))
+
 const localTimestamp = (day: number, hour = 18) => new Date(2026, 10, day, hour, 38, 32).toISOString()
 
 const makeLog = (overrides: Partial<RequestLog> = {}): RequestLog => ({
@@ -37,14 +44,10 @@ const makeLog = (overrides: Partial<RequestLog> = {}): RequestLog => ({
   duration_sec: 8.37,
   ttft_sec: 0.82,
   created_at: localTimestamp(19),
-  input_cost: 0.01,
-  output_cost: 0.008,
-  cache_create_cost: 0.0002,
-  cache_read_cost: 0.0001,
-  ephemeral_5m_cost: 0,
-  ephemeral_1h_cost: 0,
   total_cost: 0.0184,
   has_pricing: true,
+  pricing_kind: 'exact',
+  pricing_key: 'claude-sonnet-4-5',
   cost_tier: 'low',
   ...overrides,
 })
@@ -100,6 +103,7 @@ const mountPanel = async () => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  pricing.fetchCustomPrices.mockResolvedValue([])
   dashboard.filters.platform = ''
   dashboard.filters.providerId = ''
   dashboard.providerOptions.value = []
@@ -245,5 +249,57 @@ describe('request log row metrics and actions', () => {
       session: 'session-1',
       request: '1',
     })
+  })
+})
+
+describe('pricing badges', () => {
+  const unpriced = { has_pricing: false, total_cost: 0, cost_tier: '', pricing_kind: 'none', pricing_key: '' }
+
+  it('flags estimated, custom and unpriced costs without breaking the seven cells', async () => {
+    pagedLogs.value = [
+      makeLog({ id: 1 }),
+      makeLog({ id: 2, model: 'claude-sonnet-4-5-20251001', pricing_kind: 'estimated', pricing_key: 'claude-sonnet-4-5' }),
+      makeLog({ id: 3, model: 'glm-5.1', pricing_kind: 'custom', pricing_key: 'glm-5.1' }),
+      makeLog({ id: 4, model: 'kimi-for-coding', ...unpriced }),
+      // 没有 token 的失败请求没有费用，不显示标记。
+      makeLog({ id: 5, model: 'kimi-for-coding', ...unpriced, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_create_tokens: 0, http_code: 500 }),
+      // 加列之前的旧记录：已定价但没有计价来源，不显示标记。
+      makeLog({ id: 6, pricing_kind: '', pricing_key: '' }),
+    ]
+    const { wrapper } = await mountPanel()
+    const rows = wrapper.findAll('.logs-request-row--data')
+    const badges = rows.map((row) => row.find('.logs-pricing-badge'))
+
+    expect(rows.every((row) => row.element.children.length === 7)).toBe(true)
+    expect(badges[0].exists()).toBe(false)
+    expect(badges[1].text()).toBe('Estimated')
+    expect(badges[1].attributes('title')).toContain('claude-sonnet-4-5')
+    expect(badges[2].text()).toBe('Custom')
+    expect(badges[3].text()).toBe('Unpriced')
+    expect(badges[3].classes()).toContain('logs-pricing-badge--none')
+    expect(rows[3].find('.logs-cell-cost').text()).toBe('—')
+    expect(badges[4].exists()).toBe(false)
+    expect(badges[5].exists()).toBe(false)
+  })
+
+  it('tells that a model priced later keeps old records unpriced', async () => {
+    pricing.fetchCustomPrices.mockResolvedValue([
+      { model: 'Kimi-For-Coding', input_per_mtok: 0, output_per_mtok: 0, cache_read_per_mtok: 0, cache_write_per_mtok: 0, updated_at: '' },
+    ])
+    pagedLogs.value = [makeLog({ model: 'kimi-for-coding', ...unpriced })]
+    const { wrapper } = await mountPanel()
+    await flushPromises()
+    expect(wrapper.find('.logs-pricing-badge').attributes('title')).toBe(en.modelPricing.badge.noneHasPriceTitle)
+  })
+
+  it('opens the price dialog for the clicked model', async () => {
+    pagedLogs.value = [makeLog({ model: 'kimi-for-coding', ...unpriced })]
+    const { wrapper } = await mountPanel()
+    await wrapper.find('.logs-pricing-badge').trigger('click')
+    await flushPromises()
+    const input = document.body.querySelector<HTMLInputElement>('#mpd-model')
+    expect(input?.value).toBe('kimi-for-coding')
+    expect(input?.readOnly).toBe(true)
+    wrapper.unmount()
   })
 })

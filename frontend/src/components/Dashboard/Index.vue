@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { Sparkles, Command, ChevronDown, ChevronRight } from 'lucide-vue-next'
+import { ChevronDown, ChevronRight } from 'lucide-vue-next'
 import MappingSchemeSwitchModal from '../ModelMapping/SwitchModal.vue'
 import ProviderAPIKeyMenu from '../Providers/ProviderAPIKeyMenu.vue'
 import { useDashboard, type DashboardClient } from './useDashboard'
@@ -71,7 +71,7 @@ const switchAPIKey = async (client: DashboardClient, keyID: string) => {
     if (!selected) return
     const label = selected.note?.trim() ||
       t('providersPage.keys.tail', { tail: selected.value.trim().slice(-4) })
-    showToast(t('providersPage.messages.keyApplied', { name: label }))
+    showToast(t('providersPage.messages.keyApplied', { name: label }), 'success', { tag: t('common.toast.applied') })
   } catch (error) {
     showToast(getErrorMessage(error, t('providersPage.messages.keyApplyFailed')), 'error')
   }
@@ -94,19 +94,6 @@ const copyEndpoint = async () => {
         <p class="cs-page-sub">{{ t('dashboard.subtitle') }}</p>
       </div>
     </div>
-
-    <button type="button" class="dash-quick" @click="openQuickSwitch()">
-      <span class="dash-quick-label">
-        <Sparkles :size="14" :stroke-width="2" class="dash-quick-sparkle" />
-        {{ t('dashboard.quickSwitch.label') }}
-      </span>
-      <span class="dash-quick-kbd">
-        <Command :size="12" :stroke-width="2" />
-        <span>K</span>
-      </span>
-      <span class="dash-quick-hint">{{ t('dashboard.quickSwitch.hint') }}</span>
-      <span class="cs-btn dash-quick-btn">{{ t('dashboard.quickSwitch.open') }}</span>
-    </button>
 
     <section>
       <h2 class="cs-section-title">{{ t('dashboard.clients.title') }}</h2>
@@ -247,57 +234,6 @@ const copyEndpoint = async () => {
 </template>
 
 <style scoped>
-.dash-quick {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-height: 49px;
-  padding: 6px 6px 6px 16px;
-  background: var(--cs-surface);
-  border: 1px solid var(--cs-border);
-  border-radius: 11px;
-  cursor: pointer;
-  font-family: inherit;
-  text-align: left;
-  transition: border-color 0.15s ease;
-}
-
-.dash-quick:hover {
-  border-color: var(--cs-brand-tint-border);
-}
-
-.dash-quick-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--cs-text);
-}
-
-.dash-quick-sparkle {
-  color: var(--cs-brand);
-}
-
-.dash-quick-kbd {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--cs-text-secondary);
-}
-
-.dash-quick-hint {
-  font-size: 11px;
-  color: var(--cs-text-secondary);
-}
-
-.dash-quick-btn {
-  margin-left: auto;
-  pointer-events: none;
-}
-
 .dash-clients {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
