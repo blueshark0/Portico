@@ -242,7 +242,7 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
         httpStatus: filters.httpStatus,
       })
 
-      const header = 'id,created_at,platform,provider,model,session_id,http_code,ttft_sec,duration_sec,input_tokens,output_tokens,cache_create_tokens,cache_read_tokens,reasoning_tokens,total_cost'
+      const header = 'id,created_at,platform,provider,model,session_id,http_code,ttft_sec,duration_sec,input_tokens,output_tokens,cache_create_tokens,cache_read_tokens,reasoning_tokens,total_cost,has_pricing,pricing_kind,pricing_key'
       const lines = all.map((log) =>
         [
           log.id,
@@ -260,6 +260,9 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
           log.cache_read_tokens,
           log.reasoning_tokens,
           log.total_cost,
+          log.has_pricing ? 1 : 0,
+          log.pricing_kind,
+          log.pricing_key,
         ]
           .map(csvEscape)
           .join(','),

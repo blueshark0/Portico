@@ -101,6 +101,30 @@ describe('request-log CSV export', () => {
   })
 })
 
+describe('request-log CSV pricing columns', () => {
+  // 费用随行冻结：导出带上写入时的计价状态与来源，便于核对未定价 / 估算的请求。
+  it('appends has_pricing, pricing_kind and pricing_key', async () => {
+    let blob: Blob | undefined
+    vi.stubGlobal('URL', Object.assign(URL, {
+      createObjectURL: vi.fn((value: Blob) => { blob = value; return 'blob:export' }),
+      revokeObjectURL: vi.fn(),
+    }))
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const { state } = harness()
+    await flushPromises()
+    api.exportLogs.mockResolvedValueOnce([
+      { id: 7, created_at: '2026-11-06 10:00:00', platform: 'claude', provider: 'Kimi', model: 'kimi-for-coding', session_id: 's', http_code: 200, ttft_sec: 0, duration_sec: 1, input_tokens: 10, output_tokens: 2, cache_create_tokens: 0, cache_read_tokens: 0, reasoning_tokens: 0, total_cost: 0, has_pricing: false, pricing_kind: 'none', pricing_key: '' },
+      { id: 8, created_at: '2026-11-06 10:01:00', platform: 'claude', provider: 'Kimi', model: 'claude-sonnet-4-5-20251001', session_id: 's', http_code: 200, ttft_sec: 0.5, duration_sec: 2, input_tokens: 10, output_tokens: 2, cache_create_tokens: 0, cache_read_tokens: 0, reasoning_tokens: 0, total_cost: 0.0001, has_pricing: true, pricing_kind: 'estimated', pricing_key: 'claude-sonnet-4-5' },
+    ])
+    await state.exportCsv()
+    const [header, unpriced, estimated] = (await blob!.text()).split('\n')
+    expect(header.endsWith(',total_cost,has_pricing,pricing_kind,pricing_key')).toBe(true)
+    expect(unpriced.endsWith(',0,0,none,')).toBe(true)
+    expect(estimated.endsWith(',0.0001,1,estimated,claude-sonnet-4-5')).toBe(true)
+    vi.unstubAllGlobals()
+  })
+})
+
 describe('request-log provider filter', () => {
   it('filters by provider id and clears a selection whose provider is gone', async () => {
     api.providers.mockResolvedValue([{ provider_id: 'p-1', platform: 'claude', name: 'Alpha', removed: false }])

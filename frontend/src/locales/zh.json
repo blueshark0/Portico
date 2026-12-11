@@ -1286,5 +1286,104 @@
       "confirm": "确认恢复",
       "restoring": "恢复中…"
     }
+  },
+  "modelPricing": {
+    "badge": {
+      "none": "未定价",
+      "estimated": "估算",
+      "custom": "自定义",
+      "noneTitle": "写入时未定价，未计入金额 · 点击设置价格",
+      "noneHasPriceTitle": "写入时未定价，未计入金额；该模型已设置价格，对之后的新请求生效",
+      "estimatedTitle": "按 {key} 的价格估算 · 点击设置价格",
+      "customTitle": "按自定义价格计算 · 点击编辑"
+    },
+    "dialog": {
+      "title": "设置模型价格",
+      "subtitle": "按每百万 token 的美元价格计费。保存后只影响之后的新请求，已有记录保持写入时的价格。",
+      "model": "模型",
+      "modelPlaceholder": "例如 kimi-for-coding",
+      "reference": "参照已有模型（可选）",
+      "referenceHint": "只预填数值，不建立关联",
+      "referencePlaceholder": "搜索价格表中的模型，例如 minimax/MiniMax-M2.7",
+      "referenceEmpty": "没有找到匹配的模型",
+      "referencePrice": "输入 ${input} · 输出 ${output}",
+      "input": "输入",
+      "output": "输出",
+      "cacheRead": "缓存读取",
+      "cacheWrite": "缓存写入",
+      "unit": "/ 百万 token",
+      "inputPlaceholder": "例如 0.30",
+      "outputPlaceholder": "例如 1.20",
+      "derivedPlaceholder": "按输入 × {factor}",
+      "derivedValue": "按输入 × {factor}（{value}）",
+      "zero": "设为 $0（套餐内）",
+      "zeroHint": "订阅套餐内的模型可计为 $0，日志不再显示「未定价」。",
+      "derivedHint": "缓存价留空时按输入价推算：读取 × 0.1，写入 × 1.25；填 0 则按 0 计。",
+      "save": "保存价格",
+      "delete": "删除自定义价格",
+      "confirmDelete": "确认删除"
+    },
+    "errors": {
+      "modelRequired": "请填写模型名",
+      "required": "请填写价格",
+      "invalid": "请输入 0 到 10000 之间的数字"
+    },
+    "toast": {
+      "saved": "「{model}」的价格对之后的新请求生效",
+      "deleted": "已删除「{model}」的自定义价格",
+      "saveFailed": "保存价格失败",
+      "deleteFailed": "删除价格失败",
+      "loadFailed": "加载价格信息失败",
+      "refreshed": "价格表已更新，共 {count} 条"
+    },
+    "refreshErrors": {
+      "in_progress": "正在更新价格表，请稍候",
+      "network": "无法连接下载源，请检查网络或代理设置",
+      "timeout": "下载超时，请检查网络或代理设置",
+      "http_status": "下载源返回错误（{detail}）",
+      "too_large": "下载的价格表过大，已放弃",
+      "invalid": "下载的内容不是有效的价格表",
+      "proxy": "代理设置无效：{detail}",
+      "write_failed": "保存价格表失败：{detail}",
+      "unknown": "更新价格表失败"
+    },
+    "section": {
+      "title": "模型价格",
+      "subtitle": "价格表、自定义价格与未定价模型。价格变化只影响之后的新请求，已有记录保持写入时的价格。",
+      "table": "价格表",
+      "builtin": "内置价格表 · 随应用版本发布 · {count} 条",
+      "downloaded": "LiteLLM 社区价格表 · 来源 {source} · 更新于 {time} · {count} 条",
+      "stale": "已过期",
+      "staleInfo": "应用升级后内置价格表已更新，之前下载的价格表已停用；当前使用内置表 · {count} 条",
+      "override": "覆盖文件中的 {count} 个条目优先于价格表生效",
+      "refresh": "更新价格表",
+      "refreshing": "更新中…",
+      "refreshAgain": "重新更新",
+      "customTitle": "自定义价格",
+      "add": "＋ 添加自定义价格",
+      "customEmpty": "还没有自定义价格",
+      "customPrices": "输入 ${input} · 输出 ${output} · 缓存读 {cacheRead} · 缓存写 {cacheWrite}",
+      "derived": "按输入 × {factor}",
+      "zeroPlan": "套餐内 · $0",
+      "updatedAt": "更新于 {time}",
+      "edit": "编辑",
+      "delete": "删除",
+      "confirmDelete": "确认删除？",
+      "attentionTitle": "近 30 天未定价或估算的模型",
+      "attentionHint": "按请求次数排序",
+      "attentionEmpty": "近 30 天没有未定价或估算的请求",
+      "requests": "{count} 次请求 · 最近 {time}",
+      "estimatedFrom": "按 {key} 计价",
+      "hasPrice": "已设价 · 对新请求生效",
+      "setPrice": "设置价格"
+    },
+    "overview": {
+      "unpriced": "{count} 次请求未定价，未计入",
+      "setPrice": "设置价格"
+    },
+    "session": {
+      "unpriced": "未定价",
+      "unpricedTitle": "{count} 次请求未定价，未计入金额"
+    }
   }
 }

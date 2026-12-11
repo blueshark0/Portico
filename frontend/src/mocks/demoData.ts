@@ -53,14 +53,11 @@ export type MockRequestLog = {
   duration_sec: number
   ttft_sec: number
   created_at: string
-  input_cost: number
-  output_cost: number
-  cache_create_cost: number
-  cache_read_cost: number
-  ephemeral_5m_cost: number
-  ephemeral_1h_cost: number
+  // 费用在写入时冻结：pricing_kind 为 exact / estimated / custom / none。
   total_cost: number
   has_pricing: boolean
+  pricing_kind: string
+  pricing_key: string
   cost_tier: string
 }
 
@@ -369,14 +366,10 @@ const buildLogs = (): MockRequestLog[] => {
         duration_sec: Number(duration.toFixed(1)),
         ttft_sec: failed ? 0 : Number((0.3 + rng() * 2.4).toFixed(2)),
         created_at: utcString(at),
-        input_cost: Number(inputCost.toFixed(6)),
-        output_cost: Number(outputCost.toFixed(6)),
-        cache_create_cost: 0,
-        cache_read_cost: Number(cacheCost.toFixed(6)),
-        ephemeral_5m_cost: 0,
-        ephemeral_1h_cost: 0,
         total_cost: Number(total.toFixed(6)),
         has_pricing: true,
+        pricing_kind: 'exact',
+        pricing_key: s.model,
         cost_tier: total < 0.05 ? 'low' : total < 0.4 ? 'medium' : 'high',
       })
     }
@@ -397,6 +390,42 @@ const buildLogs = (): MockRequestLog[] => {
     datedAlias.response_model = datedAlias.platform === 'claude'
       ? `${datedAlias.model}-20250929`
       : `${datedAlias.model}-2025-08-07`
+  }
+  // 计价演示（今天、Claude Code）：未定价的 kimi-for-coding、按基础条目估算的带日期模型、
+  // 自定义价的 glm-5.1。费用写入时冻结，pricing_kind 记录计价来源。
+  const claudeSession = sessions.find((item) => item.platform === 'claude')
+  if (claudeSession) {
+    const demoLog = (minutesAgo: number, model: string, extra: Partial<MockRequestLog>): MockRequestLog => ({
+      id: id++,
+      platform: 'claude',
+      model,
+      response_model: model,
+      provider: mockProviderView('claude', claudeSession.providerId).provider_name,
+      provider_id: claudeSession.providerId,
+      session_id: claudeSession.id,
+      http_code: 200,
+      input_tokens: 18_400,
+      output_tokens: 2_360,
+      cache_create_tokens: 0,
+      cache_read_tokens: 9_100,
+      reasoning_tokens: 0,
+      is_stream: true,
+      is_fast: false,
+      duration_sec: 6.4,
+      ttft_sec: 0.71,
+      created_at: utcString(new Date(now.getTime() - minutesAgo * 60 * 1000)),
+      total_cost: 0,
+      has_pricing: true,
+      pricing_kind: 'exact',
+      pricing_key: model,
+      cost_tier: 'low',
+      ...extra,
+    })
+    logs.push(
+      demoLog(4, 'kimi-for-coding', { has_pricing: false, pricing_kind: 'none', pricing_key: '', cost_tier: '' }),
+      demoLog(9, 'claude-sonnet-4-5-20251001', { total_cost: 0.0927, pricing_kind: 'estimated', pricing_key: 'claude-sonnet-4-5', cost_tier: 'medium' }),
+      demoLog(15, 'glm-5.1', { total_cost: 0.0381, pricing_kind: 'custom', pricing_key: 'glm-5.1' }),
+    )
   }
   return logs.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
 }
@@ -439,6 +468,8 @@ export const mockSessions = (platform: string) => {
       input_tokens: logs.reduce((s, l) => s + l.input_tokens, 0),
       output_tokens: logs.reduce((s, l) => s + l.output_tokens, 0),
       total_cost: Number(logs.reduce((s, l) => s + l.total_cost, 0).toFixed(6)),
+      priced_requests: logs.filter((l) => l.has_pricing).length,
+      unpriced_requests: logs.filter((l) => !l.has_pricing && l.input_tokens + l.output_tokens > 0).length,
       models: [...new Set(logs.map((l) => l.model))],
       title: platform === 'claude' ? mockClaudeSessionMetadata[sessionId]?.title ?? '' : '',
       project_name: platform === 'claude' ? mockClaudeSessionMetadata[sessionId]?.project_name ?? '' : '',
@@ -446,6 +477,30 @@ export const mockSessions = (platform: string) => {
     }))
     .sort((a, b) => (a.last_success_at < b.last_success_at ? 1 : -1))
 }
+
+// 计价演示数据：自定义价格、已下载的价格表与可参照的价格表条目（价格均为示例）。
+export const mockCustomPrices: Array<{
+  model: string
+  input_per_mtok: number
+  output_per_mtok: number
+  cache_read_per_mtok: number | null
+  cache_write_per_mtok: number | null
+  updated_at: string
+}> = [
+  { model: 'glm-5.1', input_per_mtok: 1.4, output_per_mtok: 4.4, cache_read_per_mtok: 0.26, cache_write_per_mtok: null, updated_at: utcString(new Date(now.getTime() - 3 * dayMs)) },
+]
+
+export const mockPricingTable: { downloaded: null | { entries: number; fetched_at: string; source_url: string; stale: boolean } } = {
+  downloaded: null,
+}
+
+export const mockPricingCandidates = [
+  { key: 'minimax/MiniMax-M2.7', provider: 'minimax', input_per_mtok: 0.3, output_per_mtok: 1.2, cache_read_per_mtok: 0.03, cache_write_per_mtok: 0.375 },
+  { key: 'openrouter/minimax/minimax-m2.7', provider: 'openrouter', input_per_mtok: 0.3, output_per_mtok: 1.2, cache_read_per_mtok: 0.03, cache_write_per_mtok: 0.375 },
+  { key: 'moonshot/kimi-k2.7-code', provider: 'moonshot', input_per_mtok: 0.95, output_per_mtok: 4, cache_read_per_mtok: 0.16, cache_write_per_mtok: 1.1875 },
+  { key: 'zai/glm-5.1', provider: 'zai', input_per_mtok: 1.4, output_per_mtok: 4.4, cache_read_per_mtok: 0.26, cache_write_per_mtok: 1.75 },
+  { key: 'claude-sonnet-4-5', provider: 'anthropic', input_per_mtok: 3, output_per_mtok: 15, cache_read_per_mtok: 0.3, cache_write_per_mtok: 3.75 },
+]
 
 export const mockMcpServers: MockMcpServer[] = [
   {

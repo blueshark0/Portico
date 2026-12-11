@@ -44,10 +44,14 @@ type SessionSummary struct {
 	InputTokens     int               `json:"input_tokens"`
 	OutputTokens    int               `json:"output_tokens"`
 	TotalCost       float64           `json:"total_cost"`
-	Models          []string          `json:"models"`
-	Title           string            `json:"title"`
-	ProjectName     string            `json:"project_name"`
-	GitBranch       string            `json:"git_branch"`
+	// PricedRequests 为 0 时会话内没有已定价请求，金额显示为「—」；
+	// UnpricedRequests 是未计入 TotalCost 的未定价请求数（只计有 token 的请求）。
+	PricedRequests   int      `json:"priced_requests"`
+	UnpricedRequests int      `json:"unpriced_requests"`
+	Models           []string `json:"models"`
+	Title            string   `json:"title"`
+	ProjectName      string   `json:"project_name"`
+	GitBranch        string   `json:"git_branch"`
 }
 
 // RecentSession 是首页最近会话的视图模型。
@@ -146,21 +150,23 @@ func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error
 		metadata := metadataBySession[binding.SessionID]
 		provider := sessionProviderFrom(catalog, binding.Platform, binding.ProviderID)
 		summaries = append(summaries, SessionSummary{
-			Platform:        binding.Platform,
-			SessionID:       binding.SessionID,
-			ProviderID:      provider.id,
-			ProviderName:    provider.name,
-			ProviderRemoved: provider.removed,
-			LastSuccessAt:   binding.LastSuccessAt,
-			CreatedAt:       binding.CreatedAt,
-			Requests:        usage.Requests,
-			InputTokens:     usage.InputTokens,
-			OutputTokens:    usage.OutputTokens,
-			TotalCost:       usage.TotalCost,
-			Models:          models,
-			Title:           metadata.Title,
-			ProjectName:     metadata.ProjectName,
-			GitBranch:       metadata.GitBranch,
+			Platform:         binding.Platform,
+			SessionID:        binding.SessionID,
+			ProviderID:       provider.id,
+			ProviderName:     provider.name,
+			ProviderRemoved:  provider.removed,
+			LastSuccessAt:    binding.LastSuccessAt,
+			CreatedAt:        binding.CreatedAt,
+			Requests:         usage.Requests,
+			InputTokens:      usage.InputTokens,
+			OutputTokens:     usage.OutputTokens,
+			TotalCost:        usage.TotalCost,
+			PricedRequests:   usage.PricedRequests,
+			UnpricedRequests: usage.UnpricedRequests,
+			Models:           models,
+			Title:            metadata.Title,
+			ProjectName:      metadata.ProjectName,
+			GitBranch:        metadata.GitBranch,
 		})
 	}
 	return summaries, nil

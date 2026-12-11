@@ -7,14 +7,20 @@ import { formatUsdPrecise } from '../../utils/currency'
 import type { RequestLog } from '../../services/logs'
 import RequestModelCell from './RequestModelCell.vue'
 import { getCostValueClass } from './costTier'
+import { pricingBadgeKind, pricingBadgeTitle } from './pricingBadge'
 
 // 请求日志表格：表头与数据行。表头行和数据行共用同一套列定义，必须放在一起。
 // 空态提示在滚动容器之外，由父组件渲染。
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   logs: RequestLog[]
   loading: boolean
+  // 已设置自定义价格的模型（小写），用于提示旧的未定价记录「对之后的新请求生效」。
+  customPriceModels?: ReadonlySet<string>
+}>(), { customPriceModels: () => new Set<string>() })
+const emit = defineEmits<{
+  (event: 'trace', log: RequestLog): void
+  (event: 'set-price', log: RequestLog): void
 }>()
-const emit = defineEmits<{ (event: 'trace', log: RequestLog): void }>()
 
 const { t } = useI18n()
 
@@ -32,6 +38,10 @@ const timeCellLabel = (log: RequestLog) => `${formatFullTime(log.created_at)} ·
 const formatDuration = (value: number) => value > 0 ? `${value >= 10 ? value.toFixed(1) : value.toFixed(2)} s` : '—'
 const formatCost = (log: RequestLog) => log.has_pricing ? formatUsdPrecise(log.total_cost) : '—'
 const isSuccess = (log: RequestLog) => log.http_code >= 200 && log.http_code < 300
+const badgeTitle = (log: RequestLog) => {
+  const kind = pricingBadgeKind(log)
+  return kind ? pricingBadgeTitle(t, kind, log, props.customPriceModels.has(log.model.trim().toLowerCase())) : ''
+}
 
 // 跳转由父组件负责，这里只上报被点击的请求。
 const traceSession = (log: RequestLog) => emit('trace', log)
@@ -114,12 +124,24 @@ const traceSession = (log: RequestLog) => emit('trace', log)
             <span class="logs-token-value cs-mono" :title="log.cache_create_tokens.toLocaleString()">{{ log.cache_create_tokens.toLocaleString() }}</span>
           </span>
         </span>
-        <span
-          class="logs-cell-cost cs-mono"
-          :class="log.has_pricing ? getCostValueClass(log) : 'logs-cell-muted'"
-          role="cell"
-          :title="formatCost(log)"
-        >{{ formatCost(log) }}</span>
+        <span class="logs-cost-cell" role="cell">
+          <span
+            class="logs-cell-cost cs-mono"
+            :class="log.has_pricing ? getCostValueClass(log) : 'logs-cell-muted'"
+            :title="formatCost(log)"
+          >{{ formatCost(log) }}</span>
+          <button
+            v-if="pricingBadgeKind(log)"
+            type="button"
+            class="logs-pricing-badge"
+            :class="`logs-pricing-badge--${pricingBadgeKind(log)}`"
+            :title="badgeTitle(log)"
+            :aria-label="badgeTitle(log)"
+            @click="emit('set-price', log)"
+          >
+            {{ t(`modelPricing.badge.${pricingBadgeKind(log)}`) }}
+          </button>
+        </span>
         <span
           class="logs-result"
           :class="isSuccess(log) ? 'logs-result--success' : 'logs-result--failure'"
@@ -163,10 +185,10 @@ const traceSession = (log: RequestLog) => emit('trace', log)
     minmax(154px, 1.3fr)
     minmax(108px, 0.82fr)
     minmax(190px, 1.13fr)
-    minmax(100px, 0.7fr)
+    minmax(124px, 0.8fr)
     minmax(68px, 0.65fr)
     minmax(106px, 0.7fr);
-  min-width: 960px;
+  min-width: 984px;
 }
 
 .logs-request-row {
@@ -366,16 +388,27 @@ const traceSession = (log: RequestLog) => emit('trace', log)
   color: var(--cs-metric-cache-create);
 }
 
-.logs-cost-heading,
+.logs-cost-heading {
+  justify-self: end;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* 金额右对齐，计价标记跟在金额右侧；金额过长时省略，标记不被挤掉。 */
+.logs-cost-cell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
 .logs-cell-cost {
-  width: 100px;
+  min-width: 0;
   overflow: hidden;
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.logs-cell-cost {
   color: var(--cs-text);
   font-size: 12px;
   font-weight: 500;
@@ -424,5 +457,38 @@ const traceSession = (log: RequestLog) => emit('trace', log)
   border-radius: 7px;
   color: var(--cs-brand);
   font-size: 10px;
+}
+
+.logs-pricing-badge {
+  flex-shrink: 0;
+  height: 18px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.logs-pricing-badge--none {
+  background: var(--cs-warning-tint);
+  color: var(--cs-warning);
+}
+
+.logs-pricing-badge--estimated {
+  background: var(--cs-info-tint);
+  color: var(--cs-info-text);
+}
+
+.logs-pricing-badge--custom {
+  background: var(--cs-brand-tint);
+  color: var(--cs-brand);
+}
+
+.logs-pricing-badge:hover {
+  filter: brightness(0.96);
 }
 </style>

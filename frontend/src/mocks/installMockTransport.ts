@@ -4,6 +4,9 @@
 import { setTransport } from '@wailsio/runtime'
 import {
   mockAppLogEntries,
+  mockCustomPrices,
+  mockPricingCandidates,
+  mockPricingTable,
   mockAccountUsageSnapshot,
   mockMcpInjection,
   mockMcpServers,
@@ -17,6 +20,7 @@ import {
   mockSessions,
   mockSyncSettings,
   dayKey,
+  utcString,
 } from './demoData'
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value))
@@ -57,6 +61,9 @@ const filterLogs = (
         (httpStatus === 'success' ? log.http_code < 400 : log.http_code >= 400)),
   )
 
+const hasTokens = (log: (typeof mockRequestLogs)[number]) =>
+  log.input_tokens + log.output_tokens + log.cache_read_tokens + log.cache_create_tokens > 0
+
 const statsOf = (logs: typeof mockRequestLogs) => {
   const ok = logs.filter((l) => l.http_code < 400)
   return {
@@ -67,10 +74,8 @@ const statsOf = (logs: typeof mockRequestLogs) => {
     cache_create_tokens: 0,
     cache_read_tokens: logs.reduce((s, l) => s + l.cache_read_tokens, 0),
     cost_total: Number(logs.reduce((s, l) => s + l.total_cost, 0).toFixed(6)),
-    cost_input: Number(logs.reduce((s, l) => s + l.input_cost, 0).toFixed(6)),
-    cost_output: Number(logs.reduce((s, l) => s + l.output_cost, 0).toFixed(6)),
-    cost_cache_create: 0,
-    cost_cache_read: Number(logs.reduce((s, l) => s + l.cache_read_cost, 0).toFixed(6)),
+    unpriced_requests: logs.filter((l) => !l.has_pricing && hasTokens(l)).length,
+    estimated_requests: logs.filter((l) => l.pricing_kind === 'estimated' && hasTokens(l)).length,
     failed_requests: logs.length - ok.length,
     cache_hit_requests: logs.filter((l) => l.cache_read_tokens > 0).length,
     avg_duration_sec: logs.length
@@ -472,7 +477,71 @@ const handlers: Record<number, (...args: any[]) => any> = {
     const text = mockAppLogEntries.map((e) => `${e.time} ${e.level} ${e.message}`).join('\n').length
     return { entries: clone(entries), next_offset: text, file_size: text, reset: offset === 0, truncated: false }
   },
+
+  // pricingfacade（内存版：价格变化只影响之后的新请求，演示日志不会被改写）
+  1191674103: () => pricingInfo(),
+  318970384: () => clone(mockCustomPrices),
+  3492803796: (price: (typeof mockCustomPrices)[number]) => {
+    const model = String(price?.model ?? '').trim()
+    if (!model) throw new Error('模型名不能为空')
+    const saved = { ...price, model, updated_at: utcString(new Date()) }
+    const index = mockCustomPrices.findIndex((item) => item.model.toLowerCase() === model.toLowerCase())
+    if (index >= 0) mockCustomPrices.splice(index, 1, saved)
+    else mockCustomPrices.push(saved)
+    mockCustomPrices.sort((a, b) => a.model.localeCompare(b.model))
+    return clone(saved)
+  },
+  2872777422: (model: string) => {
+    const index = mockCustomPrices.findIndex((item) => item.model.toLowerCase() === String(model).trim().toLowerCase())
+    if (index >= 0) mockCustomPrices.splice(index, 1)
+    return null
+  },
+  1837303571: () => {
+    const groups = new Map<string, { model: string; kind: string; pricing_key: string; requests: number; last_seen: string }>()
+    mockRequestLogs
+      .filter((log) => hasTokens(log) && (!log.has_pricing || log.pricing_kind === 'estimated'))
+      .forEach((log) => {
+        const kind = log.has_pricing ? 'estimated' : 'none'
+        const key = `${log.model}|${kind}`
+        const item = groups.get(key) ?? { model: log.model, kind, pricing_key: kind === 'estimated' ? log.pricing_key : '', requests: 0, last_seen: log.created_at }
+        item.requests += 1
+        if (log.created_at > item.last_seen) item.last_seen = log.created_at
+        groups.set(key, item)
+      })
+    return [...groups.values()]
+      .sort((a, b) => b.requests - a.requests || a.model.localeCompare(b.model))
+      .map((item) => {
+        const custom = mockCustomPrices.find((price) => price.model.toLowerCase() === item.model.toLowerCase())
+        return {
+          ...item,
+          current_kind: custom ? 'custom' : item.kind,
+          current_key: custom ? custom.model : item.pricing_key,
+        }
+      })
+  },
+  4227327151: (query: string, limit: number) => {
+    const q = String(query).toLowerCase().replace(/[-_.:/ ]/g, '')
+    if (!q) return []
+    return clone(mockPricingCandidates.filter((item) => item.key.toLowerCase().replace(/[-_.:/ ]/g, '').includes(q)).slice(0, limit || 8))
+  },
+  3053450318: async () => {
+    await delay(900)
+    mockPricingTable.downloaded = {
+      entries: 7472,
+      fetched_at: utcString(new Date()),
+      source_url: 'https://cdn.jsdelivr.net/gh/BerriAI/litellm@main/model_prices_and_context_window.json',
+      stale: false,
+    }
+    return { ok: true, code: '', message: '', info: pricingInfo() }
+  },
 }
+
+const pricingInfo = () => ({
+  builtin_entries: 2948,
+  override_entries: 0,
+  custom_prices: mockCustomPrices.length,
+  downloaded: clone(mockPricingTable.downloaded),
+})
 
 export const installMockTransport = () => {
   setTransport({
