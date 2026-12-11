@@ -42,7 +42,7 @@ export const useProviderAdvanced = (t: TranslateFn, store: ProviderProfilesStore
       )
       if (ok) {
         advancedState.open = false
-        showToast(t('providersPage.messages.saved'))
+        showToast(t('providersPage.messages.saved'), 'success', { tag: t('common.toast.saved') })
       }
     } finally {
       advancedState.saving = false

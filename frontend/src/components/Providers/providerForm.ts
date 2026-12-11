@@ -1,5 +1,6 @@
 import type { ModelMappingScheme } from '../../services/routing'
 import type { ProviderRecord } from '../../services/providers'
+import { normalizeWebUrl } from '../../utils/externalUrl'
 import {
   activeProviderAPIKey,
   createProviderAPIKey,
@@ -96,7 +97,8 @@ export const formToProviderPatch = (form: ProviderForm) => {
     apiKey: active?.value ?? '',
     apiKeys: keys,
     activeApiKeyId: active?.id ?? '',
-    officialSite: form.officialSite.trim(),
+    // 没写协议时补全 https://；合法性由编辑器保存前校验。
+    officialSite: normalizeWebUrl(form.officialSite),
     supportedModels: { ...(form.supportedModels ?? {}) },
     modelMapping: { ...(form.modelMapping ?? {}) },
     modelMappingSchemes: (form.modelMappingSchemes ?? []).map((scheme) => ({

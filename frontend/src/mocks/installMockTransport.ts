@@ -476,9 +476,15 @@ const handlers: Record<number, (...args: any[]) => any> = {
 
 export const installMockTransport = () => {
   setTransport({
-    call: async (objectID: number, _method: number, _windowName: string, args: any) => {
+    call: async (objectID: number, method: number, _windowName: string, args: any) => {
       await delay(60)
       if (objectID === 10) return null // CancelCall
+      // Browser.OpenURL：预览时在新标签页打开，只放行 http(s)。
+      if (objectID === 9 && method === 0) {
+        const url = typeof args?.url === 'string' ? args.url : ''
+        if (/^https?:\/\//i.test(url)) window.open(url, '_blank', 'noopener,noreferrer')
+        return null
+      }
       const methodID = args?.methodID
       const handler = handlers[methodID]
       if (!handler) return null

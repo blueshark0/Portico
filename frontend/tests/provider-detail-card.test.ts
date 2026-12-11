@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+
+const external = vi.hoisted(() => ({ openExternal: vi.fn() }))
+vi.mock('../src/utils/openExternal', () => external)
+const toast = vi.hoisted(() => ({ showToast: vi.fn() }))
+vi.mock('../src/utils/toast', () => toast)
+
 import ProviderDetailCard from '../src/components/Providers/ProviderDetailCard.vue'
 import type { DirectoryEntry } from '../src/components/Providers/useProviderDirectory'
 import type { ProviderRecord } from '../src/services/routing'
@@ -10,6 +16,9 @@ const i18n = createI18n({
   locale: 'en',
   messages: {
     en: {
+      common: {
+        openLinkFailed: "Couldn't open the link",
+      },
       modelMapping: {
         title: 'Model mapping',
         noMapping: 'No mapping',
@@ -17,6 +26,8 @@ const i18n = createI18n({
       providersPage: {
         detail: {
           baseUrl: 'API BASE URL',
+          officialSite: 'Official site',
+          openOfficialSite: 'Open {host} in your browser',
           apiKey: 'API Key',
           manageMapping: 'Manage schemes',
           copy: 'Copy',
@@ -131,5 +142,53 @@ describe('provider detail mapping controls', () => {
     expect(keyRow.nextElementSibling).toBe(usage)
     expect(usage.textContent).toBe('Quota entry')
     expect(wrapper.find('.prov-detail-actions').text()).toBe('Edit')
+  })
+})
+
+describe('provider detail official site', () => {
+  beforeEach(() => {
+    external.openExternal.mockReset()
+    toast.showToast.mockReset()
+  })
+
+  const withSite = (officialSite: string) => ({ entry: { ...entry, provider: { ...cloneProvider(), officialSite } } })
+
+  it('hides the row when no official site is set', () => {
+    const wrapper = mountCard()
+    expect(wrapper.find('.prov-detail-link').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Official site')
+  })
+
+  it('shows only the host and opens the full address in the system browser', async () => {
+    external.openExternal.mockResolvedValue(undefined)
+    const wrapper = mountCard(withSite('console.anthropic.com/settings'))
+    const link = wrapper.get('.prov-detail-link')
+
+    expect(link.text()).toBe('console.anthropic.com')
+    expect(link.attributes('title')).toBe('https://console.anthropic.com/settings')
+    expect(link.attributes('aria-label')).toBe('Open console.anthropic.com in your browser')
+
+    await link.trigger('click')
+    expect(external.openExternal).toHaveBeenCalledWith('https://console.anthropic.com/settings')
+    expect(toast.showToast).not.toHaveBeenCalled()
+  })
+
+  it('keeps the official site out of the positional heading buttons', () => {
+    const wrapper = mountCard(withSite('https://example.com'))
+    expect(wrapper.findAll('.prov-detail-heading button').map((button) => button.text())).toEqual([
+      'Manage schemes',
+      'Manage keys',
+    ])
+  })
+
+  it('shows an error toast when the link cannot be opened', async () => {
+    external.openExternal.mockRejectedValue(new Error('unsupported url'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const wrapper = mountCard(withSite('https://bad host'))
+
+    expect(wrapper.get('.prov-detail-link').text()).toBe('https://bad host')
+    await wrapper.get('.prov-detail-link').trigger('click')
+    await flushPromises()
+    expect(toast.showToast).toHaveBeenCalledWith("Couldn't open the link", 'error')
   })
 })

@@ -8,7 +8,8 @@ import { useQuickSwitch } from '../src/composables/useQuickSwitch'
 
 const api = vi.hoisted(() => ({ save: vi.fn() }))
 vi.mock('../src/services/providers', () => ({ saveActiveProviderAPIKey: api.save }))
-vi.mock('../src/utils/toast', () => ({ showToast: vi.fn() }))
+const toast = vi.hoisted(() => ({ showToast: vi.fn() }))
+vi.mock('../src/utils/toast', () => toast)
 
 const t = ((key: string) => key) as TranslateFn
 const value: ProviderRecord = {
@@ -44,5 +45,9 @@ describe('provider immediate key switching', () => {
     expect(directory.profiles.claude).toEqual(saved)
     expect(directory.switchingKey.value).toBe('')
     expect(useQuickSwitch().profileRevision.value).toBe(revision + 1)
+    // 与原型「反馈 / 已切换至…」一致：成功提示带「已应用」标签。
+    expect(toast.showToast).toHaveBeenLastCalledWith('providersPage.messages.keyApplied', 'success', {
+      tag: 'common.toast.applied',
+    })
   })
 })

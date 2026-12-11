@@ -34,7 +34,7 @@ export const useProviderSwitching = (
     try {
       const saved = await saveRouteProfile(profile)
       profiles[entry.platform] = saved
-      showToast(t('providersPage.messages.applied', { name: entry.provider.name }))
+      showToast(t('providersPage.messages.applied', { name: entry.provider.name }), 'success', { tag: t('common.toast.applied') })
     } catch (error) {
       profile.defaultProviderId = previous
       showToast(getErrorMessage(error, t('providersPage.messages.saveFailed')), 'error')
@@ -76,7 +76,7 @@ export const useProviderSwitching = (
       const selected = provider ? activeProviderAPIKey(provider) : null
       const label = selected?.note?.trim() ||
         t('providersPage.keys.tail', { tail: providerAPIKeyTail(selected) })
-      showToast(t('providersPage.messages.keyApplied', { name: label }))
+      showToast(t('providersPage.messages.keyApplied', { name: label }), 'success', { tag: t('common.toast.applied') })
       notifyProfileChanged()
       return true
     } catch (error) {

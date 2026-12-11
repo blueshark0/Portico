@@ -94,8 +94,8 @@ const activate = async (name: string) => {
   try {
     const saved = await setActiveModelMappingScheme(platform.value, providerID.value, name)
     applyProfile(saved)
+    // 页脚的 actionNotice 已说明结果和影响，不再重复弹 toast。
     actionNotice.value = t('modelMapping.activatedNotice', { name })
-    showToast(t('modelMapping.activated', { name }))
   } catch (error) {
     showToast(getErrorMessage(error, t('modelMapping.switchFailedHint')), 'error')
   } finally {
@@ -152,7 +152,6 @@ const onCopiedFromProvider = (saved: RouteProfile, name: string) => {
   applyProfile(saved)
   selectedName.value = name
   actionNotice.value = t('modelMapping.copySaved', { name })
-  showToast(actionNotice.value)
 }
 
 const openEdit = () => {

@@ -393,7 +393,14 @@
     "save": "保存",
     "saving": "保存中…",
     "deleting": "删除中…",
-    "loading": "加载中…"
+    "loading": "加载中…",
+    "toast": {
+      "success": "成功",
+      "error": "失败",
+      "applied": "已应用",
+      "saved": "已保存"
+    },
+    "openLinkFailed": "无法打开链接"
   },
   "shell": {
     "nav": {
@@ -430,11 +437,6 @@
   "dashboard": {
     "title": "工作台",
     "subtitle": "你的 AI 编程环境，一切就绪。",
-    "quickSwitch": {
-      "label": "快速切换当前 CLI 供应商",
-      "hint": "选择客户端、搜索配置，回车即可应用",
-      "open": "打开切换面板"
-    },
     "clients": {
       "title": "你的编程客户端",
       "subtitle": "每个客户端独立管理当前配置，切换互不影响。",
@@ -596,7 +598,9 @@
       "apiKey": "API Key · 本地明文",
       "manageMapping": "管理方案",
       "copy": "复制",
-      "privacyNote": "本地明文会显示当前使用的 Key。"
+      "privacyNote": "本地明文会显示当前使用的 Key。",
+      "officialSite": "官网",
+      "openOfficialSite": "在浏览器中打开 {host}"
     },
     "keys": {
       "count": "{count} 个 Key",
@@ -668,7 +672,8 @@
       "apiUrl": "API Base URL",
       "officialSite": "官方站点（可选）",
       "apiKey": "API Key",
-      "save": "保存配置"
+      "save": "保存配置",
+      "officialSiteHint": "未填写协议时自动补全 https://"
     },
     "advanced": {
       "title": "高级配置",

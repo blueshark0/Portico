@@ -536,40 +536,55 @@
 }
 
 /* ========== Toast ========== */
+/* 反馈 toast：窗口右下角的卡片，左侧状态标签复用 cs-pill（见 Figma「反馈 · Toast」方案 A）。
+   新提示追加在底部，旧提示上移；容器不拦截点击。 */
 .cs-toast-container {
   position: fixed;
-  top: 18px;
-  left: 50%;
-  transform: translateX(-50%);
+  right: 38px;
+  bottom: 37px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
   z-index: 2000;
   pointer-events: none;
 }
 
 .cs-toast {
-  padding: 9px 18px;
-  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 288px;
+  max-width: 360px;
+  min-height: 46px;
+  padding: 10px 16px 10px 12px;
+  border-radius: 9px;
   font-size: 12px;
   font-weight: 500;
+  line-height: 18px;
   color: var(--cs-text);
   background: var(--cs-surface);
   border: 1px solid var(--cs-border);
   box-shadow: var(--cs-shadow-menu);
   opacity: 0;
-  transform: translateY(-6px);
+  transform: translateY(6px);
   transition: opacity 0.18s ease, transform 0.18s ease;
 }
 
-.cs-toast--success {
-  border-color: color-mix(in srgb, var(--cs-success) 35%, var(--cs-border));
+.cs-toast-tag {
+  flex-shrink: 0;
+  height: 23px;
+  padding: 0 8px;
 }
 
-.cs-toast--error {
-  border-color: color-mix(in srgb, var(--cs-danger) 45%, var(--cs-border));
-  color: var(--cs-danger);
+/* 长文本最多两行，超出省略。 */
+.cs-toast-message {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .cs-toast-visible {
@@ -579,7 +594,7 @@
 
 .cs-toast-hide {
   opacity: 0;
-  transform: translateY(-6px);
+  transform: translateY(6px);
 }
 
 /* ========== 空态 ========== */

@@ -393,7 +393,14 @@
     "save": "Save",
     "saving": "Saving…",
     "deleting": "Deleting…",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "toast": {
+      "success": "Success",
+      "error": "Failed",
+      "applied": "Applied",
+      "saved": "Saved"
+    },
+    "openLinkFailed": "Couldn't open the link"
   },
   "shell": {
     "nav": {
@@ -430,11 +437,6 @@
   "dashboard": {
     "title": "Dashboard",
     "subtitle": "Your AI coding environment, all set.",
-    "quickSwitch": {
-      "label": "Quick-switch the current CLI provider",
-      "hint": "Pick a client, search a profile, press Enter to apply",
-      "open": "Open switch panel"
-    },
     "clients": {
       "title": "Your coding clients",
       "subtitle": "Each client manages its own configuration independently.",
@@ -596,7 +598,9 @@
       "apiKey": "API Key · local plaintext",
       "manageMapping": "Manage schemes",
       "copy": "Copy",
-      "privacyNote": "Local plaintext view shows the API key currently in use."
+      "privacyNote": "Local plaintext view shows the API key currently in use.",
+      "officialSite": "Official site",
+      "openOfficialSite": "Open {host} in your browser"
     },
     "keys": {
       "count": "{count} keys",
@@ -668,7 +672,8 @@
       "apiUrl": "API Base URL",
       "officialSite": "Official site (optional)",
       "apiKey": "API Keys",
-      "save": "Save"
+      "save": "Save",
+      "officialSiteHint": "https:// is added if you leave out the scheme"
     },
     "advanced": {
       "title": "Advanced",
