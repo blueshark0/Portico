@@ -72,6 +72,9 @@ func (i *Initializer) ensureSchemas() error {
 	if err := mcpgatewayinfra.NewSQLiteStore().EnsureSchema(); err != nil {
 		return fmt.Errorf("初始化 mcp_servers 表失败: %w", err)
 	}
+	if err := observabilityinfra.NewCustomPriceStore().EnsureSchema(); err != nil {
+		return fmt.Errorf("初始化 model_custom_prices 表失败: %w", err)
+	}
 	return nil
 }
 
