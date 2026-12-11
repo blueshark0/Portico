@@ -82,9 +82,11 @@ func Initialize(appVersion string) (*Container, error) {
 		OAuth:      mcpOAuth,
 	})
 	mcpService := mcpgatewayapp.NewService(mcpStore, mcpAggregator, mcpOAuth)
+	// 唯一的定价服务：写入时计价、启动回填与自定义价格共用，费用随行冻结。
+	pricing := observabilityinfra.NewPricingService()
 	relayServer := relayhttp.NewServer(routingService, sessionService, relayListenAddr, relayhttp.Options{
 		SessionCache:   sessioninfra.NewCache(sessionService),
-		RequestLogSink: &observabilityinfra.RequestLogWriter{},
+		RequestLogSink: observabilityinfra.NewRequestLogWriter(pricing),
 		TokenParserFor: func(platform kernel.Platform) relayhttp.TokenUsageParser {
 			return observabilityinfra.GetTokenParser(platform)
 		},
@@ -113,6 +115,7 @@ func Initialize(appVersion string) (*Container, error) {
 
 	// 会话页需要 request_log 的会话级聚合，与观测 facade 共用同一查询实例。
 	obsQueries := observabilityinfra.NewSQLiteQueries()
+	startStartupMaintenance(pricing)
 
 	return &Container{
 		logFile:            logFile,

@@ -27,7 +27,11 @@ const requestLogSelectColumns = `
 	COALESCE(is_stream, 0),
 	COALESCE(is_fast, 0),
 	COALESCE(duration_sec, 0),
-	COALESCE(ttft_sec, 0)`
+	COALESCE(ttft_sec, 0),
+	COALESCE(total_cost, 0),
+	COALESCE(has_pricing, 0),
+	COALESCE(pricing_kind, ''),
+	COALESCE(pricing_key, '')`
 
 func (q *SQLiteQueries) ListRequestLogs(platform string, providerID kernel.ProviderID, rangeKey string, costTier string, httpStatus string, page int, pageSize int) (observabilitydomain.RequestLogPage, error) {
 	page, pageSize = normalizeRequestLogPagination(page, pageSize)
@@ -139,10 +143,15 @@ func (q *SQLiteQueries) queryRequestLogs(db requestLogQuerier, query string, arg
 			&logEntry.IsFast,
 			&logEntry.DurationSec,
 			&logEntry.TTFTSec,
+			&logEntry.TotalCost,
+			&logEntry.HasPricing,
+			&logEntry.PricingKind,
+			&logEntry.PricingKey,
 		); err != nil {
 			return nil, err
 		}
-		q.decorateCost(&logEntry)
+		// 费用在写入时冻结，这里只按落库值归档，不重算。
+		logEntry.CostTier = classifyRequestLogCostTier(logEntry.HasPricing, logEntry.TotalCost)
 		logs = append(logs, logEntry)
 	}
 	if err := rows.Err(); err != nil {

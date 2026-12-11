@@ -35,17 +35,16 @@ func (q *SQLiteQueries) HeatmapStats(days int) ([]observabilitydomain.HeatmapSta
 		return nil, err
 	}
 	rows, err := db.Query(`SELECT strftime('%Y-%m-%d %H:00:00', created_at, 'localtime') AS bucket,
-		model,
 		COUNT(*) AS total_requests,
 		SUM(input_tokens) AS input_tokens,
 		SUM(output_tokens) AS output_tokens,
 		SUM(reasoning_tokens) AS reasoning_tokens,
 		SUM(cache_create_tokens) AS cache_create_tokens,
 		SUM(cache_read_tokens) AS cache_read_tokens,
-		is_fast
+		`+usageAggCostColumns+`
 		FROM request_log
 		WHERE created_at >= ?
-		GROUP BY bucket, model, is_fast
+		GROUP BY bucket
 		ORDER BY bucket DESC`, utcBoundString(rangeStart))
 	if err != nil {
 		if isNoSuchTableErr(err) {
@@ -80,7 +79,7 @@ func (q *SQLiteQueries) HeatmapStats(days int) ([]observabilitydomain.HeatmapSta
 		bucket.InputTokens += row.input
 		bucket.OutputTokens += row.output
 		bucket.ReasoningTokens += row.reasoning
-		bucket.TotalCost += q.calculateCost(row.model, row.usageSnapshot()).TotalCost
+		bucket.TotalCost += row.totalCost
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -150,19 +149,20 @@ func (q *SQLiteQueries) StatsSince(platform string, providerID kernel.ProviderID
 	filterClause += httpClause
 	args = append(args, httpArgs...)
 
+	// 金额直接累加写入时冻结的 total_cost：逐行冻结后不再需要按模型分组重算，
+	// [1m] 长上下文档位也只按单条请求判断，不会因聚合 token 而误判。
 	rows, err := db.Query(fmt.Sprintf(`SELECT strftime('%s', created_at, 'localtime') AS bucket,
-			model,
 			COUNT(*) AS total_requests,
 			SUM(input_tokens) AS input_tokens,
-		SUM(output_tokens) AS output_tokens,
+			SUM(output_tokens) AS output_tokens,
 			SUM(reasoning_tokens) AS reasoning_tokens,
 			SUM(cache_create_tokens) AS cache_create_tokens,
 			SUM(cache_read_tokens) AS cache_read_tokens,
-			is_fast
+			%s
 			FROM request_log
 			WHERE created_at >= ? AND created_at < ?%s
-			GROUP BY bucket, model, is_fast
-			ORDER BY bucket ASC`, rangeSpec.bucketSQLFormat(), filterClause), args...)
+			GROUP BY bucket
+			ORDER BY bucket ASC`, rangeSpec.bucketSQLFormat(), usageAggCostColumns, filterClause), args...)
 	if err != nil {
 		if isNoSuchTableErr(err) {
 			appendStatsSeries(&stats, seriesBuckets)
@@ -191,7 +191,6 @@ func (q *SQLiteQueries) StatsSince(platform string, providerID kernel.ProviderID
 			continue
 		}
 
-		cost := q.calculateCost(row.model, row.usageSnapshot())
 		bucket := seriesBuckets[bucketIndex]
 		bucket.TotalRequests += row.totalRequests
 		bucket.InputTokens += row.input
@@ -199,7 +198,7 @@ func (q *SQLiteQueries) StatsSince(platform string, providerID kernel.ProviderID
 		bucket.ReasoningTokens += row.reasoning
 		bucket.CacheCreateTokens += row.cacheCreate
 		bucket.CacheReadTokens += row.cacheRead
-		bucket.TotalCost += cost.TotalCost
+		bucket.TotalCost += row.totalCost
 
 		stats.TotalRequests += row.totalRequests
 		stats.InputTokens += row.input
@@ -207,11 +206,9 @@ func (q *SQLiteQueries) StatsSince(platform string, providerID kernel.ProviderID
 		stats.ReasoningTokens += row.reasoning
 		stats.CacheCreateTokens += row.cacheCreate
 		stats.CacheReadTokens += row.cacheRead
-		stats.CostInput += cost.InputCost
-		stats.CostOutput += cost.OutputCost
-		stats.CostCacheCreate += cost.CacheCreateCost
-		stats.CostCacheRead += cost.CacheReadCost
-		stats.CostTotal += cost.TotalCost
+		stats.CostTotal += row.totalCost
+		stats.UnpricedRequests += row.unpriced
+		stats.EstimatedRequests += row.estimated
 	}
 	if err := rows.Err(); err != nil {
 		return stats, err
@@ -302,7 +299,6 @@ func (q *SQLiteQueries) ProviderDailyStats(platform string) ([]observabilitydoma
 	// 按标识分组。末尾三列供 Go 侧处理尚未回填标识的旧行，并取名称快照
 	// （展示时由 facade 换成当前名称）；按名称多分出的组在 Go 侧按标识合并。
 	rows, err := db.Query(fmt.Sprintf(`SELECT COALESCE(provider_id, '') AS provider_id,
-		model,
 		COUNT(*) AS total_requests,
 		SUM(CASE WHEN http_code BETWEEN 200 AND 299 THEN 1 ELSE 0 END) AS successful_requests,
 		SUM(input_tokens) AS input_tokens,
@@ -310,13 +306,13 @@ func (q *SQLiteQueries) ProviderDailyStats(platform string) ([]observabilitydoma
 		SUM(reasoning_tokens) AS reasoning_tokens,
 		SUM(cache_create_tokens) AS cache_create_tokens,
 		SUM(cache_read_tokens) AS cache_read_tokens,
-		is_fast,
+		%s,
 		provider_id IS NULL AS pending,
 		COALESCE(platform, '') AS platform,
 		COALESCE(provider, '') AS provider
 		FROM request_log
 		WHERE created_at >= ? AND created_at < ?%s
-		GROUP BY provider_id, platform, provider, model, is_fast`, platformFilter), args...)
+		GROUP BY provider_id, platform, provider`, usageAggCostColumns, platformFilter), args...)
 	if err != nil {
 		if isNoSuchTableErr(err) {
 			return []observabilitydomain.ProviderDailyStat{}, nil
@@ -362,7 +358,7 @@ func (q *SQLiteQueries) ProviderDailyStats(platform string) ([]observabilitydoma
 		stat.ReasoningTokens += row.reasoning
 		stat.CacheCreateTokens += row.cacheCreate
 		stat.CacheReadTokens += row.cacheRead
-		stat.CostTotal += q.calculateCost(row.model, row.usageSnapshot()).TotalCost
+		stat.CostTotal += row.totalCost
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

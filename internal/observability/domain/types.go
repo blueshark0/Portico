@@ -24,16 +24,16 @@ type RequestLog struct {
 	DurationSec       float64           `json:"duration_sec"`
 	// TTFTSec 是成功响应首条 data 事件或 JSON body 到达的耗时；
 	// 0 表示历史记录或无可用数据，前端应显示为暂无数据。
-	TTFTSec         float64 `json:"ttft_sec"`
-	CreatedAt       string  `json:"created_at"`
-	InputCost       float64 `json:"input_cost"`
-	OutputCost      float64 `json:"output_cost"`
-	CacheCreateCost float64 `json:"cache_create_cost"`
-	CacheReadCost   float64 `json:"cache_read_cost"`
-	Ephemeral5mCost float64 `json:"ephemeral_5m_cost"`
-	Ephemeral1hCost float64 `json:"ephemeral_1h_cost"`
-	TotalCost       float64 `json:"total_cost"`
-	HasPricing      bool    `json:"has_pricing"`
+	TTFTSec   float64 `json:"ttft_sec"`
+	CreatedAt string  `json:"created_at"`
+	// TotalCost / HasPricing / PricingKind / PricingKey 在写入时按当时的价格冻结：
+	// 之后的价格表更新、匹配修正与自定义价格只影响新请求。
+	TotalCost  float64 `json:"total_cost"`
+	HasPricing bool    `json:"has_pricing"`
+	// PricingKind 为 exact / estimated / custom / none；空串表示加入该列之前写入的旧记录。
+	PricingKind string `json:"pricing_kind"`
+	// PricingKey 是计价所用的价格表条目或自定义模型名。
+	PricingKey string `json:"pricing_key"`
 	// CostTier 是后端统一计算的费用档位（""/low/medium/high），前端只消费
 	// 该字段做着色，不再复写 0.1/0.5 阈值。
 	CostTier string `json:"cost_tier"`
@@ -56,6 +56,10 @@ type SessionUsage struct {
 	OutputTokens int      `json:"output_tokens"`
 	TotalCost    float64  `json:"total_cost"`
 	Models       []string `json:"models"`
+	// PricedRequests 为 0 时会话内没有任何已定价请求，金额应显示为「—」。
+	PricedRequests int `json:"priced_requests"`
+	// UnpricedRequests 只计 token 数大于 0 的未定价请求，这部分不计入 TotalCost。
+	UnpricedRequests int `json:"unpriced_requests"`
 }
 
 type HeatmapStat struct {
@@ -75,10 +79,9 @@ type LogStats struct {
 	CacheCreateTokens int64   `json:"cache_create_tokens"`
 	CacheReadTokens   int64   `json:"cache_read_tokens"`
 	CostTotal         float64 `json:"cost_total"`
-	CostInput         float64 `json:"cost_input"`
-	CostOutput        float64 `json:"cost_output"`
-	CostCacheCreate   float64 `json:"cost_cache_create"`
-	CostCacheRead     float64 `json:"cost_cache_read"`
+	// UnpricedRequests / EstimatedRequests 只计 token 数大于 0 的请求；未定价请求不计入 CostTotal。
+	UnpricedRequests  int64 `json:"unpriced_requests"`
+	EstimatedRequests int64 `json:"estimated_requests"`
 	// FailedRequests 与 AvgDurationSec 供指标卡使用；统计时忽略 httpStatus
 	// 过滤（否则"只看成功"的默认视图下失败数恒为 0），其余过滤条件照常生效。
 	FailedRequests   int64            `json:"failed_requests"`

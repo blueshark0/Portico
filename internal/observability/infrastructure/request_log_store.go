@@ -119,6 +119,8 @@ func EnsureRequestLogTableWithDB(db *sql.DB) error {
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		total_cost REAL,
 		has_pricing INTEGER,
+		pricing_kind TEXT,
+		pricing_key TEXT,
 		session_id TEXT
 	)`
 
@@ -127,7 +129,8 @@ func EnsureRequestLogTableWithDB(db *sql.DB) error {
 	}
 
 	// total_cost/has_pricing 不带 DEFAULT：NULL 表示"尚未计算"，由
-	// backfillRequestLogCosts 回填；新写入总是带值。
+	// backfillRequestLogCosts 回填；新写入总是带值。pricing_kind/pricing_key 为 NULL
+	// 的已定价旧行来自加列之前，界面上不显示计价来源。
 	if err := storage.EnsureColumns(db, "request_log", []storage.ColumnDef{
 		{Name: "created_at", Definition: "DATETIME"},
 		{Name: "response_model", Definition: "TEXT"},
@@ -137,6 +140,8 @@ func EnsureRequestLogTableWithDB(db *sql.DB) error {
 		{Name: "ttft_sec", Definition: "REAL DEFAULT 0"},
 		{Name: "total_cost", Definition: "REAL"},
 		{Name: "has_pricing", Definition: "INTEGER"},
+		{Name: "pricing_kind", Definition: "TEXT"},
+		{Name: "pricing_key", Definition: "TEXT"},
 		{Name: "session_id", Definition: "TEXT"},
 		// provider_id 为 NULL 表示"尚未换算"，由 backfillRequestLogProviderIDs 回填；新写入总是带值。
 		{Name: "provider_id", Definition: "TEXT"},
@@ -174,9 +179,10 @@ func ensureRequestLogUnpricedIndex(db *sql.DB) error {
 	return err
 }
 
-// RunRequestLogCostMaintenance 建立待回填索引并回填历史费用。首次升级时耗时与历史
-// 数据量成正比，因此由启动后的后台维护调用，不阻塞窗口出现；中途退出下次启动继续。
-func RunRequestLogCostMaintenance() error {
+// RunRequestLogCostMaintenance 建立待回填索引并回填尚未计算费用的历史行。首次升级时耗时
+// 与历史数据量成正比，因此由启动后的后台维护调用，不阻塞窗口出现；中途退出下次启动继续。
+// 已有费用的行不会重算：费用在写入时冻结。
+func RunRequestLogCostMaintenance(pricing *modelpricing.Service) error {
 	db, err := storage.DB(storage.RequestLogDBName)
 	if err != nil {
 		return err
@@ -184,12 +190,13 @@ func RunRequestLogCostMaintenance() error {
 	if err := ensureRequestLogUnpricedIndex(db); err != nil {
 		return err
 	}
-	return backfillRequestLogCosts(db, sharedPricingService())
+	return backfillRequestLogCosts(db, pricing)
 }
 
 // backfillRequestLogCosts 为补列前写入的历史行（total_cost IS NULL）按当前
-// 定价一次性计算并回填 total_cost/has_pricing，让费用档位过滤对旧数据
-// 依然生效。分批提交便于中断后重试；完成后部分索引为空。
+// 定价一次性计算并回填 total_cost/has_pricing/pricing_kind/pricing_key，让费用档位过滤
+// 与统计对旧数据依然生效。分批提交便于中断后重试；完成后部分索引为空。
+// 每批提交都会推进数据版本，统计缓存随之失效。
 func backfillRequestLogCosts(db *sql.DB, pricing *modelpricing.Service) error {
 	if pricing == nil {
 		// 定价服务不可用时保留 NULL 标记，下次启动重试；
@@ -224,6 +231,8 @@ type requestLogCostUpdate struct {
 	id         int64
 	totalCost  float64
 	hasPricing bool
+	kind       string
+	key        string
 }
 
 func readRequestLogCostBatch(db *sql.DB, pricing *modelpricing.Service, afterID int64) ([]requestLogCostUpdate, error) {
@@ -248,7 +257,13 @@ func readRequestLogCostBatch(db *sql.DB, pricing *modelpricing.Service, afterID 
 			CacheReadTokens:   int(cacheRead.Int64),
 			IsFast:            isFast.Int64 != 0,
 		})
-		updates = append(updates, requestLogCostUpdate{id: id, totalCost: cost.TotalCost, hasPricing: cost.HasPricing})
+		updates = append(updates, requestLogCostUpdate{
+			id:         id,
+			totalCost:  cost.TotalCost,
+			hasPricing: cost.HasPricing,
+			kind:       string(cost.MatchKind),
+			key:        cost.MatchedKey,
+		})
 	}
 	return updates, rows.Err()
 }
@@ -261,13 +276,13 @@ func writeRequestLogCostBatch(db *sql.DB, updates []requestLogCostUpdate) error 
 		return err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.Prepare("UPDATE request_log SET total_cost = ?, has_pricing = ? WHERE id = ? AND total_cost IS NULL")
+	stmt, err := tx.Prepare("UPDATE request_log SET total_cost = ?, has_pricing = ?, pricing_kind = ?, pricing_key = ? WHERE id = ? AND total_cost IS NULL")
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 	for _, update := range updates {
-		if _, err := stmt.Exec(update.totalCost, boolToInt(update.hasPricing), update.id); err != nil {
+		if _, err := stmt.Exec(update.totalCost, boolToInt(update.hasPricing), update.kind, update.key, update.id); err != nil {
 			return err
 		}
 	}

@@ -53,7 +53,9 @@ func querySessionUsage(db *sql.DB, platform string, ids []string, result map[str
 			COALESCE(SUM(input_tokens), 0) AS input_tokens,
 			COALESCE(SUM(output_tokens), 0) AS output_tokens,
 			COALESCE(SUM(total_cost), 0) AS total_cost,
-			GROUP_CONCAT(DISTINCT model) AS models
+			GROUP_CONCAT(DISTINCT model) AS models,
+			COALESCE(SUM(CASE WHEN has_pricing = 1 THEN 1 ELSE 0 END), 0) AS priced_requests,
+			COALESCE(SUM(CASE WHEN has_pricing = 0 AND `+usageHasTokensSQL+` THEN 1 ELSE 0 END), 0) AS unpriced_requests
 		FROM request_log
 		WHERE platform = ? AND session_id IN (`+placeholders+`)
 		GROUP BY session_id`, args...)
@@ -72,6 +74,8 @@ func querySessionUsage(db *sql.DB, platform string, ids []string, result map[str
 			&usage.OutputTokens,
 			&usage.TotalCost,
 			&models,
+			&usage.PricedRequests,
+			&usage.UnpricedRequests,
 		); err != nil {
 			return err
 		}

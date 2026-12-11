@@ -116,10 +116,10 @@ func TestListRequestLogs_FiltersByCostTier(t *testing.T) {
 	seedRequestLogWithUsage(t, db, time.Date(2026, time.March, 16, 9, 0, 0, 0, loc), "claude", "alpha", "gpt-4.1", 1, 1, 0)
 	seedRequestLogWithUsage(t, db, time.Date(2026, time.March, 16, 10, 0, 0, 0, loc), "claude", "alpha", "gpt-4.1", 1, 100000, 0)
 
-	queries := newRangeTestQueriesWithPricing(t)
+	queries := newRangeTestQueries(t)
 	// seed 直接 INSERT 模拟补列前的历史行（total_cost 为 NULL）：
 	// tier 过滤已下推到落库列，必须先经回填才可见。
-	if err := backfillRequestLogCosts(db, queries.pricing); err != nil {
+	if err := backfillRequestLogCosts(db, newTestPricing(t)); err != nil {
 		t.Fatalf("backfillRequestLogCosts: %v", err)
 	}
 	highLogs, err := queries.ListRequestLogs("claude", testProviderID("alpha"), "today", "high", "all", 1, 15)
@@ -162,7 +162,7 @@ func TestListRequestLogs_FiltersByHTTPStatus(t *testing.T) {
 	seedRequestLogWithHTTPCode(t, db, time.Date(2026, time.March, 16, 9, 0, 0, 0, loc), "claude", "alpha", "gpt-4.1", 1, 1, 0, false, 200)
 	seedRequestLogWithHTTPCode(t, db, time.Date(2026, time.March, 16, 10, 0, 0, 0, loc), "claude", "alpha", "gpt-4.1", 0, 0, 0, false, 500)
 
-	queries := newRangeTestQueriesWithPricing(t)
+	queries := newRangeTestQueries(t)
 
 	successLogs, err := queries.ListRequestLogs("claude", testProviderID("alpha"), "today", "all", "success", 1, 15)
 	if err != nil {
@@ -224,7 +224,7 @@ func TestStatsSinceCountsCacheHitRequests(t *testing.T) {
 		t.Fatalf("seed cache read: %v", err)
 	}
 
-	stats, err := newRangeTestQueriesWithPricing(t).StatsSince("claude", testProviderID("alpha"), "today", "all", "all")
+	stats, err := newRangeTestQueries(t).StatsSince("claude", testProviderID("alpha"), "today", "all", "all")
 	if err != nil {
 		t.Fatalf("StatsSince: %v", err)
 	}
@@ -242,8 +242,13 @@ func TestListRequestLogs_FastCostDoublesBaseCost(t *testing.T) {
 	createdAt := time.Date(2026, time.March, 16, 9, 0, 0, 0, loc)
 	seedRequestLogWithUsage(t, db, createdAt, "codex", "alpha", "gpt-5", 100, 50, 0)
 	seedFastRequestLogWithUsage(t, db, createdAt.Add(time.Minute), "codex", "alpha", "gpt-5", 100, 50, 0)
+	// seed 直接 INSERT 模拟尚未计算费用的历史行：费用只在写入或回填时计算一次，
+	// 查询读落库值，不再按当前价格重算。
+	if err := backfillRequestLogCosts(db, newTestPricing(t)); err != nil {
+		t.Fatalf("backfillRequestLogCosts: %v", err)
+	}
 
-	queries := newRangeTestQueriesWithPricing(t)
+	queries := newRangeTestQueries(t)
 	page, err := queries.ListRequestLogs("codex", testProviderID("alpha"), "today", "all", "all", 1, 15)
 	if err != nil {
 		t.Fatalf("ListRequestLogs: %v", err)
@@ -338,15 +343,19 @@ func TestStatsSince_UsesAdaptiveBucketsForRange(t *testing.T) {
 	}
 }
 
-func newRangeTestQueriesWithPricing(t *testing.T) *SQLiteQueries {
+func newRangeTestQueries(t *testing.T) *SQLiteQueries {
 	t.Helper()
+	return newSQLiteQueriesOn(storage.RequestLogDBName)
+}
+
+// newTestPricing 只用内置价格表，不读取用户目录下的覆盖文件。
+func newTestPricing(tb testing.TB) *modelpricing.Service {
+	tb.Helper()
 	pricing, err := modelpricing.NewService()
 	if err != nil {
-		t.Fatalf("modelpricing.NewService: %v", err)
+		tb.Fatalf("modelpricing.NewService: %v", err)
 	}
-	queries := newSQLiteQueriesOn(storage.RequestLogDBName)
-	queries.pricing = pricing
-	return queries
+	return pricing
 }
 
 func setupRangeQueryTestDB(t *testing.T) *sql.DB {

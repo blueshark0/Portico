@@ -164,7 +164,7 @@ func BenchmarkRequestLogPagination(b *testing.B) {
 			})
 			b.Run("startup_indexed", func(b *testing.B) {
 				for b.Loop() {
-					if err := backfillRequestLogCosts(db, q.pricing); err != nil {
+					if err := backfillRequestLogCosts(db, newTestPricing(b)); err != nil {
 						b.Fatal(err)
 					}
 				}
