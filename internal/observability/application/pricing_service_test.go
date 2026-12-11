@@ -54,7 +54,7 @@ func newTestService(t *testing.T, attention attentionStub) (*PricingService, *mo
 		t.Fatal(err)
 	}
 	store := &memoryStore{}
-	return NewPricingService(pricing, store, attention), pricing, store
+	return NewPricingService(pricing, store, attention, nil), pricing, store
 }
 
 func TestSaveCustomPriceValidates(t *testing.T) {

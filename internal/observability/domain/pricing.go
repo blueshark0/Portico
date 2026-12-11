@@ -40,8 +40,54 @@ type PricingCandidate struct {
 }
 
 // PricingTableInfo 描述当前生效的价格来源与条目数。
+// 优先级：内置表 < 下载表 < 覆盖文件 < 自定义价格。
 type PricingTableInfo struct {
 	BuiltinEntries  int `json:"builtin_entries"`
 	OverrideEntries int `json:"override_entries"`
 	CustomPrices    int `json:"custom_prices"`
+	// Downloaded 为 nil 表示从未手动更新过价格表。
+	Downloaded *DownloadedPricingTable `json:"downloaded"`
+}
+
+// DownloadedPricingTable 是手动更新得到的 LiteLLM 价格表。
+type DownloadedPricingTable struct {
+	Entries int `json:"entries"`
+	// FetchedAt 与 RequestLog.CreatedAt 一样是 UTC 时间字符串。
+	FetchedAt string `json:"fetched_at"`
+	SourceURL string `json:"source_url"`
+	// Stale 表示它是在内置表不同的旧版本应用里下载的：已停用，需要重新更新。
+	Stale bool `json:"stale"`
+}
+
+// 价格表更新失败的原因，界面据此给出对应提示。
+const (
+	PricingRefreshInProgress  = "in_progress"
+	PricingRefreshNetwork     = "network"
+	PricingRefreshTimeout     = "timeout"
+	PricingRefreshHTTPStatus  = "http_status"
+	PricingRefreshTooLarge    = "too_large"
+	PricingRefreshInvalid     = "invalid"
+	PricingRefreshProxy       = "proxy"
+	PricingRefreshWriteFailed = "write_failed"
+)
+
+// PricingRefreshError 带上失败原因代码，Detail 是便于排查的技术细节。
+type PricingRefreshError struct {
+	Code   string
+	Detail string
+}
+
+func (e *PricingRefreshError) Error() string {
+	if e.Detail == "" {
+		return "更新价格表失败: " + e.Code
+	}
+	return "更新价格表失败: " + e.Code + ": " + e.Detail
+}
+
+// PricingRefreshResult 是「更新价格表」的结果。失败时保留原价格表，Info 仍是当前状态。
+type PricingRefreshResult struct {
+	OK      bool             `json:"ok"`
+	Code    string           `json:"code"`
+	Message string           `json:"message"`
+	Info    PricingTableInfo `json:"info"`
 }

@@ -1,13 +1,13 @@
-package infrastructure
+package storage
 
 import (
 	"os"
 	"path/filepath"
 )
 
-// atomicWriteFile 同目录临时文件 + rename 的原子写，避免留下写半截的活文件
-// （~/.claude.json 这类被 CLI 持续读写的文件尤其需要）。
-func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
+// AtomicWriteFile 同目录临时文件 + rename 的原子写，避免留下写半截的活文件
+// （~/.claude.json 这类被 CLI 持续读写的文件、下载的价格表都需要）。
+func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".portico-*.tmp")
 	if err != nil {
 		return err

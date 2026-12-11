@@ -87,8 +87,13 @@ func Initialize(appVersion string) (*Container, error) {
 	// 唯一的定价服务：写入时计价、启动回填与自定义价格共用，费用随行冻结。
 	// 会话页需要 request_log 的会话级聚合，与观测 facade、待补价模型列表共用同一查询实例。
 	pricing := observabilityinfra.NewPricingService()
+	// 手动更新过的价格表（下载层）同样要在第一条请求前装好；过期或损坏时只用内置表。
+	pricingTables := observabilityinfra.NewPricingTableManager(pricing)
+	if err := pricingTables.Load(); err != nil {
+		log.Printf("加载下载的价格表失败，改用内置价格表: %v", err)
+	}
 	obsQueries := observabilityinfra.NewSQLiteQueries()
-	pricingService := observabilityapp.NewPricingService(pricing, observabilityinfra.NewCustomPriceStore(), obsQueries)
+	pricingService := observabilityapp.NewPricingService(pricing, observabilityinfra.NewCustomPriceStore(), obsQueries, pricingTables)
 	// 自定义价格必须在 relay 写入第一条日志、启动回填之前装好，否则这些请求会按价格表计价。
 	if err := pricingService.LoadCustomPrices(context.Background()); err != nil {
 		log.Printf("加载自定义模型价格失败: %v", err)
@@ -133,7 +138,7 @@ func Initialize(appVersion string) (*Container, error) {
 		syncFacade:         facades.NewConfigSyncFacade(configSyncService),
 		sessionFacade:      facades.NewSessionFacade(sessionService, obsQueries, sessioninfra.NewClaudeMetadataReader(), routingService),
 		obsFacade:          facades.NewObservabilityFacade(obsQueries, routingService),
-		pricingFacade:      facades.NewPricingFacade(pricingService),
+		pricingFacade:      facades.NewPricingFacade(pricingService, routingService),
 		appLogFacade:       facades.NewAppLogFacade(observabilityinfra.NewAppLogReader(appLogPath)),
 		proxyFacade:        facades.NewPlatformProxyFacade(platformProxyService),
 		mcpFacade:          facades.NewMcpGatewayFacade(mcpService, platformProxyService, "http://"+relayServer.Addr()+"/mcp"),

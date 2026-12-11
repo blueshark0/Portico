@@ -34,17 +34,24 @@ type PricingAttentionQueries interface {
 	PricingAttentionModels(days int) ([]observabilitydomain.PricingAttentionModel, error)
 }
 
+// PricingTableRefresher 管理手动更新的价格表（下载层）。
+type PricingTableRefresher interface {
+	Info() *observabilitydomain.DownloadedPricingTable
+	Refresh(ctx context.Context, proxyURL string) (*observabilitydomain.DownloadedPricingTable, error)
+}
+
 // PricingService 管理自定义价格，并把它们装进写入时计价用的定价服务：
 // 保存或删除后立即生效，只影响之后写入的请求。
 type PricingService struct {
 	pricing *modelpricing.Service
 	store   CustomPriceStore
 	queries PricingAttentionQueries
+	tables  PricingTableRefresher
 	mu      sync.Mutex
 }
 
-func NewPricingService(pricing *modelpricing.Service, store CustomPriceStore, queries PricingAttentionQueries) *PricingService {
-	return &PricingService{pricing: pricing, store: store, queries: queries}
+func NewPricingService(pricing *modelpricing.Service, store CustomPriceStore, queries PricingAttentionQueries, tables PricingTableRefresher) *PricingService {
+	return &PricingService{pricing: pricing, store: store, queries: queries, tables: tables}
 }
 
 // LoadCustomPrices 把库里的自定义价格装进定价服务。启动时在 relay 写入日志与成本回填之前调用。
@@ -131,10 +138,33 @@ func (s *PricingService) SearchModels(query string, limit int) []observabilitydo
 	return result
 }
 
-// TableInfo 返回当前价格来源的条目数。
+// TableInfo 返回当前价格来源与条目数。
 func (s *PricingService) TableInfo() observabilitydomain.PricingTableInfo {
 	builtin, _, override, custom := s.pricing.Counts()
-	return observabilitydomain.PricingTableInfo{BuiltinEntries: builtin, OverrideEntries: override, CustomPrices: custom}
+	info := observabilitydomain.PricingTableInfo{BuiltinEntries: builtin, OverrideEntries: override, CustomPrices: custom}
+	if s.tables != nil {
+		info.Downloaded = s.tables.Info()
+	}
+	return info
+}
+
+// RefreshTable 手动更新价格表。失败时保留原价格表，结果里带上原因代码供界面提示；
+// 新价格只影响之后写入的请求。
+func (s *PricingService) RefreshTable(ctx context.Context, proxyURL string) observabilitydomain.PricingRefreshResult {
+	if s.tables == nil {
+		return observabilitydomain.PricingRefreshResult{Code: observabilitydomain.PricingRefreshWriteFailed, Message: "价格表更新不可用", Info: s.TableInfo()}
+	}
+	_, err := s.tables.Refresh(ctx, proxyURL)
+	result := observabilitydomain.PricingRefreshResult{OK: err == nil, Info: s.TableInfo()}
+	if err != nil {
+		var refreshErr *observabilitydomain.PricingRefreshError
+		if errors.As(err, &refreshErr) {
+			result.Code, result.Message = refreshErr.Code, refreshErr.Detail
+		} else {
+			result.Code, result.Message = observabilitydomain.PricingRefreshNetwork, err.Error()
+		}
+	}
+	return result
 }
 
 func (s *PricingService) reloadLocked(ctx context.Context) error {
