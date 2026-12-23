@@ -69,6 +69,10 @@ func Initialize(appVersion string) (*Container, error) {
 
 	sessionRepo := sessioninfra.NewSQLiteRepository("")
 	sessionService := sessionapp.NewService(sessionRepo)
+	sessionMetadata := map[kernel.Platform]facades.SessionMetadataReader{
+		kernel.PlatformClaude: sessioninfra.NewClaudeMetadataReader().ReadClaudeSessionMetadataBatch,
+		kernel.PlatformCodex:  sessioninfra.ReadCodexSessionMetadataBatch,
+	}
 	routingService := routingapp.NewService(routinginfra.NewSQLiteStore())
 	// 供应商被删除或归档并落库后（含 configsync 快照恢复），解除指向它们的会话绑定。
 	routingService.RegisterProviderLifecycleSink(sessionService)
@@ -150,7 +154,7 @@ func Initialize(appVersion string) (*Container, error) {
 		routingFacade:      facades.NewRoutingFacade(routingService),
 		accountUsageFacade: facades.NewAccountUsageFacade(accountUsageService),
 		syncFacade:         facades.NewConfigSyncFacade(configSyncService),
-		sessionFacade:      facades.NewSessionFacade(sessionService, obsQueries, sessioninfra.NewClaudeMetadataReader(), routingService),
+		sessionFacade:      facades.NewSessionFacade(sessionService, obsQueries, sessionMetadata, routingService),
 		obsFacade:          facades.NewObservabilityFacade(obsQueries, routingService),
 		pricingFacade:      facades.NewPricingFacade(pricingService, routingService),
 		appLogFacade:       facades.NewAppLogFacade(observabilityinfra.NewAppLogReader(appLogPath)),

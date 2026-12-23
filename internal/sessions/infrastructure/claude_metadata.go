@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	sessiondomain "portico/internal/sessions/domain"
 )
@@ -20,7 +19,6 @@ const (
 	claudeSessionMarker      = "_session_"
 	claudeMetadataReadLimit  = 512 * 1024
 	claudeMetadataLineLimit  = 200
-	claudeMetadataTitleLimit = 160
 	claudeMetadataCacheLimit = 1000
 	claudeMetadataCacheTTL   = 5 * time.Minute
 	claudeMetadataRetryTTL   = 5 * time.Second
@@ -327,19 +325,11 @@ func readClaudeMetadataFile(path string) (claudeMetadataCacheEntry, error) {
 
 func applyClaudeLocation(metadata *sessiondomain.SessionMetadata, entry claudeTranscriptEntry) {
 	if entry.Cwd != "" {
-		metadata.ProjectName = claudeProjectName(entry.Cwd)
+		metadata.ProjectName = sessionProjectName(entry.Cwd)
 	}
 	if entry.GitBranch != "" {
 		metadata.GitBranch = strings.TrimSpace(entry.GitBranch)
 	}
-}
-
-func claudeProjectName(cwd string) string {
-	cleaned := filepath.Clean(strings.TrimSpace(cwd))
-	if cleaned == "." || cleaned == string(filepath.Separator) {
-		return ""
-	}
-	return filepath.Base(cleaned)
 }
 
 func claudeUserText(content json.RawMessage) string {
@@ -370,19 +360,5 @@ func normalizeClaudeTitle(text string) string {
 	for _, pattern := range claudeIgnoredTextBlocks {
 		text = pattern.ReplaceAllString(text, "")
 	}
-	return truncateClaudeTitle(strings.Join(strings.Fields(text), " "))
-}
-
-func truncateClaudeTitle(text string) string {
-	if utf8.RuneCountInString(text) <= claudeMetadataTitleLimit {
-		return text
-	}
-	seen := 0
-	for index := range text {
-		if seen == claudeMetadataTitleLimit-1 {
-			return text[:index] + "…"
-		}
-		seen++
-	}
-	return text
+	return normalizeSessionTitle(text)
 }

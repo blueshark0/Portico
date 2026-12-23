@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // SQLiteDSN 生成 modernc.org/sqlite 的连接串：_pragma 由驱动在每个新连接上
@@ -21,12 +22,17 @@ func SQLiteDSN(path string) string {
 // SQLiteReadOnlyDSN 打开已存在的 WAL 数据库，不改动其日志设置。
 // query_only 作用于池内每个连接，作为第二道防线。
 func SQLiteReadOnlyDSN(path string) string {
+	return SQLiteReadOnlyDSNWithBusyTimeout(path, 15*time.Second)
+}
+
+// SQLiteReadOnlyDSNWithBusyTimeout 允许读取外部数据库时单独限制锁等待时间。
+func SQLiteReadOnlyDSNWithBusyTimeout(path string, timeout time.Duration) string {
 	uriPath := filepath.ToSlash(path)
 	if filepath.VolumeName(path) != "" && !strings.HasPrefix(uriPath, "/") {
 		uriPath = "/" + uriPath
 	}
 	u := url.URL{Scheme: "file", Path: uriPath}
-	return u.String() + "?mode=ro&_pragma=busy_timeout(15000)&_pragma=query_only(1)"
+	return fmt.Sprintf("%s?mode=ro&_pragma=busy_timeout(%d)&_pragma=query_only(1)", u.String(), timeout.Milliseconds())
 }
 
 // ColumnDef 描述补列迁移中的一个列。

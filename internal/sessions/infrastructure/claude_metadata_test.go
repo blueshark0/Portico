@@ -155,17 +155,17 @@ func TestClaudeMetadataReaderMatchesBatchByRawID(t *testing.T) {
 }
 
 func TestNormalizeClaudeTitleTruncatesByRune(t *testing.T) {
-	exact := strings.Repeat("a", claudeMetadataTitleLimit)
+	exact := strings.Repeat("a", sessionTitleLimit)
 	if got := normalizeClaudeTitle(exact); got != exact {
 		t.Fatalf("title at the limit must stay unchanged: length=%d", len([]rune(got)))
 	}
 
-	long := strings.Repeat("界", claudeMetadataTitleLimit+20)
+	long := strings.Repeat("界", sessionTitleLimit+20)
 	got := normalizeClaudeTitle(long)
-	if !utf8.ValidString(got) || len([]rune(got)) != claudeMetadataTitleLimit || !strings.HasSuffix(got, "…") {
+	if !utf8.ValidString(got) || len([]rune(got)) != sessionTitleLimit || !strings.HasSuffix(got, "…") {
 		t.Fatalf("long title must be valid UTF-8 and truncated with an ellipsis: length=%d", len([]rune(got)))
 	}
-	want := strings.Repeat("界", claudeMetadataTitleLimit-1) + "…"
+	want := strings.Repeat("界", sessionTitleLimit-1) + "…"
 	if got != want {
 		t.Fatalf("unexpected truncated title: got=%q want=%q", got, want)
 	}

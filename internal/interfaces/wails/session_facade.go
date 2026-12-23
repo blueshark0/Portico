@@ -17,9 +17,7 @@ type SessionUsageQuerier interface {
 }
 
 // SessionMetadataReader 读取本地 CLI 的展示信息；失败时列表仍返回绑定与用量。
-type SessionMetadataReader interface {
-	ReadClaudeSessionMetadataBatch(sessionIDs []string) (map[string]sessiondomain.SessionMetadata, error)
-}
+type SessionMetadataReader func(sessionIDs []string) (map[string]sessiondomain.SessionMetadata, error)
 
 // sessionProvider 是会话绑定供应商的展示字段。removed 只在确认当前配置里
 // 没有这个标识时为 true；读取配置失败时名称为空、removed 为 false。
@@ -68,14 +66,14 @@ type RecentSession struct {
 type SessionFacade struct {
 	service   *sessionapp.Service
 	usage     SessionUsageQuerier
-	metadata  SessionMetadataReader
+	metadata  map[kernel.Platform]SessionMetadataReader
 	providers ProviderDirectory
 }
 
 func NewSessionFacade(
 	service *sessionapp.Service,
 	usage SessionUsageQuerier,
-	metadata SessionMetadataReader,
+	metadata map[kernel.Platform]SessionMetadataReader,
 	providers ProviderDirectory,
 ) *SessionFacade {
 	return &SessionFacade{service: service, usage: usage, metadata: metadata, providers: providers}
@@ -113,9 +111,9 @@ func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error
 	if err != nil {
 		return nil, err
 	}
-	readMetadata := f.metadata != nil && platform == kernel.PlatformClaude.String()
+	readMetadata := f.metadata[kernel.Platform(platform)]
 	var sessionIDs []string
-	if len(bindings) > 0 && (f.usage != nil || readMetadata) {
+	if len(bindings) > 0 && (f.usage != nil || readMetadata != nil) {
 		sessionIDs = make([]string, 0, len(bindings))
 		for _, binding := range bindings {
 			sessionIDs = append(sessionIDs, binding.SessionID)
@@ -132,10 +130,10 @@ func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error
 		}
 	}
 	var metadataBySession map[string]sessiondomain.SessionMetadata
-	if readMetadata && len(sessionIDs) > 0 {
-		metadata, metadataErr := f.metadata.ReadClaudeSessionMetadataBatch(sessionIDs)
+	if readMetadata != nil && len(sessionIDs) > 0 {
+		metadata, metadataErr := readMetadata(sessionIDs)
 		if metadataErr != nil {
-			log.Printf("读取 Claude 会话展示信息失败: %v", metadataErr)
+			log.Printf("读取会话展示信息失败: platform=%s err=%v", platform, metadataErr)
 		}
 		metadataBySession = metadata
 	}

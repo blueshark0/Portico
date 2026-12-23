@@ -8,6 +8,7 @@ import (
 	observabilitydomain "portico/internal/observability/domain"
 	sessionapp "portico/internal/sessions/application"
 	sessiondomain "portico/internal/sessions/domain"
+	"portico/internal/shared/kernel"
 )
 
 type sessionListRepo struct {
@@ -62,7 +63,7 @@ type sessionMetadataSpy struct {
 	err      error
 }
 
-func (s *sessionMetadataSpy) ReadClaudeSessionMetadataBatch(sessionIDs []string) (map[string]sessiondomain.SessionMetadata, error) {
+func (s *sessionMetadataSpy) read(sessionIDs []string) (map[string]sessiondomain.SessionMetadata, error) {
 	s.calls = append(s.calls, append([]string(nil), sessionIDs...))
 	return s.metadata, s.err
 }
@@ -77,7 +78,9 @@ func TestSessionFacadeAddsClaudeDisplayMetadata(t *testing.T) {
 		rawID:            {Title: "优化会话标题", ProjectName: "Portico", GitBranch: "main"},
 		"second-session": {Title: "另一条会话"},
 	}}
-	facade := NewSessionFacade(sessionapp.NewService(repo), nil, reader, nil)
+	facade := NewSessionFacade(sessionapp.NewService(repo), nil, map[kernel.Platform]SessionMetadataReader{
+		kernel.PlatformClaude: reader.read,
+	}, nil)
 	summaries, err := facade.ListByPlatform("claude")
 	if err != nil || len(summaries) != 2 {
 		t.Fatalf("unexpected summaries: %+v err=%v", summaries, err)
@@ -89,12 +92,14 @@ func TestSessionFacadeAddsClaudeDisplayMetadata(t *testing.T) {
 	}
 }
 
-func TestSessionFacadeSkipsNonClaudeAndDegradesMetadataErrors(t *testing.T) {
-	repo := &sessionListRepo{bindings: []sessiondomain.SessionBinding{{Platform: "codex", SessionID: "codex-session"}}}
+func TestSessionFacadeSkipsUnregisteredPlatformsAndDegradesMetadataErrors(t *testing.T) {
+	repo := &sessionListRepo{bindings: []sessiondomain.SessionBinding{{Platform: "gemini", SessionID: "gemini-session"}}}
 	reader := &sessionMetadataSpy{}
-	facade := NewSessionFacade(sessionapp.NewService(repo), nil, reader, nil)
-	if _, err := facade.ListByPlatform("codex"); err != nil || len(reader.calls) != 0 {
-		t.Fatalf("non-Claude must skip metadata: calls=%+v err=%v", reader.calls, err)
+	facade := NewSessionFacade(sessionapp.NewService(repo), nil, map[kernel.Platform]SessionMetadataReader{
+		kernel.PlatformClaude: reader.read,
+	}, nil)
+	if _, err := facade.ListByPlatform("gemini"); err != nil || len(reader.calls) != 0 {
+		t.Fatalf("unregistered platform must skip metadata: calls=%+v err=%v", reader.calls, err)
 	}
 
 	repo.bindings = []sessiondomain.SessionBinding{
@@ -107,5 +112,32 @@ func TestSessionFacadeSkipsNonClaudeAndDegradesMetadataErrors(t *testing.T) {
 	if err != nil || len(summaries) != 2 || summaries[0].SessionID != "unreadable" || summaries[0].Title != "" ||
 		summaries[1].SessionID != "readable" || summaries[1].Title != "Available title" {
 		t.Fatalf("metadata error must degrade only display: summaries=%+v err=%v", summaries, err)
+	}
+}
+
+func TestSessionFacadeBatchesOnlyActiveCodexBindings(t *testing.T) {
+	repo := &sessionListRepo{bindings: []sessiondomain.SessionBinding{
+		{Platform: "codex", SessionID: "active"},
+		{Platform: "codex", SessionID: "missing"},
+	}}
+	claude := &sessionMetadataSpy{}
+	codex := &sessionMetadataSpy{metadata: map[string]sessiondomain.SessionMetadata{
+		"active": {Title: "会话标题", ProjectName: "Portico", GitBranch: "main"},
+	}}
+	facade := NewSessionFacade(sessionapp.NewService(repo), &sessionUsageSpy{}, map[kernel.Platform]SessionMetadataReader{
+		kernel.PlatformClaude: claude.read,
+		kernel.PlatformCodex:  codex.read,
+	}, nil)
+	rows, err := facade.ListByPlatform("codex")
+	if err != nil || len(rows) != 2 || len(claude.calls) != 0 || !reflect.DeepEqual(codex.calls, [][]string{{"active", "missing"}}) {
+		t.Fatalf("unexpected list: rows=%+v claude=%v codex=%v err=%v", rows, claude.calls, codex.calls, err)
+	}
+	if rows[0].SessionID != "active" || rows[0].Requests != 3 || rows[0].Title != "会话标题" ||
+		rows[0].ProjectName != "Portico" || rows[0].GitBranch != "main" || rows[1].SessionID != "missing" || rows[1].Title != "" {
+		t.Fatalf("unexpected summaries: %+v", rows)
+	}
+	repo.bindings = nil
+	if _, err := facade.ListByPlatform("codex"); err != nil || len(codex.calls) != 1 {
+		t.Fatalf("empty list must skip metadata: calls=%v err=%v", codex.calls, err)
 	}
 }
