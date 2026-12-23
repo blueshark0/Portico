@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log"
+	"os"
 	"sync"
 	"time"
 
@@ -24,6 +25,8 @@ import (
 	"portico/internal/shared/kernel"
 	"portico/internal/shared/logging"
 	"portico/internal/shared/storage"
+	skillsapp "portico/internal/skills/application"
+	skillsinfra "portico/internal/skills/infrastructure"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/services/dock"
@@ -36,6 +39,8 @@ const defaultSessionCleanupInterval = 5 * time.Minute
 const relayListenAddr = "127.0.0.1:18100"
 
 type Container struct {
+	skills             *skillsapp.Service
+	stopSkills         context.CancelFunc
 	logFile            io.WriteCloser
 	relayServer        *relayhttp.Server
 	cleanupRunner      *sessionapp.CleanupRunner
@@ -117,6 +122,14 @@ func Initialize(appVersion string) (*Container, error) {
 		kernel.PlatformCodex:  platformproxyinfra.NewCodexManager(relayServer.Addr()),
 		kernel.PlatformGemini: platformproxyinfra.NewGeminiManager(relayServer.Addr()),
 	})
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	skillService := skillsapp.New(skillsinfra.Store{Home: home}, skillsinfra.Repository{}, func(client string) (bool, error) {
+		status, err := platformProxyService.GetStatus(client)
+		return status.Enabled, err
+	})
 	configSyncService := configsyncapp.NewService(
 		configsyncinfra.NewSQLiteStore(),
 		configsyncinfra.NewWebDAVClient(),
@@ -130,6 +143,7 @@ func Initialize(appVersion string) (*Container, error) {
 	startStartupMaintenance(pricing)
 
 	return &Container{
+		skills:             skillService,
 		logFile:            logFile,
 		relayServer:        relayServer,
 		cleanupRunner:      sessionapp.NewCleanupRunner(sessionService, defaultSessionCleanupInterval),
@@ -140,7 +154,7 @@ func Initialize(appVersion string) (*Container, error) {
 		obsFacade:          facades.NewObservabilityFacade(obsQueries, routingService),
 		pricingFacade:      facades.NewPricingFacade(pricingService, routingService),
 		appLogFacade:       facades.NewAppLogFacade(observabilityinfra.NewAppLogReader(appLogPath)),
-		proxyFacade:        facades.NewPlatformProxyFacade(platformProxyService),
+		proxyFacade:        facades.NewPlatformProxyFacade(platformProxyService, skillService.Sync),
 		mcpFacade:          facades.NewMcpGatewayFacade(mcpService, platformProxyService, "http://"+relayServer.Addr()+"/mcp"),
 		mcpAggregator:      mcpAggregator,
 		dockService:        dock.New(),
@@ -157,6 +171,7 @@ func (c *Container) ApplicationServices(extra ...application.Service) []applicat
 		application.NewService(c.pricingFacade),
 		application.NewService(c.appLogFacade),
 		application.NewService(c.proxyFacade),
+		application.NewService(facades.NewSkillsFacade(c.skills)),
 		application.NewService(c.mcpFacade),
 		application.NewService(c.dockService),
 	}
@@ -175,6 +190,25 @@ func (c *Container) StartBackground() error {
 	if err := c.relayServer.Start(); err != nil {
 		return err
 	}
+	if c.skills != nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		c.stopSkills = cancel
+		go func() {
+			if err := c.skills.Sync(); err != nil {
+				log.Printf("Skills sync: %v", err)
+			}
+			tick := time.NewTicker(time.Hour)
+			defer tick.Stop()
+			for {
+				c.skills.CheckDue(ctx)
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+				}
+			}
+		}()
+	}
 	if c.cleanupRunner != nil {
 		c.cleanupRunner.Start()
 	}
@@ -191,6 +225,9 @@ func (c *Container) Shutdown() {
 		return
 	}
 	c.shutdownOnce.Do(func() {
+		if c.stopSkills != nil {
+			c.stopSkills()
+		}
 		if c.relayServer != nil {
 			_ = c.relayServer.Stop()
 		}

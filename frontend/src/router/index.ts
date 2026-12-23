@@ -41,6 +41,7 @@ const routes = [
     component: () => import('../components/Mcp/Diagnostics.vue'),
     meta: { nav: 'mcp', crumb: 'mcpDiagnostics' },
   },
+  { path: '/skills', component: () => import('../components/Skills/Index.vue'), meta: { nav: 'skills' } },
   { path: '/settings', component: () => import('../components/General/Index.vue'), meta: { nav: 'settings' } },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]

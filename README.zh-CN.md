@@ -175,6 +175,15 @@ Portico 还能把你的 MCP server 聚合成一个 Streamable HTTP 端点，让�
 
 其他支持 Streamable HTTP 的 MCP 客户端，可使用上面的端点与 bearer 头手动接入。已启用的上游及其工具会即时对下游可见，上游的 `tools/list_changed` 通知会刷新注册表，无需重连。
 
+## Skills 管理
+
+从侧栏进入 **Skills 管理 → 导入技能**，选择 GitHub 仓库或本地目录。GitHub 支持 `owner/repo`、HTTPS 和 SSH 地址，访问私有仓库需要本机 Git 已具备非交互式访问权限。已有克隆请选择仓库根目录，Portico 会识别当前分支。普通技能目录无需 Git。
+
+- 支持含 `SKILL.md` 的目录、单插件仓库，以及 Claude Code 和 Codex 的 Marketplace 清单。清单中的插件需位于同一个仓库。指向同一目录的两个平台清单只产生一份技能记录。
+- 先核对插件、脚本和参考文件，再分别选择 Claude Code 和 Codex。Portico 会复制所选技能目录到 `~/.claude/skills/` 或 `~/.codex/skills/`，保留同名个人目录和手动修改的副本。导入不会执行附带脚本，也不会启用插件的其他功能。可在「客户端同步」查看冲突。
+- 在「来源管理」检查更新，查看差异后再确认。每日检查只在 Portico 运行时执行，不自动安装。已有克隆会获取上游提交，确认后仅允许快进当前分支，未提交改动和分叉都会阻止更新。恢复上一版只恢复 Portico 管理的技能，不回退原仓库。
+- 也可以新建技能，使用 PR 示例编写指令和模板。全局指令只更新 `~/.claude/CLAUDE.md` 和 `~/.codex/AGENTS.md` 中的 Portico 段落。请在新会话中验证客户端能否发现技能。
+
 ## 数据与隐私
 
 所有数据都在本机 `~/.portico/`：
@@ -185,11 +194,12 @@ Portico 还能把你的 MCP server 聚合成一个 Streamable HTTP 端点，让�
 | `request_log.db` | 逐请求用量记录，保留 **30 天** |
 | `session.db` | 会话 → 供应商绑定 |
 | `platformproxy/<platform>.json` | 受管 CLI 配置字段的原值（`0600`） |
+| `skills/library.json` | 技能来源、文件快照、上一版本和全局指令（本机保存，不参与 WebDAV 同步） |
 | `app.log` | 滚动应用日志（10 MB、5 个备份、14 天） |
 | `sync-backups/` | 云端恢复前的本地快照 |
 
 - **API key 以明文存储**在本机 SQLite 中，界面也会明文展示以便复制编辑，请注意本机账户与屏幕安全。
-- **无遥测**：没有统计上报、没有更新探测、没有硬编码的服务端地址。网络请求只发往你配置的供应商、MCP 上游与 WebDAV 服务器。
+- **无遥测**。技能导入和更新检查会通过本机 Git 访问所配置的仓库。
 - **不记录请求内容**：只保存结构化指标，不保存提示词、补全内容或原始 SSE 事件。成本为按 LiteLLM 价格表或自定义价格估算的美元金额，不等于供应商账单。
 - **WebDAV 同步可选**，未配置前不会启用；快照在上传前用你的口令在本机加密。
 
@@ -324,6 +334,7 @@ internal/
   sessions/                          会话 → 供应商粘性（LRU + SQLite）
   observability/                     请求日志、Token 解析、统计、应用日志读取
   platformproxy/                     精细化 CLI 配置修改、MCP 注入与恢复
+  skills/                            技能来源、版本审核、客户端同步和全局指令
   mcpgateway/                        上游连接池、工具注册表、聚合
   configsync/                        加密的 WebDAV 配置同步
   shared/                            kernel 类型、存储、日志、后台 worker

@@ -1,6 +1,7 @@
 // 浏览器直连开发（`pnpm dev`）时 Wails 运行时不可用，
 // 这里通过 setTransport 拦截全部 binding 调用并按 methodID 返回演示数据。
 // `wails3 task dev` 走真实运行时，不会进入此分支（见 main.ts 的探测）。
+import { skillHandlers } from './skills'
 import { setTransport } from '@wailsio/runtime'
 import {
   mockAppLogEntries,
@@ -133,6 +134,7 @@ const mockMcpAuthorized = new Set<number>()
 
 // methodID → handler；未知 ID 返回 null（与真实运行时「方法存在但零值」行为接近）。
 const handlers: Record<number, (...args: any[]) => any> = {
+  ...skillHandlers,
   // accountusagefacade：仅在显式点击查询/刷新时执行，不访问真实网络。
   3666572371: async (platform: string, providerID: string) => {
     const { provider } = mockProviderFor(platform, providerID)

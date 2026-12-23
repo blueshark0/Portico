@@ -1,0 +1,429 @@
+.skills-page {
+  font-size: 14px;
+  color: var(--cs-text);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  --sk-muted: var(--cs-text-secondary);
+}
+.skills-page :is(button, summary, input[type='checkbox']) {
+  cursor: pointer;
+}
+.skills-page button:disabled,
+.skills-page[aria-busy='true'] :is(input, button, textarea, select) {
+  pointer-events: none;
+  opacity: 0.65;
+}
+.skills-page :is(h2, h3, p, small) {
+  margin: 0;
+}
+.skills-page h2 {
+  font-weight: 700;
+  font-size: 18px;
+}
+.skills-page h3 {
+  font-size: 15px;
+  font-weight: 650;
+}
+.skills-page :is(p, small) {
+  color: var(--sk-muted);
+  font-size: 13px;
+  display: block;
+}
+.skills-page small {
+  font-size: 12px;
+}
+.skills-page input[type='checkbox'] {
+  accent-color: var(--cs-brand);
+  width: 16px;
+  height: 16px;
+}
+.skills-page .cs-switch input {
+  width: 0;
+  height: 0;
+}
+.skills-page :is(.cs-input, .cs-select, .cs-textarea, .cs-btn) {
+  font-size: 13px;
+}
+.skills-page label:not(.cs-switch, .sk-line) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-weight: 500;
+}
+.skills-page label :is(input, textarea) {
+  font-weight: 400;
+}
+.skills-page hr {
+  border: none;
+  border-top: 1px solid var(--cs-border);
+  margin: 3px 0;
+}
+.skills-page code {
+  font:
+    13px/1.6 ui-monospace,
+    monospace;
+  display: block;
+}
+.skills-page .sk-code {
+  font:
+    14px/1.75 ui-monospace,
+    monospace;
+}
+.skills-page .cs-switch {
+  width: 36px;
+  height: 20px;
+}
+.skills-page svg {
+  flex-shrink: 0;
+}
+.sk-line,
+.sk-foot,
+.sk-link,
+.sk-tabs,
+.sk-file,
+.sk-tabs button,
+.sk-note,
+.sk-name,
+.sk-group-head strong,
+.sk-group summary {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.sk-line:not(:has(> svg:first-child)):not(:has(> .sk-icon:first-child)) > :last-child,
+.sk-line > :nth-child(3):last-child,
+.sk-note button {
+  margin-left: auto;
+}
+.sk-line {
+  min-width: 0;
+}
+.sk-line > :last-child:is(strong, small) {
+  text-align: right;
+}
+.sk-line input.cs-input {
+  flex: 1;
+  min-width: 0;
+}
+.sk-foot {
+  margin-top: auto;
+  border-top: 1px solid var(--cs-border);
+  padding-top: 18px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.sk-foot > span:first-child {
+  margin-right: auto;
+  color: var(--sk-muted);
+  font-size: 13px;
+}
+.skills-page .sk-link {
+  width: fit-content;
+  color: var(--cs-brand);
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: left;
+}
+.skills-page .sk-link:hover {
+  text-decoration: underline;
+}
+.skills-page .danger {
+  color: var(--cs-danger);
+}
+.sk-tabs {
+  padding: 4px;
+  gap: 4px;
+}
+.sk-tabs button,
+.sk-file {
+  color: var(--cs-info-text);
+  padding: 8px 20px;
+  min-width: 140px;
+  font-weight: 500;
+  border-radius: 7px;
+}
+.sk-tabs button:hover,
+.sk-row:hover,
+.sk-file:hover,
+.sk-tile.selectable:hover {
+  background: var(--cs-row-hover);
+}
+.skills-page .chosen,
+.skills-page .chosen:hover {
+  color: var(--cs-brand);
+  background: var(--cs-brand-tint);
+}
+.sk-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(345px, 1fr);
+  align-items: stretch;
+  gap: 20px;
+}
+.sk-grid.editor {
+  grid-template-columns: 270px minmax(0, 1fr);
+}
+.sk-panel {
+  padding: 21px;
+  min-height: min(655px, calc(100vh - 310px));
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.sk-panel > .sk-line:first-child {
+  min-height: 30px;
+}
+.sk-filters {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 10px;
+}
+.sk-filters label {
+  position: relative;
+}
+.sk-filters svg {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  color: var(--sk-muted);
+}
+.sk-filters input {
+  padding-left: 36px;
+}
+.sk-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 2.2fr) minmax(84px, 1fr) 96px 70px;
+  align-items: center;
+  padding: 10px 12px;
+  gap: 10px;
+  min-height: 68px;
+  border-bottom: 1px solid var(--cs-border);
+  margin-top: -14px;
+}
+.sk-row.chosen {
+  border-radius: 8px;
+  border: 1px solid var(--cs-brand-tint-border);
+}
+.sk-heading {
+  background: var(--cs-field);
+  border: 0;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--sk-muted);
+  margin-top: 0;
+  min-height: 36px;
+  padding-block: 8px;
+}
+.sk-heading span:nth-last-child(-n + 2),
+.sk-row label {
+  justify-self: center;
+}
+.sk-name,
+.sk-origin {
+  min-width: 0;
+  text-align: left;
+}
+.sk-name span {
+  min-width: 0;
+}
+.sk-name :is(small, strong),
+.sk-origin {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.sk-name small {
+  margin-top: 4px;
+}
+.sk-origin {
+  color: var(--cs-info-text);
+  font-size: 13px;
+}
+.sk-empty {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+  min-height: 275px;
+}
+.sk-empty svg {
+  color: var(--cs-brand);
+}
+.sk-icon {
+  display: grid;
+  place-items: center;
+  min-width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  background: var(--cs-brand-tint);
+  color: var(--cs-brand);
+}
+.sk-note,
+.skills-page p.sk-note {
+  padding: 14px 16px;
+  border-radius: 9px;
+  background: var(--cs-brand-tint);
+  color: var(--cs-info-text);
+  font-size: 13px;
+}
+.skills-page .sk-note.warn {
+  background: var(--cs-warning-tint);
+  color: var(--cs-warning);
+}
+.sk-tile {
+  border: 1px solid var(--cs-border);
+  border-radius: 10px;
+  background: var(--cs-field);
+  padding: 16px;
+  display: grid;
+  gap: 13px;
+  text-align: left;
+  min-width: 0;
+}
+.sk-tile.selectable {
+  background: var(--cs-surface);
+}
+.sk-tile.chosen {
+  border-color: var(--cs-brand-tint-border);
+}
+.sk-types {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.sk-group {
+  border: 1px solid var(--cs-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.sk-group-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px 75px;
+  align-items: center;
+  padding: 12px 18px;
+  font-size: 13px;
+  background: var(--cs-field);
+}
+.sk-group .sk-group-head {
+  background: var(--cs-brand-tint);
+}
+.sk-group-head > :nth-last-child(-n + 2) {
+  justify-self: center;
+}
+.sk-group details {
+  padding: 16px 18px;
+}
+.sk-group summary {
+  font-weight: 500;
+}
+.sk-group details p {
+  margin: 10px 0;
+}
+.sk-raw {
+  max-height: 48vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--cs-field);
+  color: var(--cs-text);
+  border: 1px solid var(--cs-border);
+  padding: 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.sk-diff span {
+  display: block;
+}
+.sk-diff .added {
+  color: var(--cs-success);
+  background: var(--cs-success-tint);
+}
+.sk-diff .removed {
+  color: var(--cs-danger);
+  background: var(--cs-danger-tint);
+}
+.sk-markdown h3 {
+  margin: 20px 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--cs-border);
+}
+@media (max-width: 1100px) {
+  .sk-grid:not(.editor) {
+    grid-template-columns: 1fr;
+  }
+  .skills-page .cs-page-head {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 800px) {
+  .sk-grid.editor,
+  .sk-types {
+    grid-template-columns: 1fr;
+  }
+  .sk-tabs button {
+    min-width: 0;
+    padding: 8px;
+  }
+  .skills-page {
+    padding: 18px;
+  }
+  .sk-panel {
+    padding: 14px;
+  }
+  .sk-row {
+    grid-template-columns: minmax(90px, 2fr) minmax(55px, 1fr) 80px 52px;
+  }
+  .skills-page .cs-page-actions {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+  }
+}
+.skills-page .cs-switch span::before {
+  width: 14px;
+  height: 14px;
+}
+.skills-page .cs-switch input:checked + span::before {
+  transform: translateX(16px);
+}
+
+.skills-page .cs-page-sub {
+  margin-top: 8px;
+}
+.sk-panel > .sk-line > .cs-switch,
+.sk-panel > .sk-line > .cs-pill {
+  margin-left: auto;
+}
+.sk-panel .sk-group-head input:disabled {
+  opacity: 0.45;
+}
+.skills-page button:focus-visible,
+.skills-page .cs-switch:focus-within span {
+  outline: 2px solid var(--cs-brand);
+  outline-offset: 2px;
+}
+.skills-page .sk-tile.selectable .sk-line svg:last-child {
+  margin-left: auto;
+}
+.skills-page .sk-line > code {
+  word-break: break-word;
+}
+.sk-diff {
+  white-space: pre-wrap;
+  max-height: 330px;
+}
+.skills-page .sk-line :is(div, code) {
+  min-width: 0;
+}
+@media (max-width: 1200px) {
+  .skills-page .cs-page-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .sk-panel {
+    min-height: 0;
+  }
+}

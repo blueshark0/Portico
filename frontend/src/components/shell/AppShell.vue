@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, type Component } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Home, Layers, History, MessagesSquare, Plug, Settings } from 'lucide-vue-next'
+import { Home, Layers, History, MessagesSquare, Plug, BookOpenCheck, Settings } from 'lucide-vue-next'
 import QuickSwitchModal from '../QuickSwitch/QuickSwitchModal.vue'
 import { useQuickSwitch } from '../../composables/useQuickSwitch'
 
@@ -16,6 +16,7 @@ const NAV_ITEMS: ReadonlyArray<{ key: string; icon: Component; to: string }> = [
   { key: 'logs', icon: History, to: '/logs' },
   { key: 'sessions', icon: MessagesSquare, to: '/sessions' },
   { key: 'mcp', icon: Plug, to: '/mcp' },
+  { key: 'skills', icon: BookOpenCheck, to: '/skills' },
 ]
 
 const activeNav = computed(() => (route.meta.nav as string) || 'dashboard')
@@ -133,9 +134,13 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
   flex-direction: column;
   gap: 12px;
   margin-top: 30px;
+  overflow-y: auto;
+  flex-shrink: 1;
+  scrollbar-width: none;
 }
 
 .shell-nav-item {
+  flex-shrink: 0;
   width: 52px;
   height: 48px;
   border-radius: var(--cs-r-nav);

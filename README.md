@@ -175,6 +175,15 @@ Portico also aggregates your MCP servers into a single Streamable HTTP endpoint,
 
 For any other MCP client that supports Streamable HTTP, connect manually to the endpoint above with the bearer header. Enabled upstreams and their tools are visible downstream immediately, and upstream `tools/list_changed` notifications refresh the registry without a reconnect.
 
+## Skills
+
+Open **Skills → Import skills** and choose a GitHub repository or local folder. GitHub accepts `owner/repo`, HTTPS and SSH addresses. Configure non-interactive Git access for private repositories. Select the root of an existing clone to track its current branch. Plain skill folders do not require Git.
+
+- Import a folder with `SKILL.md`, a standalone plugin, or a Claude Code or Codex marketplace. Plugin entries must point inside the repository. The two manifests can share a single skill directory.
+- Review the plugins, scripts and reference files before choosing clients. Portico copies selected skills into `~/.claude/skills/` or `~/.codex/skills/`. It preserves existing personal folders and manually edited copies. Import does not run bundled scripts or enable other plugin features. Check **Client sync** for conflicts.
+- Check for updates under **Sources** and review changes before applying them. Daily checks run while Portico is open and never install automatically. For existing clones, Git fetches upstream changes and only fast-forwards the current branch after confirmation. Local changes or divergent history block the update. Restoring a previous skill version leaves the source repository intact.
+- Create a custom skill with the PR example and template. Global instructions update only the Portico block in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. Check discovery in a new client session.
+
 ## Data & privacy
 
 Everything lives in `~/.portico/` on your machine:
@@ -185,11 +194,12 @@ Everything lives in `~/.portico/` on your machine:
 | `request_log.db` | Per-request usage records, retained for **30 days** |
 | `session.db` | Session → provider bindings |
 | `platformproxy/<platform>.json` | Previous values of managed CLI config fields (`0600`) |
+| `skills/library.json` | Skill sources, files, previous snapshots and global instructions (local only, excluded from WebDAV sync) |
 | `app.log` | Rotating application log (10 MB, 5 backups, 14 days) |
 | `sync-backups/` | Local snapshots taken before a cloud restore |
 
 - **API keys are stored in plaintext** in the local SQLite database, and the UI displays them so you can copy and edit them. Protect your user account accordingly.
-- **No telemetry.** Portico has no analytics, update pinging or hard-coded service endpoints. Network traffic goes only to the providers, MCP upstreams and WebDAV server you configure.
+- **No telemetry.** Skill imports and update checks use local Git to access configured repositories.
 - **No request contents.** Only structured metrics are logged — never prompts, completions or raw SSE events. Costs are estimates in USD from the LiteLLM price table or your custom prices, not your provider's invoice.
 - **WebDAV sync is optional** and off until you configure it. Snapshots are encrypted on your machine with your passphrase before upload.
 
@@ -324,6 +334,7 @@ internal/
   sessions/                          session → provider stickiness (LRU + SQLite)
   observability/                     request logs, token parsing, stats, app log reader
   platformproxy/                     surgical CLI config edits, MCP injection, restore
+  skills/                            Skill sources, version review, client sync and instructions
   mcpgateway/                        upstream pool, tool registry, aggregation
   configsync/                        encrypted WebDAV config sync
   shared/                            kernel types, storage, logging, background worker
