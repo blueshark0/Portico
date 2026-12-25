@@ -18,6 +18,7 @@ import (
 	observabilityinfra "portico/internal/observability/infrastructure"
 	platformproxyapp "portico/internal/platformproxy/application"
 	platformproxyinfra "portico/internal/platformproxy/infrastructure"
+	"portico/internal/plugins"
 	routingapp "portico/internal/routing/application"
 	routinginfra "portico/internal/routing/infrastructure"
 	sessionapp "portico/internal/sessions/application"
@@ -40,7 +41,7 @@ const relayListenAddr = "127.0.0.1:18100"
 
 type Container struct {
 	skills             *skillsapp.Service
-	stopSkills         context.CancelFunc
+	plugins            *plugins.Service
 	logFile            io.WriteCloser
 	relayServer        *relayhttp.Server
 	cleanupRunner      *sessionapp.CleanupRunner
@@ -146,8 +147,10 @@ func Initialize(appVersion string) (*Container, error) {
 
 	startStartupMaintenance(pricing)
 
+	pluginService := plugins.New(home, "http://"+relayServer.Addr()+"/mcp", mcpAggregator)
 	return &Container{
 		skills:             skillService,
+		plugins:            pluginService,
 		logFile:            logFile,
 		relayServer:        relayServer,
 		cleanupRunner:      sessionapp.NewCleanupRunner(sessionService, defaultSessionCleanupInterval),
@@ -158,8 +161,8 @@ func Initialize(appVersion string) (*Container, error) {
 		obsFacade:          facades.NewObservabilityFacade(obsQueries, routingService),
 		pricingFacade:      facades.NewPricingFacade(pricingService, routingService),
 		appLogFacade:       facades.NewAppLogFacade(observabilityinfra.NewAppLogReader(appLogPath)),
-		proxyFacade:        facades.NewPlatformProxyFacade(platformProxyService, skillService.Sync),
-		mcpFacade:          facades.NewMcpGatewayFacade(mcpService, platformProxyService, "http://"+relayServer.Addr()+"/mcp"),
+		proxyFacade:        facades.NewPlatformProxyFacade(platformProxyService, nil),
+		mcpFacade:          facades.NewMcpGatewayFacade(mcpService, platformProxyService, "http://"+relayServer.Addr()+"/mcp", pluginService.IndependentGateway),
 		mcpAggregator:      mcpAggregator,
 		dockService:        dock.New(),
 	}, nil
@@ -177,6 +180,7 @@ func (c *Container) ApplicationServices(extra ...application.Service) []applicat
 		application.NewService(c.proxyFacade),
 		application.NewService(facades.NewSkillsFacade(c.skills)),
 		application.NewService(c.mcpFacade),
+		application.NewService(facades.NewPluginsFacade(c.plugins)),
 		application.NewService(c.dockService),
 	}
 	services = append(services, extra...)
@@ -194,24 +198,10 @@ func (c *Container) StartBackground() error {
 	if err := c.relayServer.Start(); err != nil {
 		return err
 	}
-	if c.skills != nil {
-		ctx, cancel := context.WithCancel(context.Background())
-		c.stopSkills = cancel
-		go func() {
-			if err := c.skills.Sync(); err != nil {
-				log.Printf("Skills sync: %v", err)
-			}
-			tick := time.NewTicker(time.Hour)
-			defer tick.Stop()
-			for {
-				c.skills.CheckDue(ctx)
-				select {
-				case <-ctx.Done():
-					return
-				case <-tick.C:
-				}
-			}
-		}()
+	if c.plugins != nil {
+		if err := c.plugins.Start(); err != nil {
+			log.Printf("Plugin catalog unavailable: %v", err)
+		}
 	}
 	if c.cleanupRunner != nil {
 		c.cleanupRunner.Start()
@@ -229,9 +219,6 @@ func (c *Container) Shutdown() {
 		return
 	}
 	c.shutdownOnce.Do(func() {
-		if c.stopSkills != nil {
-			c.stopSkills()
-		}
 		if c.relayServer != nil {
 			_ = c.relayServer.Stop()
 		}

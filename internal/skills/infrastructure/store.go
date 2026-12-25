@@ -20,6 +20,12 @@ func (s Store) file() string { return filepath.Join(s.Home, ".portico", "skills"
 
 func (s Store) Load() (d.State, error) {
 	var state d.State
+	// 迁移完成后旧入口只保留绑定兼容性，禁止第二个写入者重新分发旧数据。
+	if _, e := os.Stat(filepath.Join(s.Home, ".portico", "plugins.json")); e == nil {
+		return state, errors.New("use_plugin_manager")
+	} else if !os.IsNotExist(e) {
+		return state, e
+	}
 	raw, err := os.ReadFile(s.file())
 	if err == nil {
 		if err = json.Unmarshal(raw, &state); err != nil {
@@ -100,12 +106,23 @@ func writeBundle(dir string, b d.Bundle) error {
 	return nil
 }
 
+func (s Store) SkillDigest(key string) (string, error) {
+	_, v, err := s.inspect(key)
+	return v, err
+}
 func (s Store) inspect(key string) (string, string, error) {
 	client, name, ok := strings.Cut(key, "/")
 	if !ok || !d.ValidName(name) || (client != "claude" && client != "codex") || !filepath.IsLocal(name) {
 		return "", "", errors.New("invalid skill destination")
 	}
 	dir := filepath.Join(s.Home, "."+client, "skills", name)
+	for _, parent := range []string{filepath.Dir(filepath.Dir(dir)), filepath.Dir(dir)} {
+		if info, e := os.Lstat(parent); e == nil && !info.IsDir() {
+			return dir, "", errors.New("unsafe skill parent")
+		} else if e != nil && !os.IsNotExist(e) {
+			return dir, "", e
+		}
+	}
 	fi, err := os.Lstat(dir)
 	if os.IsNotExist(err) {
 		return dir, "", nil
@@ -150,6 +167,18 @@ func (s Store) Status(st d.State, desired map[string]string) (map[string]string,
 
 // 变更只作用于内容仍与安装记录相符的目录。先构建临时目录，所有文件和状态保存成功后才清理旧版。
 func (s Store) Commit(st *d.State, old d.Instructions, desired map[string]string, advance func() error) (err error) {
+	return s.CommitFiles(st, old, desired, func() error {
+		if advance != nil {
+			if err := advance(); err != nil {
+				return err
+			}
+		}
+		return s.Save(*st)
+	})
+}
+
+// CommitFiles 允许插件目录按资源独立提交。若回执无法保存，文件仍可回退。
+func (s Store) CommitFiles(st *d.State, old d.Instructions, desired map[string]string, save func() error) (err error) {
 	var undo, cleanup []func()
 	defer func() {
 		if err != nil {
@@ -278,10 +307,5 @@ func (s Store) Commit(st *d.State, old d.Instructions, desired map[string]string
 			}
 		})
 	}
-	if advance != nil {
-		if err = advance(); err != nil {
-			return err
-		}
-	}
-	return s.Save(*st)
+	return save()
 }

@@ -35,13 +35,14 @@ const routes = [
     component: () => import('../components/Logs/SessionTrace.vue'),
     meta: { nav: 'sessions', crumb: 'sessionTrace' },
   },
-  { path: '/mcp', component: () => import('../components/Mcp/Index.vue'), meta: { nav: 'mcp' } },
+  { path: '/mcp', component: () => import('../components/Mcp/Index.vue'), meta: { nav: 'plugins' } },
   {
     path: '/mcp/diagnostics',
     component: () => import('../components/Mcp/Diagnostics.vue'),
-    meta: { nav: 'mcp', crumb: 'mcpDiagnostics' },
+    meta: { nav: 'plugins', crumb: 'mcpDiagnostics' },
   },
-  { path: '/skills', component: () => import('../components/Skills/Index.vue'), meta: { nav: 'skills' } },
+  { path: '/plugins', component: () => import('../components/Plugins/Index.vue'), meta: { nav: 'plugins' } },
+  { path: '/skills', redirect: '/plugins?view=skill' },
   { path: '/settings', component: () => import('../components/General/Index.vue'), meta: { nav: 'settings' } },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]

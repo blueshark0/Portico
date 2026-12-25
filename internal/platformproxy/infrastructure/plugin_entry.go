@@ -1,0 +1,147 @@
+package infrastructure
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+var ErrEntryConflict = errors.New("conflict")
+
+// PluginEntry 的名称已经通过 McpServer.Validate。目标只包含该服务的网关绑定。
+type PluginEntry struct {
+	Home, Client, Name, Endpoint, Binding string
+}
+
+func (e PluginEntry) read() (string, []byte, error) {
+	path := filepath.Join(e.Home, ".claude.json")
+	initial := []byte("{}\n")
+	if e.Client == "codex" {
+		path = filepath.Join(e.Home, ".codex", "config.toml")
+		initial = nil
+		if fi, err := os.Lstat(filepath.Dir(path)); err == nil && !fi.IsDir() {
+			return "", nil, ErrEntryConflict
+		}
+	} else if e.Client != "claude" {
+		return "", nil, ErrEntryConflict
+	}
+	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
+		return "", nil, ErrEntryConflict
+	}
+	b, _, err := readConfigFile(path, initial)
+	return path, b, err
+}
+func (e PluginEntry) digest(b []byte) (string, error) {
+	var doc map[string]any
+	field := "mcp_servers"
+	if e.Client == "claude" {
+		field = "mcpServers"
+		if validateJSONObject(b) != nil || json.Unmarshal(b, &doc) != nil {
+			return "", ErrEntryConflict
+		}
+	} else if toml.Unmarshal(b, &doc) != nil {
+		return "", ErrEntryConflict
+	}
+	v, ok := doc[field]
+	if !ok {
+		return "", nil
+	}
+	servers, ok := v.(map[string]any)
+	if !ok {
+		return "", ErrEntryConflict
+	}
+	item, ok := servers[e.Name]
+	if !ok {
+		return "", nil
+	}
+	data, err := json.Marshal(item)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+func (e PluginEntry) Digest() (string, error) {
+	_, b, err := e.read()
+	if err != nil {
+		return "", err
+	}
+	return e.digest(b)
+}
+func (e PluginEntry) edit(data []byte, enable bool) ([]byte, error) {
+	if e.Client == "claude" {
+		headers := map[string]string{"Authorization": codexMcpAuthorization}
+		if e.Binding != "" {
+			headers["X-Portico-Binding"] = e.Binding
+		}
+		raw, err := json.Marshal(claudeMcpEntry{Type: "http", URL: e.Endpoint, Headers: headers})
+		if err != nil {
+			return nil, err
+		}
+		return applyJSONFieldEdits(data, []jsonFieldEdit{{Path: "mcpServers." + e.Name, Raw: string(raw), Present: enable}})
+	}
+	path := []string{"mcp_servers", e.Name}
+	if !enable {
+		return removeTOMLSubtree(data, path)
+	}
+	fields := []codexMcpField{
+		{path: appendTOMLPath(path, "url"), raw: strconv.Quote(e.Endpoint)},
+		{path: appendTOMLPath(path, "http_headers", "Authorization"), raw: strconv.Quote(codexMcpAuthorization)},
+	}
+	if e.Binding != "" {
+		fields = append(fields, codexMcpField{path: appendTOMLPath(path, "http_headers", "X-Portico-Binding"), raw: strconv.Quote(e.Binding)})
+	}
+	var err error
+	for _, f := range fields {
+		data, err = applyTOMLFieldEdit(data, f.path, f.raw, true)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return data, nil
+}
+
+// 比对单条回执，提交前复核整个文件，避免覆盖同一时间其他工具的写入。
+func (e PluginEntry) Commit(owned string, enable bool, save func(string) error) error {
+	path, before, err := e.read()
+	if err != nil {
+		return err
+	}
+	current, err := e.digest(before)
+	if err != nil {
+		return err
+	}
+	if current != "" && owned != current {
+		return ErrEntryConflict
+	}
+	if (current != "") == enable {
+		return save(current)
+	}
+	after, err := e.edit(before, enable)
+	if err != nil {
+		return err
+	}
+	next, err := e.digest(after)
+	if err != nil || (next != "") != enable {
+		return ErrEntryConflict
+	}
+	_, check, err := e.read()
+	if err != nil || !bytes.Equal(check, before) {
+		return ErrEntryConflict
+	}
+	if err = writeConfigFileIfChanged(path, before, after); err != nil {
+		return err
+	}
+	if err = save(next); err != nil {
+		if _, b, re := e.read(); re == nil && bytes.Equal(b, after) {
+			err = errors.Join(err, writeConfigFileIfChanged(path, after, before))
+		}
+	}
+	return err
+}

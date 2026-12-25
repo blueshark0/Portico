@@ -146,6 +146,7 @@ const openDiagnostics = (server?: McpServerRecord) => {
   <div class="cs-page" @click="closeMenu">
     <div class="cs-page-head">
       <div>
+        <button class="cs-btn" @click="router.push('/plugins')">← {{ t('shell.nav.plugins') }}</button>
         <h1 class="cs-page-title">{{ t('mcpPage.title') }}</h1>
         <p class="cs-page-sub">{{ t('mcpPage.subtitle') }}</p>
       </div>

@@ -162,6 +162,9 @@ func (a *Aggregator) syncOnce(ctx context.Context) error {
 		a.mu.Unlock()
 		return nil
 	}
+	for id, b := range a.bound {
+		desired[id] = b.config
+	}
 	for id, up := range a.ups {
 		cfg, ok := desired[id]
 		if ok {
@@ -248,6 +251,7 @@ func (a *Aggregator) finishConnect(id int64, gen int64, session UpstreamSession,
 		}
 		return
 	}
+	connErr = diagnosticError(id, connErr)
 	if errors.Is(connErr, ErrAuthorizationRequired) {
 		// 不设 nextRetry：reconciler 只重试 failed 态，这里会一直停到用户授权
 		// （Reconnect）或配置变更为止。
@@ -303,6 +307,7 @@ func (a *Aggregator) markFailed(serverID int64, session UpstreamSession, callErr
 	a.flushCatalogLocked()
 	up.session = nil
 	name := cfg.Name
+	callErr = diagnosticError(serverID, callErr)
 	if errors.Is(callErr, ErrAuthorizationRequired) {
 		// 令牌中途失效且无法刷新：重连也只会得到同样的结果，直接等用户授权。
 		up.state = StateNeedsAuth
@@ -345,4 +350,15 @@ func (a *Aggregator) onOAuthResult(id int64, authErr error) {
 	if up := a.ups[id]; up != nil && up.state == StateNeedsAuth {
 		up.err = authErr.Error()
 	}
+}
+
+// 插件 URL、命令参数和远端错误可能含有私密配置。
+func diagnosticError(id int64, err error) error {
+	if id >= 0 || err == nil {
+		return err
+	}
+	if errors.Is(err, ErrAuthorizationRequired) {
+		return ErrAuthorizationRequired
+	}
+	return errors.New("plugin upstream unavailable")
 }

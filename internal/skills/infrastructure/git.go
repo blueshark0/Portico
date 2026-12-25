@@ -195,7 +195,7 @@ func exportTree(ctx context.Context, root, rev, dest string) error {
 	}
 	defer stream.Close()
 	tr := tar.NewReader(stream)
-	var limit budget
+	var total, files int64
 	extract := func() error {
 		for {
 			h, err := tr.Next()
@@ -212,8 +212,11 @@ func exportTree(ctx context.Context, root, rev, dest string) error {
 			if h.Typeflag != tar.TypeReg || !filepath.IsLocal(h.Name) || strings.ContainsAny(h.Name, "\\:") {
 				return fmt.Errorf("unsupported archive entry: %s", h.Name)
 			}
-			if err = limit.add(h.Size); err != nil {
-				return err
+			// 仓库可以包含未发布的文档和测试文件，实际技能仍受 32 MiB / 3000 文件限制。
+			total += h.Size
+			files++
+			if h.Size < 0 || total > 128<<20 || files > 12000 {
+				return errors.New("archive exceeds limits")
 			}
 			name := filepath.Join(dest, h.Name)
 			if err = os.MkdirAll(filepath.Dir(name), 0700); err != nil {

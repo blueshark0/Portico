@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, type Component } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Home, Layers, History, MessagesSquare, Plug, BookOpenCheck, Settings } from 'lucide-vue-next'
+import { Home, Layers, History, MessagesSquare, LayoutGrid, Settings } from 'lucide-vue-next'
 import QuickSwitchModal from '../QuickSwitch/QuickSwitchModal.vue'
 import { useQuickSwitch } from '../../composables/useQuickSwitch'
 
@@ -15,8 +15,7 @@ const NAV_ITEMS: ReadonlyArray<{ key: string; icon: Component; to: string }> = [
   { key: 'providers', icon: Layers, to: '/providers' },
   { key: 'logs', icon: History, to: '/logs' },
   { key: 'sessions', icon: MessagesSquare, to: '/sessions' },
-  { key: 'mcp', icon: Plug, to: '/mcp' },
-  { key: 'skills', icon: BookOpenCheck, to: '/skills' },
+  { key: 'plugins', icon: LayoutGrid, to: '/plugins' },
 ]
 
 const activeNav = computed(() => (route.meta.nav as string) || 'dashboard')

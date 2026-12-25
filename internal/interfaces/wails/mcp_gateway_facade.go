@@ -10,13 +10,14 @@ import (
 
 // McpGatewayFacade 暴露 MCP 网关管理与 CLI 注入能力给前端。
 type McpGatewayFacade struct {
-	mcpService   *mcpapp.Service
-	proxyService *platformproxyapp.Service
-	endpoint     string
+	mcpService    *mcpapp.Service
+	proxyService  *platformproxyapp.Service
+	endpoint      string
+	changeGateway func(string, bool) error
 }
 
-func NewMcpGatewayFacade(mcpService *mcpapp.Service, proxyService *platformproxyapp.Service, endpoint string) *McpGatewayFacade {
-	return &McpGatewayFacade{mcpService: mcpService, proxyService: proxyService, endpoint: endpoint}
+func NewMcpGatewayFacade(mcpService *mcpapp.Service, proxyService *platformproxyapp.Service, endpoint string, changeGateway func(string, bool) error) *McpGatewayFacade {
+	return &McpGatewayFacade{mcpService: mcpService, proxyService: proxyService, endpoint: endpoint, changeGateway: changeGateway}
 }
 
 func (f *McpGatewayFacade) List() ([]mcpdomain.McpServer, error) {
@@ -84,10 +85,10 @@ func (f *McpGatewayFacade) GetInjectionStatus(platform string) (bool, error) {
 
 // Inject 向目标平台配置注入网关条目（幂等）。
 func (f *McpGatewayFacade) Inject(platform string) error {
-	return f.proxyService.InjectMcpGateway(platform)
+	return f.changeGateway(platform, true)
 }
 
 // RemoveInjection 从目标平台配置移除网关条目（幂等）。
 func (f *McpGatewayFacade) RemoveInjection(platform string) error {
-	return f.proxyService.RemoveMcpGateway(platform)
+	return f.changeGateway(platform, false)
 }

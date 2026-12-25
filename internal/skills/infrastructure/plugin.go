@@ -1,0 +1,207 @@
+package infrastructure
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	d "portico/internal/skills/domain"
+)
+
+// Publication 只包含清单指定的资源，不访问其中的远程 marketplace 条目。
+type Publication struct {
+	Input                   d.Input
+	Name, Version, Revision string
+	Bundles                 map[string]d.Bundle
+	Servers                 []json.RawMessage
+}
+
+func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
+	var out Publication
+	in.Location = strings.TrimSpace(in.Location)
+	if in.Subdir != "" {
+		if !filepath.IsLocal(in.Subdir) {
+			return out, errors.New("invalid_root")
+		}
+		in.Subdir = filepath.ToSlash(filepath.Clean(in.Subdir))
+		if in.Subdir == "." {
+			in.Subdir = ""
+		}
+	}
+	in.Daily = false
+	root := in.Location
+	var err error
+	switch in.Kind {
+	case "local", "clone":
+		if !filepath.IsAbs(root) {
+			return out, errors.New("invalid_root")
+		}
+		root, err = filepath.EvalSymlinks(root)
+		if err != nil {
+			return out, err
+		}
+		in.Location = root
+		in.Kind = "local"
+	case "github":
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		in.Location, err = github(root)
+		if err != nil {
+			return out, err
+		}
+		temp, err := os.MkdirTemp("", "portico-publication-*")
+		if err != nil {
+			return out, err
+		}
+		defer os.RemoveAll(temp)
+		repo := filepath.Join(temp, "repo")
+		root = filepath.Join(temp, "tree")
+		args := []string{"clone", "--bare", "--single-branch", "--depth=1"}
+		if in.Branch != "" {
+			if strings.HasPrefix(in.Branch, "-") {
+				return out, errors.New("invalid_ref")
+			}
+			if _, err = git(ctx, temp, "check-ref-format", "refs/heads/"+in.Branch); err != nil {
+				return out, err
+			}
+			args = append(args, "--branch", in.Branch)
+		}
+		if _, err = git(ctx, temp, append(args, "--", in.Location, repo)...); err != nil {
+			return out, err
+		}
+		out.Revision, err = git(ctx, repo, "rev-parse", "--verify", "HEAD")
+		if err != nil {
+			return out, err
+		}
+		if err = exportTree(ctx, repo, out.Revision, root); err != nil {
+			return out, err
+		}
+	default:
+		return out, errors.New("invalid_source")
+	}
+	out.Input = in
+	dir, err := safePath(root, in.Subdir)
+	if err != nil {
+		return out, err
+	}
+	paths := map[string]bool{}
+	mcpPaths := map[string]bool{".mcp.json": true}
+	for _, file := range []string{".claude-plugin/plugin.json", ".codex-plugin/plugin.json"} {
+		var meta struct {
+			Name, Version      string
+			Skills, McpServers json.RawMessage
+		}
+		found, err := manifest(dir, file, &meta)
+		if err != nil {
+			return out, err
+		}
+		if !found {
+			continue
+		}
+		if meta.Name == "" || out.Name != "" && !strings.EqualFold(meta.Name, out.Name) {
+			return out, errors.New("invalid_manifest")
+		}
+		out.Name = meta.Name
+		if meta.Version != "" {
+			out.Version = meta.Version
+		}
+		var list []string
+		if len(meta.Skills) == 0 {
+			list = []string{"skills"}
+		} else if err = pathsOf(meta.Skills, &list); err != nil {
+			return out, err
+		}
+		for _, p := range list {
+			paths[filepath.Clean(p)] = true
+		}
+		if len(meta.McpServers) > 0 {
+			if meta.McpServers[0] == '{' {
+				out.Servers = append(out.Servers, meta.McpServers)
+			} else {
+				if err = pathsOf(meta.McpServers, &list); err != nil {
+					return out, err
+				}
+				for _, p := range list {
+					mcpPaths[filepath.Clean(p)] = true
+				}
+			}
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(mcpPaths)) {
+		var raw json.RawMessage
+		found, err := manifest(dir, path, &raw)
+		if err != nil {
+			return out, err
+		}
+		if found {
+			out.Servers = append(out.Servers, raw)
+		} else if path != ".mcp.json" {
+			return out, errors.New("missing_manifest")
+		}
+	}
+	if out.Name == "" {
+		out.Name = filepath.Base(strings.TrimSuffix(in.Location, ".git"))
+		if in.Subdir != "" {
+			out.Name = filepath.Base(dir)
+		}
+		if _, err := safePath(dir, "skills"); err == nil {
+			paths["skills"] = true
+		} else if os.IsNotExist(err) {
+			paths["."] = true
+		} else {
+			return out, err
+		}
+	}
+	out.Bundles = map[string]d.Bundle{}
+	seen := map[string]bool{}
+	var limit budget
+	for sub := range paths {
+		base, err := safePath(dir, sub)
+		if os.IsNotExist(err) && sub == "skills" {
+			continue
+		}
+		if err != nil {
+			return out, err
+		}
+		roots, err := skillRoots(base)
+		if err != nil {
+			return out, err
+		}
+		for _, path := range roots {
+			if seen[path] {
+				continue
+			}
+			seen[path] = true
+			if slices.Contains([]string{"test", "tests", "fixtures", "__tests__"}, strings.ToLower(filepath.Base(path))) {
+				continue
+			}
+			b, err := readBundle(path, &limit)
+			if err != nil {
+				return out, err
+			}
+			h, _, err := parse(b["SKILL.md"].Data)
+			if err != nil {
+				return out, err
+			}
+			if _, exists := out.Bundles[h.Name]; exists {
+				return out, errors.New("duplicate_resource")
+			}
+			out.Bundles[h.Name] = b
+		}
+	}
+	return out, nil
+}
+func pathsOf(raw json.RawMessage, out *[]string) error {
+	var single string
+	if json.Unmarshal(raw, &single) == nil {
+		*out = []string{single}
+		return nil
+	}
+	return json.Unmarshal(raw, out)
+}
