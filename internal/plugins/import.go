@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/goccy/go-yaml"
 	"github.com/google/uuid"
 	m "portico/internal/mcpgateway/domain"
 	d "portico/internal/skills/domain"
@@ -39,9 +38,9 @@ type publication struct {
 	Titles              map[string]string
 }
 type plan struct {
-	input      Import
-	preview    Preview
-	hash, base string
+	input               Import
+	preview             Preview
+	hash, base, targets string
 }
 
 func hash(v any) string { b, _ := json.Marshal(v); return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -51,6 +50,7 @@ func (pub *publication) put(kind, name, title string, v payload) error {
 		return errors.New("duplicate_resource")
 	}
 	v.Baseline = v.digest()
+	v.Files = fingerprints(v.Bundle)
 	pub.Items[k] = v
 	pub.Titles[k] = title
 	return nil
@@ -131,7 +131,7 @@ func (pub *publication) servers(raw []byte) error {
 		}
 		r, v, err := draftValue(Draft{Server: &server})
 		if err != nil {
-			return err
+			return errors.New("invalid_server · mcpServers." + name)
 		}
 		if err = pub.put("mcp", r.Name, r.Title, v); err != nil {
 			return err
@@ -147,43 +147,19 @@ func read(ctx context.Context, in Import) (publication, error) {
 		pub.Name = in.Name
 		list := in.Items
 		if in.Source.Kind == "config" {
-			if len(in.Config) > 8<<20 {
-				return pub, errors.New("invalid_config")
-			}
-			var anyConfig any
-			if yaml.Unmarshal([]byte(in.Config), &anyConfig) != nil {
-				return pub, errors.New("invalid_config")
-			}
-			raw, err := json.Marshal(anyConfig)
+			var err error
+			list, err = pub.config(in)
 			if err != nil {
-				return pub, errors.New("invalid_config")
-			}
-			var cfg struct {
-				Name         string
-				MCPServers   json.RawMessage
-				CodexServers json.RawMessage `json:"mcp_servers"`
-				Skills       []Draft
-			}
-			if json.Unmarshal(raw, &cfg) != nil {
-				return pub, errors.New("invalid_config")
-			}
-			if pub.Name == "" {
-				pub.Name = cfg.Name
-			}
-			list = cfg.Skills
-			if cfg.MCPServers == nil {
-				cfg.MCPServers = cfg.CodexServers
-			}
-			if cfg.MCPServers != nil {
-				if err = pub.servers(cfg.MCPServers); err != nil {
-					return pub, err
-				}
+				return pub, err
 			}
 		}
 		for _, v := range list {
 			r, data, err := draftValue(v)
 			if err != nil {
 				return pub, err
+			}
+			if _, ok := pub.Items[r.Kind+"/"+r.Name]; ok {
+				return pub, errors.New("duplicate_resource")
 			}
 			if err = pub.put(r.Kind, r.Name, r.Title, data); err != nil {
 				return pub, err
@@ -198,13 +174,8 @@ func read(ctx context.Context, in Import) (publication, error) {
 		if src.Revision != "" {
 			pub.Version = strings.TrimSpace(pub.Version + " " + src.Revision)
 		}
-		if src.Input.Kind == "github" && src.Input.Subdir == "" {
-			repo := strings.ToLower(strings.TrimSuffix(src.Input.Location, ".git"))
-			// 只按已核实的完整发布仓库标记，解析逻辑与厂商无关。
-			switch repo {
-			case "https://github.com/figma/mcp-server-guide", "https://github.com/makenotion/claude-code-notion-plugin", "https://github.com/larksuite/cli":
-				pub.Kind = "official"
-			}
+		if trusted(src.Input, src.Publisher) {
+			pub.Kind = "official"
 		}
 		for name, b := range src.Bundles {
 			if err = pub.put("skill", name, name, payload{Bundle: b}); err != nil {
@@ -253,7 +224,10 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 	old := map[string]Resource{}
 	if pub.Kind != "custom" {
 		for _, q := range st.Plugins {
-			if q.ID == in.UpdateID || q.Kind != "custom" && q.Source.Location == pub.Source.Location && q.Source.Subdir == pub.Source.Subdir {
+			if q.ID == in.UpdateID || q.Kind != "custom" && sameRoot(q.Source, pub.Source) {
+				if q.Removing != nil {
+					return Preview{}, errors.New("unfinished")
+				}
 				out.Update = true
 				out.Plugin.ID = q.ID
 				out.Plugin.Name = q.Name
@@ -270,11 +244,13 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 		r := Resource{Endpoint: endpointHint(data), ID: k, Kind: kind, Name: name, Title: pub.Titles[k], Files: slices.Sorted(maps.Keys(data.Bundle)), Status: map[string]string{}, Change: "add"}
 		if prev, ok := old[k]; ok {
 			delete(old, k)
-			r.ID, r.Selected = prev.ID, prev.Selected
+			r.ID, r.Selected, r.Aliases = prev.ID, prev.Selected, prev.Aliases
 			saved := st.Data[prev.ID]
 			switch {
 			case prev.Origin != "source":
 				r.Change = "keep"
+			case kind == "skill":
+				s.compareSkill(st, st.find(out.Plugin.ID), &r, data)
 			case saved.digest() != saved.Baseline:
 				r.Change = "skip"
 			case saved.Baseline == data.Baseline:
@@ -297,7 +273,7 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 		r.Change = "keep"
 		out.Plugin.Resources = append(out.Plugin.Resources, r)
 	}
-	s.pending = &plan{input: in, preview: out, hash: hash(pub), base: hash(st)}
+	s.pending = &plan{input: in, preview: out, hash: hash(pub), base: hash(st), targets: s.snapshot(out.Plugin)}
 	return out, nil
 }
 
@@ -310,6 +286,11 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 	}
 	pub, err := read(ctx, plan.input)
 	if err != nil || hash(pub) != plan.hash {
+		s.mu.Lock()
+		if s.pending == plan {
+			s.pending = nil
+		}
+		s.mu.Unlock()
 		return Catalog{}, errors.New("stale")
 	}
 	s.mu.Lock()
@@ -318,7 +299,10 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 	if err != nil {
 		return Catalog{}, err
 	}
-	if plan != s.pending || plan.base != hash(st) {
+	if plan != s.pending || plan.base != hash(st) || plan.preview.Update && plan.targets != s.snapshot(plan.preview.Plugin) {
+		if s.pending == plan {
+			s.pending = nil
+		}
 		return Catalog{}, errors.New("stale")
 	}
 	preview := plan.preview
@@ -337,9 +321,17 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 	p.Version, p.Source, p.Kind = pub.Version, pub.Source, pub.Kind
 	changed := map[string]bool{}
 	var notes []string
+	partial := map[string]string{}
 	for _, r := range preview.Plugin.Resources {
 		data := pub.Items[r.Kind+"/"+r.Name]
 		action := r.Change
+		if hasSkipped(r.Diff) {
+			for _, diff := range r.Diff {
+				if strings.HasPrefix(diff, "! ") {
+					notes = append(notes, r.Name+"/"+diff[2:]+" · skip")
+				}
+			}
+		}
 		r.Diff = nil
 		r.Change = ""
 		r.Status = nil
@@ -360,7 +352,27 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			changed[st.add(p, r, data)] = true
 		case "update":
 			if data.Server != nil {
-				data.Server.ID = st.Data[r.ID].Server.ID
+				old := st.Data[r.ID].Server
+				data.Server.ID = old.ID
+				if !old.OAuthIdentityEquals(*data.Server) {
+					st.Next--
+					data.Server.ID = st.Next
+				}
+			} else {
+				old := st.Data[r.ID]
+				data = s.compareSkill(st, p, &r, data)
+				for _, c := range clients {
+					k := key(r.ID, c)
+					if rec, ok := st.Written[k]; ok {
+						if rec.Files == nil && rec.Digest == old.digest() {
+							rec.Files = fingerprints(old.Bundle)
+							st.Written[k] = rec
+						}
+						if cur, e := s.inspect(r, c); e == nil && cur != "" && cur != rec.Digest {
+							partial[k] = cur
+						}
+					}
+				}
 			}
 			st.Data[r.ID] = data
 			p.item(r.ID).Files = r.Files
@@ -370,7 +382,7 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			notes = append(notes, r.Name+" · "+action)
 		}
 	}
-	if err = s.persist(st); err != nil {
+	if err = s.persistImport(st, p, plan.input); err != nil {
 		return Catalog{}, err
 	}
 	s.pending = nil
@@ -382,12 +394,88 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			if !p.Enabled.Has(c) || !r.Selected.Has(c) {
 				continue
 			}
-			if err = s.deliver(st, r, c, true); err != nil {
-				notes = append(notes, deliveryNotice(c, r.Name, err))
+			if digest := partial[key(r.ID, c)]; digest != "" {
+				k := key(r.ID, c)
+				err = s.partial(st, r, c, st.Written[k], digest)
+				if err != nil {
+					notes = append(notes, deliveryNotice(c, r.Name, err))
+				}
+				continue
+			}
+			if err = s.attempt(st, r, c, true); err != nil {
+				notes = append(notes, deliveryNotice(c, r.target(c), err))
 			}
 		}
+	}
+	if err = s.persist(st); err != nil {
+		return Catalog{}, err
 	}
 	s.bind(st)
 	notes = append(notes, fmt.Sprintf("%d · applied", len(changed)))
 	return s.view(st, p.ID, notes), nil
+}
+
+func repository(location string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.Replace(location, "git@github.com:", "https://github.com/", 1), ".git"))
+}
+func sameRoot(a, b d.Input) bool {
+	if a.Kind == "github" && b.Kind == "github" {
+		return repository(a.Location) == repository(b.Location) && a.Subdir == b.Subdir
+	}
+	if a.Kind == "clone" {
+		a.Kind = "local"
+	}
+	return a.Kind == b.Kind && a.Location == b.Location && a.Subdir == b.Subdir
+}
+func trusted(in d.Input, publisher string) bool {
+	if in.Kind != "github" || in.Subdir != "" || publisher == "" {
+		return false
+	}
+	known := map[string]string{
+		"https://github.com/figma/mcp-server-guide":               "Figma",
+		"https://github.com/makenotion/claude-code-notion-plugin": "Notion Labs",
+		"https://github.com/larksuite/cli":                        "@larksuite/cli",
+	}
+	return known[repository(in.Location)] == publisher
+}
+
+// 手填表单的 OAuth 引用随预览保留，最终确认后才绑定到新建服务。
+func (s *Service) persistImport(st *library, p *Plugin, in Import) error {
+	if in.Source.Kind != "manual" {
+		return s.persist(st)
+	}
+	grants := map[int64]string{}
+	saved := false
+	defer func() {
+		for id, ref := range grants {
+			if saved {
+				s.OAuth.CancelDraft(ref)
+			} else {
+				_ = s.OAuth.Clear(context.Background(), id)
+			}
+		}
+	}()
+	for _, item := range in.Items {
+		if item.AuthRef == "" || item.Server == nil {
+			continue
+		}
+		if s.OAuth == nil {
+			return errors.New("needs_auth")
+		}
+		for _, r := range p.Resources {
+			if r.Kind != "mcp" || r.Name != item.Server.Name {
+				continue
+			}
+			a := st.Data[r.ID].Server
+			if err := s.OAuth.CommitDraft(item.AuthRef, *a); err != nil {
+				return err
+			}
+			grants[a.ID] = item.AuthRef
+		}
+	}
+	if err := s.persist(st); err != nil {
+		return err
+	}
+	saved = true
+	return nil
 }

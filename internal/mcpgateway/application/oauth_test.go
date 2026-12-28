@@ -783,3 +783,41 @@ func TestOAuthTestConnectionReportsNeedsAuth(t *testing.T) {
 		t.Fatalf("应报告需要授权: %+v", result)
 	}
 }
+
+func TestDraftOAuth(t *testing.T) {
+	f := newOAuthFixture(t, nil)
+	cfg := domain.McpServer{Type: domain.ServerTypeHTTP, URL: f.upstream.srv.URL + "/mcp", Name: "example", AuthType: domain.AuthTypeOAuth, ID: -3}
+	ctx := t.Context()
+	start := func() Authorization {
+		v, e := f.manager.BeginDraft(ctx, cfg)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return v
+	}
+	canceled := start()
+	f.manager.CancelDraft(canceled.Ref)
+	if f.manager.DraftState(canceled.Ref) != "failed" {
+		t.Fatal("cancel")
+	}
+	v := start()
+	if f.browse(v.URL).Code != 200 || f.manager.DraftState(v.Ref) != "authorized" {
+		t.Fatal("callback")
+	}
+	if cred, _ := f.store.GetOAuthCredential(ctx, cfg.ID); cred != nil {
+		t.Fatal("early write")
+	}
+	bad := cfg
+	bad.URL += "/other"
+	if f.manager.CommitDraft(v.Ref, bad) == nil {
+		t.Fatal("wrong endpoint")
+	}
+	if err := f.manager.CommitDraft(v.Ref, cfg); err != nil {
+		t.Fatal(err)
+	}
+	f.manager.CancelDraft(v.Ref)
+	f.boot()
+	if res, e := f.agg.TestConnection(ctx, cfg); e != nil || !res.Success {
+		t.Fatal("grant unavailable after restart")
+	}
+}

@@ -1,0 +1,140 @@
+2026-12-28 | Linux amd64 | go1.26.10 | Node v24.19.0 | pnpm 9.15.9
+Wails v3.1.0 › Generate Bindings
+ INFO  Processed: 436 Packages, 13 Services, 91 Methods, 3 Enums, 59 Models, 0 Events in 3.328520676s.
+== go vet + go build -tags gtk3 ==
+GTK3 vet and build passed
+== go test -tags gtk3 -race -count=1 ./... ==
+ok  	portico/internal/app/bootstrap	2.574s
+ok  	portico/internal/configsync/application	16.109s
+ok  	portico/internal/configsync/infrastructure	1.232s
+ok  	portico/internal/interfaces/http/relay	2.419s
+ok  	portico/internal/interfaces/wails	1.155s
+ok  	portico/internal/mcpgateway	1.082s
+ok  	portico/internal/mcpgateway/application	5.961s
+ok  	portico/internal/mcpgateway/domain	1.020s
+ok  	portico/internal/mcpgateway/infrastructure	2.372s
+ok  	portico/internal/observability/application	2.554s
+ok  	portico/internal/observability/infrastructure	58.097s
+ok  	portico/internal/platformproxy/infrastructure	2.409s
+ok  	portico/internal/plugins	8.477s
+ok  	portico/internal/routing/application	1.019s
+ok  	portico/internal/routing/domain	1.019s
+ok  	portico/internal/routing/infrastructure	5.622s
+ok  	portico/internal/sessions/application	1.033s
+ok  	portico/internal/sessions/infrastructure	4.092s
+ok  	portico/internal/shared/kernel	1.018s
+ok  	portico/internal/shared/logging	1.025s
+ok  	portico/internal/shared/storage	2.040s
+ok  	portico/internal/skills/infrastructure	1.380s
+ok  	portico/resources/model-pricing	15.126s
+== selected regression tests, PORTICO_SAMPLES set ==
+--- PASS: TestV1ReadOnlyUpgrade (0.01s)
+--- PASS: TestSelectedSections (0.04s)
+--- PASS: TestSkillRoundTripPreview (0.04s)
+--- PASS: TestRenameRejectedPreservesCatalog (0.04s)
+--- PASS: TestPausedEditsAndEmptySelection (0.13s)
+--- PASS: TestReadOnlyClientRetry (0.03s)
+--- PASS: TestConfigPaths (0.00s)
+--- PASS: TestRootsAndFileIdentity (0.01s)
+--- PASS: TestClientAliasLifecycle (0.17s)
+--- PASS: TestStaleTargetsAndPartialFiles (0.13s)
+--- PASS: TestRemoveResumeAfterRestart (0.11s)
+--- PASS: TestUninstallMigrateAndReinstall (0.22s)
+--- PASS: TestExistingReadOnlyInventory (0.02s)
+--- PASS: TestCreationAndRename (0.16s)
+--- PASS: TestMigrationAndSelection (0.13s)
+--- PASS: TestImportConflictRetry (0.08s)
+--- PASS: TestUpdateAndUninstall (0.14s)
+--- PASS: TestPinnedPublications (5.64s)
+    --- PASS: TestPinnedPublications/figma (0.29s)
+    --- PASS: TestPinnedPublications/notion (0.47s)
+    --- PASS: TestPinnedPublications/lark (4.87s)
+--- PASS: TestPartialDeliveryAndRetry (0.05s)
+--- PASS: TestIndependentAndSourceProtection (0.01s)
+--- PASS: TestGenericPluginAndBounds (0.00s)
+--- PASS: TestMixedSelectionAndIgnoredLegacyFields (0.25s)
+--- PASS: TestAddedAndRemovedResourcesOnRefresh (0.05s)
+--- PASS: TestDocumentedExample (0.00s)
+ok  	portico/internal/plugins	8.522s
+--- PASS: TestBindingIsolation (0.04s)
+--- PASS: TestOAuthAuthorizeConnectAndSurviveRestart (0.04s)
+--- PASS: TestOAuthRefreshRotationPersisted (0.04s)
+--- PASS: TestOAuthRefreshOnRejectedAccessToken (0.04s)
+--- PASS: TestOAuthRefreshRejectedFallsBackToNeedsAuth (0.06s)
+--- PASS: TestOAuthFreshTokenRejectedDoesNotLoopRefreshing (0.03s)
+--- PASS: TestOAuthExpiryDuringSessionMovesToNeedsAuth (0.03s)
+--- PASS: TestOAuthRegistrationRejected (0.01s)
+--- PASS: TestOAuthPreregisteredClient (0.04s)
+--- PASS: TestOAuthCallbackStateIsSingleUse (0.03s)
+--- PASS: TestOAuthDeniedByUser (0.01s)
+--- PASS: TestOAuthCredentialLifecycle (0.08s)
+--- PASS: TestOAuthTokenNeverFollowsURLChange (0.04s)
+--- PASS: TestOAuthBeginOnServerWithoutAuth (0.00s)
+--- PASS: TestOAuthTestConnectionReportsNeedsAuth (0.00s)
+--- PASS: TestDraftOAuth (0.01s)
+ok  	portico/internal/mcpgateway/application	1.523s
+== pnpm install --frozen-lockfile --offline (isolated copy) ==
+Lockfile is up to date, resolution step is skipped
+== frozen-tests ==
+ Test Files  26 passed (26)
+      Tests  157 passed (157)
+   Duration  6.93s (transform 4.64s, setup 0ms, import 11.06s, tests 4.94s, environment 10.39s)
+== frozen-build ==
+> vue-tsc && vite build --mode production
+✓ built in 5.10s
+== all-front ==
+ Test Files  26 passed (26)
+      Tests  157 passed (157)
+   Duration  7.92s (transform 5.64s, setup 0ms, import 12.35s, tests 5.95s, environment 11.96s)
+== front-build ==
+> vue-tsc && vite build --mode production
+✓ built in 4.58s
+== Chrome / Vite with test bridge ==
+UI + Go isolated smoke passed
+== Native GTK3 / Xvfb ==
+LISTEN 0      4096   127.0.0.1:18100 0.0.0.0:*
+     0x20000e "Portico": ("Portico" "Portico")  1150x800+145+100  +145+100
+Unauthenticated MCP HTTP 401
+Isolated SQLite created
+Independent Codex configuration unchanged
+A connection to the bus can't be made
+== Claude Code 2.1.144 and Codex 0.180.0 ==
+=== RUN   TestLocalCLIs
+2026/12/28 19:28:43 mcpgateway: 上游 "probe" 已连接，注册 1 个工具
+=== RUN   TestLocalCLIs/claude
+    cli_test.go:102: MCP list connected
+    cli_test.go:112: skill present in local Claude request
+    cli_test.go:126: real client tool call reached upstream
+    cli_test.go:140: revoked binding rejected with HTTP 403
+    cli_test.go:163: clean after withdrawal
+=== RUN   TestLocalCLIs/codex
+    cli_test.go:210: tool listed
+    cli_test.go:218: skill listed
+    cli_test.go:126: real client tool call reached upstream
+    cli_test.go:140: revoked binding rejected with HTTP 403
+    cli_test.go:163: clean after withdrawal
+--- PASS: TestLocalCLIs (2.67s)
+    --- PASS: TestLocalCLIs/claude (1.88s)
+    --- PASS: TestLocalCLIs/codex (0.73s)
+PASS
+ok  	portico/internal/plugins	3.694s
+== Claude Code 2.1.352 and Codex 0.180.0 (final run) ==
+=== RUN   TestLocalCLIs
+=== RUN   TestLocalCLIs/claude
+2026/12/28 19:37:17 mcpgateway: 上游 "probe" 已连接，注册 1 个工具
+    cli_test.go:102: MCP list connected
+    cli_test.go:112: skill present in local Claude request
+    cli_test.go:126: real client tool call reached upstream
+    cli_test.go:140: revoked binding rejected with HTTP 403
+    cli_test.go:163: clean after withdrawal
+=== RUN   TestLocalCLIs/codex
+    cli_test.go:210: tool listed
+    cli_test.go:218: skill listed
+    cli_test.go:126: real client tool call reached upstream
+    cli_test.go:140: revoked binding rejected with HTTP 403
+    cli_test.go:163: clean after withdrawal
+--- PASS: TestLocalCLIs (2.05s)
+    --- PASS: TestLocalCLIs/claude (0.94s)
+    --- PASS: TestLocalCLIs/codex (1.02s)
+PASS
+ok  	portico/internal/plugins	3.070s

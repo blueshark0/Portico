@@ -194,6 +194,14 @@ func (a *Aggregator) makeCallHandler(serverID int64, upstreamName string) mcp.To
 			a.markFailed(serverID, session, err)
 			return toolErrorResult(fmt.Sprintf("调用上游 MCP 服务失败: %v", diagnosticError(serverID, err))), nil
 		}
+		if serverID < 0 && res != nil && !res.IsError && req.Extra != nil {
+			token := req.Extra.Header.Get("X-Portico-Binding")
+			a.mu.Lock()
+			if a.bindings[token] == serverID && a.ups[serverID] == up {
+				a.called[token] = true
+			}
+			a.mu.Unlock()
+		}
 		return res, nil
 	}
 }

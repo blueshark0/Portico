@@ -16,10 +16,10 @@ import (
 
 // Publication 只包含清单指定的资源，不访问其中的远程 marketplace 条目。
 type Publication struct {
-	Input                   d.Input
-	Name, Version, Revision string
-	Bundles                 map[string]d.Bundle
-	Servers                 []json.RawMessage
+	Input                              d.Input
+	Name, Version, Revision, Publisher string
+	Bundles                            map[string]d.Bundle
+	Servers                            []json.RawMessage
 }
 
 func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
@@ -96,6 +96,7 @@ func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
 		var meta struct {
 			Name, Version      string
 			Skills, McpServers json.RawMessage
+			Author             json.RawMessage
 		}
 		found, err := manifest(dir, file, &meta)
 		if err != nil {
@@ -108,6 +109,10 @@ func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
 			return out, errors.New("invalid_manifest")
 		}
 		out.Name = meta.Name
+		var author struct{ Name string }
+		if json.Unmarshal(meta.Author, &author) == nil && author.Name != "" {
+			out.Publisher = author.Name
+		}
 		if meta.Version != "" {
 			out.Version = meta.Version
 		}
@@ -146,6 +151,11 @@ func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
 		}
 	}
 	if out.Name == "" {
+		var pkg struct{ Name, Version string }
+		if ok, e := manifest(dir, "package.json", &pkg); ok && e == nil {
+			out.Publisher = pkg.Name
+			out.Version = pkg.Version
+		}
 		out.Name = filepath.Base(strings.TrimSuffix(in.Location, ".git"))
 		if in.Subdir != "" {
 			out.Name = filepath.Base(dir)
@@ -162,6 +172,9 @@ func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
 	seen := map[string]bool{}
 	var limit budget
 	for sub := range paths {
+		if fixtureDir(sub) {
+			continue
+		}
 		base, err := safePath(dir, sub)
 		if os.IsNotExist(err) && sub == "skills" {
 			continue
@@ -178,7 +191,7 @@ func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
 				continue
 			}
 			seen[path] = true
-			if slices.Contains([]string{"test", "tests", "fixtures", "__tests__"}, strings.ToLower(filepath.Base(path))) {
+			if fixtureDir(filepath.Base(path)) {
 				continue
 			}
 			b, err := readBundle(path, &limit)
@@ -204,4 +217,28 @@ func pathsOf(raw json.RawMessage, out *[]string) error {
 		return nil
 	}
 	return json.Unmarshal(raw, out)
+}
+
+// ReadDeclaredSkill 仅读取配置声明的单个目录，不递归发现旁边的插件。
+func ReadDeclaredSkill(root, rel string) (string, d.Bundle, error) {
+	dir, err := safePath(root, rel)
+	if err != nil || rel == "" {
+		return "", nil, errors.New("invalid_root")
+	}
+	b, err := readBundle(dir, &budget{})
+	if err != nil {
+		return "", nil, err
+	}
+	h, _, err := parse(b["SKILL.md"].Data)
+	return h.Name, b, err
+}
+
+func fixtureDir(path string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
+		switch strings.ToLower(part) {
+		case "test", "tests", "fixtures", "__tests__", "__fixtures__", "testdata":
+			return true
+		}
+	}
+	return false
 }

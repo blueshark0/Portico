@@ -213,6 +213,12 @@ func (m *OAuthManager) adoptToken(serverID int64, oc *oauth2.Config, tok *oauth2
 		TokenType:    tok.TokenType,
 		Expiry:       tok.Expiry,
 	}
+	if serverID <= draftStart {
+		if err := m.captureDraft(cred); err != nil {
+			return nil, err
+		}
+		return oauth2.StaticTokenSource(tok), nil
+	}
 	if err := m.store.SaveOAuthCredential(context.Background(), cred); err != nil {
 		return nil, fmt.Errorf("保存 OAuth 凭证失败: %w", err)
 	}
@@ -237,6 +243,16 @@ func (m *OAuthManager) finishFlow(flow *oauthFlow, err error) {
 		delete(m.active, flow.serverID)
 	}
 	published := flow.published
+	if flow.serverID <= draftStart {
+		published = false
+		if err != nil {
+			for ref, g := range m.drafts {
+				if g.cfg.ID == flow.serverID {
+					delete(m.drafts, ref)
+				}
+			}
+		}
+	}
 	notify := m.notify
 	m.mu.Unlock()
 

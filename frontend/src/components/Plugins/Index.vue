@@ -2,7 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, ChevronDown, Plus, ChevronRight, RefreshCw } from 'lucide-vue-next'
+import { ArrowLeft, Plus, ChevronRight, RefreshCw } from 'lucide-vue-next'
 import {
   api,
   Catalog,
@@ -10,7 +10,6 @@ import {
   Draft,
   Import,
   Input,
-  Instructions,
   clients,
   label,
   type Plugin,
@@ -18,8 +17,9 @@ import {
   type Preview,
   type Client,
 } from '../../services/plugins'
-import { McpServer, ServerType } from '../../services/mcp'
+import { McpServer, ServerType, fetchMcpServers } from '../../services/mcp'
 import { skills } from '../../services/skills'
+import { openExternal } from '../../utils/openExternal'
 import { getErrorMessage } from '../../utils/errors'
 import BaseModal from '../common/BaseModal.vue'
 import ResourceEditor from './ResourceEditor.vue'
@@ -35,7 +35,24 @@ const cat = ref(new Catalog()),
   notes = ref<string[]>([])
 const menu = ref(''),
   filter = ref('all'),
-  screen = ref(route.query.view === 'skill' ? 'skill' : 'overview')
+  screen = ref(['mcp', 'skill'].includes(String(route.query.view)) ? String(route.query.view) : 'overview')
+const tabs = ['overview', 'mcp', 'skill']
+const originView = ref(screen.value)
+const local = ref<McpServer[]>([])
+const inspect = ref<{ resource: Resource; content: string }>()
+async function showResource(p: Plugin, r: Resource) {
+  await run(async () => {
+    inspect.value = { resource: r, content: await api.Inspect(p.id, r.id) }
+  })
+}
+function tab(view: string) {
+  navigate(view)
+  originView.value = view
+  if (view === 'mcp')
+    void run(async () => {
+      local.value = (await fetchMcpServers()) || []
+    })
+}
 const current = ref(''),
   editing = ref(false),
   newName = ref(''),
@@ -44,6 +61,13 @@ const plugin = computed(() => cat.value.plugins.find((p) => p.id === current.val
 const shown = computed(() =>
   cat.value.plugins.filter((p) => filter.value === 'all' || filter.value === p.kind),
 )
+const independent = computed(() => cat.value.existing?.filter((item) => item.kind === screen.value) || [])
+function authorizeSaved(p: Plugin, r: Resource) {
+  void run(async () => {
+    await openExternal(await api.AuthorizeSaved(p.id, r.id))
+    notes.value = [tr('authorizing')]
+  })
+}
 const rows = computed(() =>
   cat.value.plugins
     .flatMap((p) =>
@@ -53,12 +77,35 @@ const rows = computed(() =>
     )
     .filter(({ p }) => screen.value !== 'detail' || p.id === plugin.value?.id),
 )
-const rules = ref(new Instructions()),
-  draft = ref(new Draft()),
+const draft = ref(new Draft()),
   manual = ref(false)
 const input = ref(new Import({ source: new Input({ kind: 'github' }) })),
   review = ref<Preview>(),
   targets = ref<Record<string, Clients>>({})
+const previousSource = computed(() => cat.value.plugins.find((p) => p.id === review.value?.plugin.id))
+const alias = ref<{ owner?: Plugin; r: Resource; c: Client; name: string }>()
+function cancelAlias() {
+  alias.value = undefined
+  error.value = ''
+}
+function changeInput(kind: string) {
+  input.value.source = new Input({ kind })
+  input.value.config = ''
+}
+function saveAlias() {
+  const a = alias.value
+  if (!a) return
+  void run(async () => {
+    if (a.owner) accept(await api.Alias(a.owner.id, a.r.id, a.c, a.name))
+    else if (review.value) {
+      const name = review.value.plugin.name
+      review.value = await api.PreviewAlias(review.value.token, a.r.id, a.c, a.name)
+      review.value.plugin.name = name
+      targets.value[a.r.id][a.c] = true
+    }
+    alias.value = undefined
+  })
+}
 const confirm = ref(false),
   removing = ref<Resource>(),
   localName = ref('')
@@ -95,7 +142,11 @@ async function run(fn: () => Promise<void>) {
   try {
     await fn()
   } catch (e) {
-    const key = getErrorMessage(e, 'failed')
+    const [key, location] = getErrorMessage(e, 'failed').split(' · ')
+    if (location && te('plugins.' + key)) {
+      error.value = tr(key) + ' · ' + location
+      return
+    }
     error.value = te('plugins.' + key) ? tr(key) : key.endsWith(' · retry') ? explain(key) : tr('failed')
   } finally {
     busy.value = false
@@ -110,20 +161,21 @@ function navigate(view: string, id = '') {
   choice.value = ''
   notes.value = []
   if (view === 'import') input.value = new Import({ source: new Input({ kind: 'github' }) })
-  if (view === 'instructions') rules.value = Instructions.createFrom(JSON.stringify(cat.value.instructions))
 }
 function accept(result: Catalog, focus = false) {
   cat.value = result
   if (focus) {
-    filter.value = 'all'
-    navigate(result.focus ? 'detail' : 'overview', result.focus)
+    navigate(result.focus ? 'detail' : originView.value, result.focus)
   }
   notes.value = result.notices || []
 }
 function refresh() {
   return run(async () => accept(await api.List()))
 }
-onMounted(refresh)
+onMounted(async () => {
+  await refresh()
+  if (screen.value === 'mcp') tab('mcp')
+})
 function back() {
   if (screen.value === 'editor' && manual.value) {
     screen.value = 'import'
@@ -139,7 +191,7 @@ function back() {
     navigate('detail', current.value)
     return
   }
-  navigate('overview')
+  navigate(originView.value)
 }
 function toggle(p: Plugin, c: Client, r?: Resource) {
   if (!r && !selected(p, c)) {
@@ -196,6 +248,11 @@ function cancelRemoval() {
   confirm.value = false
   if (screen.value !== 'detail') current.value = ''
 }
+function resume(p: Plugin) {
+  const pending = p.removing
+  if (!pending) return
+  run(async () => accept(await api.Remove(p.id, pending.resourceId, pending.localName), true))
+}
 function destroy() {
   void run(async () => {
     const result = await api.Remove(current.value, removing.value?.id || '', localName.value)
@@ -203,9 +260,31 @@ function destroy() {
     accept(result, true)
   })
 }
+const outdated = ref(false)
+const mixed = computed(() =>
+  review.value?.plugin.resources.some((r) => r.diff?.some((line) => line.startsWith('! '))),
+)
+const actionable = computed(
+  () =>
+    !review.value?.update ||
+    review.value.plugin.resources.some((r) => ['add', 'update'].includes(r.change)) ||
+    previousSource.value?.source.branch !== review.value.plugin.source.branch,
+)
+function applyPreview() {
+  void run(async () => {
+    if (!review.value || outdated.value || !actionable.value) return
+    try {
+      accept(await api.Apply(review.value.token, review.value.plugin.name, targets.value), true)
+    } catch (e) {
+      if (getErrorMessage(e, '') === 'stale') outdated.value = true
+      throw e
+    }
+  })
+}
 function preview(p?: Plugin) {
   void run(async () => {
     const v = await api.Preview(p ? new Import({ updateId: p.id }) : input.value)
+    outdated.value = false
     review.value = v
     targets.value = Object.fromEntries(v.plugin.resources.map((r) => [r.id, new Clients(r.selected)]))
     if (p) current.value = p.id
@@ -214,61 +293,73 @@ function preview(p?: Plugin) {
 }
 function act(key: string) {
   if (key === 'newSkill' || key === 'newMcp') editor(key === 'newSkill' ? 'skill' : 'mcp')
-  else if (key === 'diagnostics') void router.push('/mcp/diagnostics')
-  else if (key === 'independent') void router.push('/mcp')
   else navigate(key)
 }
-const more = ['mcp', 'skill', 'sources', 'instructions', 'sync', 'diagnostics', 'independent']
 const issues = ['failed', 'conflict', 'retry', 'needs_auth']
 const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includes(r.status[c] || ''))
 </script>
 
 <template>
   <section class="cs-page pg" :inert="busy" :aria-busy="busy" @click="menu = ''" @keydown.esc="menu = ''">
-    <button v-if="screen !== 'overview'" class="pg-link pg-row pg-back" @click="back">
+    <button v-if="!tabs.includes(screen)" class="pg-link pg-row pg-back" @click="back">
       <ArrowLeft :size="15" />{{ tr(screen === 'preview' && !review?.update ? 'import' : 'overview') }}
     </button>
-    <p v-if="error && !confirm" class="pg-alert" role="alert">{{ error }}</p>
+    <p v-if="error && !confirm && !alias" class="pg-alert" role="alert">{{ error }}</p>
     <div v-if="notes.length" class="pg-hint" role="status">
       <div v-for="msg in notes" :key="msg">{{ explain(msg) }}</div>
     </div>
     <div v-if="busy" class="pg-loading">{{ tr('working') }}</div>
-    <template v-if="screen === 'overview'">
+    <template v-if="tabs.includes(screen)">
       <header class="cs-page-head">
         <h1 class="cs-page-title">{{ tr('overview') }}</h1>
         <div class="pg-row">
-          <div v-for="m in ['more', 'add']" :key="m" class="pg-menu">
+          <button
+            v-if="screen === 'mcp'"
+            class="pg-link"
+            @click="router.push('/mcp/diagnostics?view=upstream')"
+          >
+            {{ tr('upstream') }}
+          </button>
+          <button v-if="screen === 'mcp'" class="pg-link" @click="router.push('/mcp/diagnostics')">
+            {{ tr('diagnostics') }}
+          </button>
+          <div class="pg-menu">
             <button
-              class="cs-btn"
-              :class="{ 'cs-btn--primary': m === 'add' }"
-              :aria-expanded="menu === m"
-              @click.stop="menu = menu === m ? '' : m"
+              class="cs-btn cs-btn--primary"
+              :aria-expanded="!!menu"
+              @click.stop="menu = menu ? '' : 'add'"
             >
-              <Plus v-if="m === 'add'" :size="16" />{{ tr(m) }}<ChevronDown v-if="m === 'more'" :size="14" />
+              <Plus :size="16" />{{ tr('add') }}
             </button>
-            <div v-if="menu === m" class="cs-card pg-pop">
-              <button
-                v-for="key in m === 'more' ? more : ['import', 'newMcp', 'newSkill']"
-                :key="key"
-                @click="act(key)"
-              >
+            <div v-if="menu" class="cs-card pg-pop">
+              <button v-for="key in ['import', 'newMcp', 'newSkill']" :key="key" @click="act(key)">
                 {{ tr(key) }}
               </button>
             </div>
           </div>
         </div>
       </header>
-      <div class="pg-filter">
-        <button
-          v-for="f in ['all', 'official', 'custom', 'third']"
-          :key="f"
-          :aria-pressed="filter === f"
-          @click="filter = f"
-        >
-          {{ tr(f) }}
-        </button>
+      <div class="pg-between">
+        <div class="pg-filter">
+          <button v-for="view in tabs" :key="view" :aria-pressed="screen === view" @click="tab(view)">
+            {{ tr(view === 'overview' ? 'tab' : view + 'Tag') }}
+          </button>
+        </div>
+        <div v-if="screen === 'overview'" class="pg-row">
+          <span class="pg-muted">{{ tr('origin') }}</span>
+          <div class="pg-filter">
+            <button
+              v-for="f in ['all', 'official', 'custom', 'third']"
+              :key="f"
+              :aria-pressed="filter === f"
+              @click="filter = f"
+            >
+              {{ tr(f) }}
+            </button>
+          </div>
+        </div>
       </div>
-      <div class="cs-card pg-table">
+      <div v-if="screen === 'overview'" class="cs-card pg-table">
         <table>
           <thead>
             <tr>
@@ -282,7 +373,7 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
           <tbody>
             <tr v-for="p in shown" :key="p.id">
               <td>
-                <button class="pg-ident" @click="navigate('detail', p.id)">
+                <button :aria-label="p.name" class="pg-ident" @click="navigate('detail', p.id)">
                   <img v-if="icon(p)" :src="'/plugins/' + icon(p)" alt="" /><span
                     v-else
                     class="pg-avatar"
@@ -347,7 +438,7 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
             <div v-else class="pg-row">
               <h1 class="cs-page-title">{{ plugin.name }}</h1>
               <span class="pg-badge">{{ tr(plugin.kind) }}</span
-              ><button class="pg-link" @click="beginRename(plugin)">
+              ><button v-if="plugin.kind === 'custom'" class="pg-link" @click="beginRename(plugin)">
                 {{ tr('rename') }}
               </button>
             </div>
@@ -362,7 +453,11 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
           ><button class="pg-link pg-danger" @click="remove()">{{ tr('uninstall') }}</button>
         </div>
       </header>
-      <div class="cs-card pg-box pg-between pg-masters">
+      <div v-if="plugin.removing" class="pg-alert">
+        {{ tr('unfinished') }}
+        <button class="pg-link" @click="resume(plugin)">{{ tr('retryAction') }}</button>
+      </div>
+      <div class="cs-card pg-box pg-between pg-masters" :inert="!!plugin.removing">
         <div>
           <h2 class="cs-section-title">{{ tr('byClient') }}</h2>
           <p class="cs-page-sub">{{ tr('switchHint') }}</p>
@@ -382,47 +477,6 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
       </div>
     </template>
 
-    <template v-else-if="['mcp', 'skill', 'sync', 'sources', 'instructions'].includes(screen)">
-      <div class="pg-between">
-        <h1 class="cs-page-title">{{ tr(screen) }}</h1>
-        <button v-if="screen === 'mcp'" class="cs-btn" @click="act('independent')">
-          {{ tr('independent') }}
-        </button>
-        <button v-if="screen === 'sync'" class="cs-btn" @click="refresh">
-          <RefreshCw :size="14" />{{ tr('refresh') }}
-        </button>
-      </div>
-      <div v-if="screen === 'sources'" class="cs-card pg-box pg-stack">
-        <div v-for="p in cat.plugins.filter((i) => i.kind !== 'custom')" :key="p.id" class="pg-between">
-          <div>
-            <button class="pg-link" @click="navigate('detail', p.id)">{{ p.name }}</button
-            ><small
-              >{{ p.source.location }} {{ p.source.branch }} {{ p.source.subdir }} {{ p.version }}</small
-            >
-          </div>
-          <button class="cs-btn" @click="preview(p)">{{ tr('check') }}</button>
-        </div>
-        <p v-if="!cat.plugins.some((p) => p.kind !== 'custom')">{{ tr('emptySources') }}</p>
-      </div>
-      <form
-        v-if="screen === 'instructions'"
-        class="cs-card pg-box pg-stack"
-        @submit.prevent="
-          run(async () => {
-            await api.Instructions(rules)
-            accept(await api.List())
-            navigate('overview')
-          })
-        "
-      >
-        <textarea v-model="rules.text" class="cs-textarea" rows="14" />
-        <label v-for="c in clients" :key="c"
-          ><input type="checkbox" v-model="rules.clients[c]" /> {{ label[c] }}</label
-        >
-        <button class="cs-btn cs-btn--primary">{{ tr('save') }}</button>
-      </form>
-    </template>
-
     <ResourceEditor
       v-else-if="screen === 'editor'"
       :draft="draft"
@@ -434,82 +488,114 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
     />
     <template v-else-if="screen === 'import'">
       <h1 class="cs-page-title">{{ tr('import') }}</h1>
-      <div class="pg-filter">
-        <button
-          v-for="kind in ['github', 'local', 'config', 'manual']"
-          :key="kind"
-          :aria-pressed="input.source.kind === kind"
-          @click="input.source.kind = kind"
-        >
-          {{ tr(kind) }}
-        </button>
-      </div>
-      <form class="cs-card pg-box pg-stack" @submit.prevent="preview()">
-        <template v-if="['github', 'local'].includes(input.source.kind)">
-          <label
-            >{{ tr(input.source.kind)
-            }}<input
-              v-model="input.source.location"
-              required
-              class="cs-input"
-              :placeholder="
-                input.source.kind === 'github' ? 'https://github.com/owner/repo' : '/path/to/plugin'
+      <p class="pg-muted">{{ tr('importHint') }}</p>
+      <div class="pg-columns">
+        <div class="cs-card pg-box pg-stack">
+          <div class="pg-filter">
+            <button
+              v-for="kind in ['github', 'config', 'manual']"
+              :key="kind"
+              :aria-pressed="
+                input.source.kind === kind || (kind === 'github' && input.source.kind === 'local')
               "
-          /></label>
-          <button
-            v-if="input.source.kind === 'local'"
-            class="cs-btn"
-            type="button"
-            @click="
-              run(async () => {
-                input.source.location = await skills.ChooseDirectory()
-              })
-            "
-          >
-            {{ tr('browse') }}
-          </button>
-          <div class="pg-pair">
-            <label v-if="input.source.kind === 'github'"
-              >{{ tr('branch') }}<input class="cs-input" v-model="input.source.branch" /></label
-            ><label>{{ tr('subdir') }}<input class="cs-input" v-model="input.source.subdir" /></label>
+              @click="changeInput(kind)"
+            >
+              {{ tr(kind) }}
+            </button>
           </div>
-        </template>
-        <template v-else>
-          <label>{{ tr('name') }}<input class="cs-input" v-model="input.name" /></label>
-          <label v-if="input.source.kind === 'config'"
-            >{{ tr('config')
-            }}<textarea
-              class="cs-textarea pg-code"
-              v-model="input.config"
-              required
-              rows="12"
-              :placeholder="tr('sample')"
-            />
-          </label>
-          <template v-else>
-            <div v-for="(item, i) in input.items" :key="i" class="pg-between">
-              {{ item.title || item.server?.name || tr('skillTag')
-              }}<button type="button" class="pg-danger" @click="input.items.splice(i, 1)">
-                {{ tr('delete') }}
-              </button>
-            </div>
-            <div class="pg-row">
+          <form class="pg-stack" @submit.prevent="preview()">
+            <template v-if="['github', 'local'].includes(input.source.kind)">
+              <label
+                ><input
+                  type="checkbox"
+                  :checked="input.source.kind === 'local'"
+                  @change="
+                    input.source = new Input({ kind: input.source.kind === 'local' ? 'github' : 'local' })
+                  "
+                />
+                {{ tr('local') }}</label
+              >
+              <label
+                >{{ tr(input.source.kind)
+                }}<input
+                  v-model="input.source.location"
+                  required
+                  class="cs-input"
+                  :placeholder="
+                    input.source.kind === 'github' ? 'https://github.com/owner/repo' : '/path/to/plugin'
+                  "
+              /></label>
               <button
-                v-for="kind in ['mcp', 'skill']"
-                :key="kind"
+                v-if="input.source.kind === 'local'"
                 class="cs-btn"
                 type="button"
-                @click="editor(kind, undefined, true)"
+                @click="
+                  run(async () => {
+                    input.source.location = await skills.ChooseDirectory()
+                  })
+                "
               >
-                ＋ {{ tr(kind + 'Tag') }}
+                {{ tr('browse') }}
               </button>
+              <div class="pg-pair">
+                <label v-if="input.source.kind === 'github'"
+                  >{{ tr('branch') }}<input class="cs-input" v-model="input.source.branch" /></label
+                ><label>{{ tr('subdir') }}<input class="cs-input" v-model="input.source.subdir" /></label>
+              </div>
+            </template>
+            <template v-else>
+              <label>{{ tr('name') }}<input class="cs-input" v-model="input.name" /></label>
+              <label v-if="input.source.kind === 'config'"
+                >{{ tr('configPath')
+                }}<input class="cs-input" :disabled="!!input.config" v-model="input.source.location"
+              /></label>
+              <label v-if="input.source.kind === 'config'"
+                >{{ tr('config')
+                }}<textarea
+                  class="cs-textarea pg-code"
+                  v-model="input.config"
+                  :disabled="!!input.source.location"
+                  :required="!input.source.location"
+                  rows="12"
+                  :placeholder="tr('sample')"
+                />
+              </label>
+              <template v-else>
+                <div v-for="(item, i) in input.items" :key="i" class="pg-between">
+                  {{ item.title || item.server?.name || tr('skillTag')
+                  }}<button type="button" class="pg-danger" @click="input.items.splice(i, 1)">
+                    {{ tr('delete') }}
+                  </button>
+                </div>
+                <div class="pg-row">
+                  <button
+                    v-for="kind in ['mcp', 'skill']"
+                    :key="kind"
+                    class="cs-btn"
+                    type="button"
+                    @click="editor(kind, undefined, true)"
+                  >
+                    ＋ {{ tr(kind + 'Tag') }}
+                  </button>
+                </div>
+              </template>
+            </template>
+            <div class="pg-actions">
+              <button type="button" class="cs-btn" @click="back">{{ tr('cancel') }}</button>
+              <button class="cs-btn cs-btn--primary" :disabled="busy">{{ tr('preview') }}</button>
             </div>
-          </template>
-        </template>
-        <div class="pg-actions">
-          <button class="cs-btn cs-btn--primary" :disabled="busy">{{ tr('preview') }}</button>
+          </form>
         </div>
-      </form>
+        <aside class="cs-card pg-box pg-stack">
+          <h2 class="cs-section-title">{{ tr('importMethod') }}</h2>
+          <strong>{{ tr('github') }}</strong>
+          <p>{{ tr('scanHint') }}</p>
+          <strong>{{ tr('existing') }}</strong>
+          <p>{{ tr('protect') }}</p>
+          <strong>{{ tr('check') }}</strong>
+          <p>{{ tr('updateHint') }}</p>
+        </aside>
+      </div>
     </template>
 
     <template v-else-if="screen === 'preview' && review">
@@ -519,10 +605,15 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
         <label
           >{{ tr('name') }}<input class="cs-input" v-model="review.plugin.name" :disabled="review.update"
         /></label>
+        <small v-if="review.update && previousSource"
+          >{{ previousSource.source.branch || 'HEAD' }} · {{ previousSource.version }} →</small
+        >
         <small
           >{{ review.plugin.source.location }} {{ review.plugin.source.subdir }}
           {{ review.plugin.source.branch }} {{ review.plugin.version }}</small
         >
+        <p v-if="mixed" class="pg-alert">{{ tr('mixed') }}</p>
+        <p v-if="!actionable" class="pg-hint">{{ tr('noChange') }}</p>
         <table class="pg-preview">
           <thead>
             <tr>
@@ -549,28 +640,37 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
                   type="checkbox"
                   v-model="targets[r.id][c]"
                   :disabled="review.update || r.status?.[c] === 'conflict'"
-                /><small v-if="r.status?.[c] === 'conflict'" class="pg-danger">{{ tr('conflict') }}</small>
+                /><small v-if="r.aliases?.[c]">{{ r.aliases[c] }}</small>
+                <button
+                  v-if="!review.update && r.kind === 'mcp' && r.status?.[c] === 'conflict'"
+                  class="pg-link"
+                  @click="alias = { r, c, name: '' }"
+                >
+                  {{ tr('alias') }}
+                </button>
+                <small v-if="r.status?.[c] === 'conflict'" class="pg-danger">{{ tr('conflict') }}</small>
               </td>
             </tr>
           </tbody>
         </table>
         <div class="pg-actions">
           <button class="cs-btn" @click="back">{{ tr('cancel') }}</button
-          ><button
-            class="cs-btn cs-btn--primary"
-            :disabled="busy"
-            @click="
-              run(async () => accept(await api.Apply(review!.token, review!.plugin.name, targets), true))
-            "
-          >
+          ><button v-if="outdated" class="cs-btn cs-btn--primary" @click="preview(plugin)">
+            {{ tr('recheck') }}
+          </button>
+          <button v-else class="cs-btn cs-btn--primary" :disabled="busy || !actionable" @click="applyPreview">
             {{ tr(review.update ? 'apply' : 'import') }}
           </button>
         </div>
       </div>
     </template>
 
-    <section v-if="['detail', 'mcp', 'skill', 'sync'].includes(screen)" class="cs-card pg-table pg-inventory">
-      <div class="pg-between pg-pad">
+    <section
+      v-if="['detail', 'mcp', 'skill'].includes(screen)"
+      class="cs-card pg-table"
+      :class="{ 'pg-inventory': screen === 'detail' }"
+    >
+      <div v-if="screen === 'detail'" class="pg-between pg-pad">
         <h2 class="cs-section-title">{{ tr('contents') }}</h2>
         <div v-if="screen === 'detail' && plugin" class="pg-row">
           <button class="pg-link" :title="tr('refresh')" @click="refresh"><RefreshCw :size="16" /></button>
@@ -583,28 +683,16 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
       <table>
         <thead>
           <tr>
-            <th>{{ tr('type') }}</th>
-            <th>{{ tr('resource') }}</th>
+            <th v-if="screen === 'detail'">{{ tr('type') }}</th>
+            <th>{{ tr(screen === 'detail' ? 'resource' : screen + 'Name') }}</th>
             <th v-if="screen !== 'detail'">{{ tr('owner') }}</th>
             <th v-for="c in clients" :key="c" :class="{ highlight: choice === c }">{{ label[c] }}</th>
             <th>{{ tr('actions') }}</th>
           </tr>
         </thead>
         <tbody>
-          <tr
-            v-if="
-              screen === 'detail' &&
-              plugin?.kind === 'custom' &&
-              !plugin.resources.some((r) => r.kind === 'mcp')
-            "
-          >
-            <td colspan="4" class="pg-muted">{{ tr('noMcp') }}</td>
-            <td>
-              <button class="pg-link" @click="editor('mcp')">{{ tr('newMcp') }}</button>
-            </td>
-          </tr>
           <tr v-for="{ p, r } in rows" :key="r.id">
-            <td>
+            <td v-if="screen === 'detail'">
               <span class="pg-badge" :class="r.kind">{{ tr(r.kind + 'Tag') }}</span>
             </td>
             <td>
@@ -617,20 +705,43 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
               <button class="pg-link" @click="navigate('detail', p.id)">{{ p.name }}</button>
             </td>
             <td v-for="c in clients" :key="c" :class="{ highlight: choice === c }">
+              <small v-if="selected(p, c) && !p.enabled[c]">{{
+                tr(r.selected[c] ? 'pausedYes' : 'pausedNo')
+              }}</small>
               <button
+                v-else
                 class="pg-switch"
                 role="switch"
+                :disabled="!!p.removing"
                 :aria-checked="r.selected[c]"
                 :aria-label="r.name + ' ' + label[c]"
                 @click="toggle(p, c, r)"
               />
               <small
-                v-if="r.selected[c] || r.status[c] !== 'off'"
+                v-if="r.status[c] !== 'off'"
                 :class="{ 'pg-danger': issues.includes(r.status[c] || '') }"
-                >{{ tr(r.status[c] || 'off') }}</small
+                >{{ tr(r.issues?.[c] || r.status[c] || 'off') }}</small
               >
               <button
-                v-if="issues.includes(r.status[c] || '')"
+                v-if="r.kind === 'mcp' && r.status[c] === 'conflict'"
+                class="pg-link"
+                @click="alias = { owner: p, r, c, name: '' }"
+              >
+                {{ tr('alias') }}
+              </button>
+              <small v-if="r.aliases?.[c]">{{ r.aliases[c] }}</small>
+              <small v-if="r.issues?.[c]"
+                >{{ r.aliases?.[c] || r.name }} · {{ tr(r.written?.[c] ? 'previous' : 'unwritten') }}</small
+              >
+              <button
+                v-if="!p.removing && r.status[c] === 'needs_auth'"
+                class="pg-link"
+                @click="authorizeSaved(p, r)"
+              >
+                {{ tr('authorize') }}
+              </button>
+              <button
+                v-else-if="!p.removing && issues.includes(r.status[c] || '')"
                 class="pg-link"
                 @click="run(async () => accept(await api.Retry(p.id, r.id, c)))"
               >
@@ -638,7 +749,10 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
               </button>
             </td>
             <td>
-              <div v-if="r.origin !== 'source'" class="pg-row">
+              <button v-if="screen !== 'detail'" class="pg-link" @click="navigate('detail', p.id)">
+                {{ tr('viewOwner') }}
+              </button>
+              <div v-else-if="r.origin !== 'source'" class="pg-row">
                 <button class="pg-link" @click="actOn(p, r, true)">
                   {{ tr('edit') }}
                 </button>
@@ -646,14 +760,55 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
                   {{ tr('delete') }}
                 </button>
               </div>
-              <span v-else>{{ tr('sourceItem') }}</span>
+              <button class="pg-link" v-else @click="showResource(p, r)">{{ tr('view') }}</button>
             </td>
           </tr>
+          <tr v-for="item in independent" :key="item.client + '/' + item.name">
+            <td>{{ item.name }}</td>
+            <td>{{ tr('existing') }}</td>
+            <td v-for="c in clients" :key="c">{{ c === item.client ? tr('existing') : '—' }}</td>
+            <td>—</td>
+          </tr>
+          <template v-if="screen === 'mcp'">
+            <tr v-for="srv in local" :key="'local-' + srv.id">
+              <td>{{ srv.name }}</td>
+              <td>{{ tr('existing') }}</td>
+              <td colspan="2">—</td>
+              <td>
+                <button
+                  class="pg-link"
+                  @click="router.push('/mcp/diagnostics?view=upstream&server=' + srv.id)"
+                >
+                  {{ tr('upstream') }}
+                </button>
+              </td>
+            </tr>
+          </template>
         </tbody>
       </table>
-      <div v-if="!rows.length" class="pg-empty">{{ tr('empty') }}</div>
+      <div v-if="!rows.length && !independent.length && !(screen === 'mcp' && local.length)" class="pg-empty">
+        {{ tr('empty') }}
+      </div>
     </section>
 
+    <BaseModal :open="!!alias" :title="tr('alias')" @close="cancelAlias">
+      <form v-if="alias" class="pg-stack" @submit.prevent="saveAlias">
+        <label
+          >{{ label[alias.c] }} · {{ alias.r.name }}<input v-model="alias.name" class="cs-input" required
+        /></label>
+        <p v-if="error" class="pg-danger" role="alert">{{ error }}</p>
+        <div class="pg-actions">
+          <button type="button" class="cs-btn" @click="cancelAlias">
+            {{ tr('cancel') }}
+          </button>
+          <button class="cs-btn cs-btn--primary" :disabled="busy">{{ tr('save') }}</button>
+        </div>
+      </form>
+    </BaseModal>
+    <BaseModal :open="!!inspect" :title="inspect?.resource.title || ''" @close="inspect = undefined">
+      <pre style="white-space: pre-wrap; max-height: 55vh; overflow: auto">{{ inspect?.content }}</pre>
+      <p v-for="file in inspect?.resource.files" :key="file">{{ file }}</p>
+    </BaseModal>
     <BaseModal :open="confirm" :title="tr(removing ? 'delete' : 'uninstall')" @close="cancelRemoval">
       <div class="pg-stack">
         <strong
@@ -667,6 +822,17 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
           }}</strong
         >
         <p>{{ tr('confirm') }}</p>
+        <template v-for="c in clients" :key="c">
+          <small v-if="plugin"
+            >{{ label[c] }} ·
+            {{
+              plugin.resources
+                .filter((r) => (removing ? r.id === removing.id : r.origin !== 'personal') && r.written?.[c])
+                .map((r) => r.aliases?.[c] || r.name)
+                .join('、') || '—'
+            }}</small
+          >
+        </template>
         <p v-if="removing && plugin?.resources.length === 1">{{ tr('last') }}</p>
         <label v-if="!removing && personal.length"
           >{{ tr('move') }} · {{ personal.map((r) => r.title).join('、')

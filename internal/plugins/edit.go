@@ -1,13 +1,17 @@
 package plugins
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -27,8 +31,22 @@ func parseDoc(raw string) (Document, error) {
 	var doc Document
 	text := strings.ReplaceAll(strings.TrimPrefix(raw, "\ufeff"), "\r\n", "\n")
 	head, body, ok := strings.Cut(strings.TrimPrefix(text, "---\n")+"\n", "\n---\n")
-	if !ok || !strings.HasPrefix(text, "---\n") || len(head) > 16384 || len(raw) > 1<<20 || yaml.Unmarshal([]byte(head), &doc) != nil || !d.ValidName(doc.Name) || strings.TrimSpace(doc.Description) == "" {
-		return Document{}, errors.New("invalid_skill")
+	if !ok || !strings.HasPrefix(text, "---\n") || len(head) > 16384 || len(raw) > 1<<20 {
+		return Document{}, errors.New("invalid_skill · SKILL.md:1")
+	}
+	if e := yaml.Unmarshal([]byte(head), &doc); e != nil {
+		// YAML 错误通常包含整段输入，界面只接收行列。
+		if pos := regexp.MustCompile(`\[(\d+):(\d+)\]`).FindStringSubmatch(e.Error()); pos != nil {
+			line, _ := strconv.Atoi(pos[1])
+			return Document{}, fmt.Errorf("invalid_skill · SKILL.md:%d:%s", line+1, pos[2])
+		}
+		return Document{}, errors.New("invalid_skill · SKILL.md:2")
+	}
+	if !d.ValidName(doc.Name) {
+		return Document{}, errors.New("invalid_skill · SKILL.md:name")
+	}
+	if strings.TrimSpace(doc.Description) == "" {
+		return Document{}, errors.New("invalid_skill · SKILL.md:description")
 	}
 	doc.Raw = raw
 	doc.Body = strings.TrimSuffix(body, "\n")
@@ -106,6 +124,11 @@ func draftValue(v Draft) (Resource, payload, error) {
 			if err != nil || size > 32<<20 || len(v.Assets) > 2999 || !fs.ValidPath(path) || !filepath.IsLocal(path) || path == "." || strings.ContainsAny(path, "\\:") || strings.EqualFold(path, "SKILL.md") || slices.Contains(strings.Split(strings.ToLower(path), "/"), ".git") {
 				return r, data, errors.New("invalid_asset")
 			}
+			for prev := range data.Bundle {
+				if strings.HasPrefix(prev, path+"/") || strings.HasPrefix(path, prev+"/") {
+					return r, data, errors.New("invalid_asset")
+				}
+			}
 			data.Bundle[path] = d.File{Data: bytes, Executable: slices.Contains(v.Executable, path)}
 		}
 		r.Files = slices.Sorted(maps.Keys(data.Bundle))
@@ -129,6 +152,9 @@ func (s *Service) Draft(id, rid string) (Draft, error) {
 	}
 	data := st.Data[rid]
 	v := Draft{ResourceID: rid, Title: r.Title, Clients: r.Selected, Server: data.Server, Assets: map[string]string{}}
+	if data.Server != nil && s.OAuth != nil {
+		v.Authorized = s.OAuth.HasCredential(data.Server.ID)
+	}
 	for path, f := range data.Bundle {
 		if path == "SKILL.md" {
 			if !utf8.Valid(f.Data) {
@@ -166,6 +192,9 @@ func (s *Service) Save(id, name string, v Draft) (Catalog, error) {
 		return Catalog{}, err
 	}
 	p := st.find(id)
+	if p != nil && p.Removing != nil {
+		return Catalog{}, errors.New("unfinished")
+	}
 	if id == "" {
 		p = &Plugin{ID: uuid.NewString(), Kind: "custom"}
 		if name == "" {
@@ -188,16 +217,26 @@ func (s *Service) Save(id, name string, v Draft) (Catalog, error) {
 	if p.Kind != "custom" {
 		r.Origin = "personal"
 	}
-	var prior d.Clients
+	paused := map[string]bool{}
+	for _, c := range clients {
+		paused[c] = p.any(c) && !p.Enabled.Has(c)
+	}
+	var retired int64
 	if v.ResourceID != "" {
 		prev := p.item(v.ResourceID)
-		if prev == nil || prev.Origin == "source" || prev.Kind != r.Kind || prev.Name != r.Name {
+		if prev == nil || prev.Origin == "source" || prev.Kind != r.Kind || prev.Name != r.Name && (r.Kind != "skill" || st.Written[key(prev.ID, "claude")].ID != "" || st.Written[key(prev.ID, "codex")].ID != "") {
 			return Catalog{}, errors.New("protected")
 		}
-		prior = prev.Selected
+		r.Aliases = prev.Aliases
 		r.ID = prev.ID
 		if data.Server != nil {
-			data.Server.ID = st.Data[r.ID].Server.ID
+			old := st.Data[r.ID].Server
+			data.Server.ID = old.ID
+			if v.AuthRef != "" || !old.OAuthIdentityEquals(*data.Server) {
+				retired = old.ID
+				st.Next--
+				data.Server.ID = st.Next
+			}
 		}
 		*prev = r
 		st.Data[r.ID] = data
@@ -205,11 +244,29 @@ func (s *Service) Save(id, name string, v Draft) (Catalog, error) {
 		r.ID = st.add(p, r, data)
 	}
 	for _, c := range clients {
-		if prior.Has(c) != v.Clients.Has(c) {
-			p.selectItem(p.item(r.ID), c, v.Clients.Has(c))
+		set(&p.Enabled, c, p.any(c) && !paused[c])
+	}
+	if v.AuthRef != "" {
+		if s.OAuth == nil || data.Server == nil {
+			return Catalog{}, errors.New("needs_auth")
+		}
+		if err = s.OAuth.CommitDraft(v.AuthRef, *data.Server); err != nil {
+			return Catalog{}, err
 		}
 	}
-	return s.commit(st, p, r.ID, "")
+	cat, err := s.commit(st, p, r.ID, "")
+	if s.OAuth != nil {
+		if err != nil && v.AuthRef != "" {
+			_ = s.OAuth.Clear(context.Background(), data.Server.ID)
+		}
+		if err == nil && v.AuthRef != "" {
+			s.OAuth.CancelDraft(v.AuthRef)
+		}
+		if err == nil && retired != 0 {
+			_ = s.OAuth.Clear(context.Background(), retired)
+		}
+	}
+	return cat, err
 }
 func (s *Service) Rename(id, name string) (Catalog, error) {
 	s.mu.Lock()
@@ -219,7 +276,10 @@ func (s *Service) Rename(id, name string) (Catalog, error) {
 		return Catalog{}, err
 	}
 	p := st.find(id)
-	if p == nil {
+	if p != nil && p.Removing != nil {
+		return Catalog{}, errors.New("unfinished")
+	}
+	if p == nil || p.Kind != "custom" {
 		return Catalog{}, errors.New("invalid_target")
 	}
 	if err = st.rename(p, name); err != nil {
@@ -229,4 +289,64 @@ func (s *Service) Rename(id, name string) (Catalog, error) {
 		return Catalog{}, err
 	}
 	return s.view(st, id, nil), nil
+}
+
+// Inspect 仅供来源内容查看，不返回 MCP 参数、请求头和环境变量。
+func (s *Service) Inspect(id, rid string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.load()
+	if err != nil {
+		return "", err
+	}
+	r := st.find(id).item(rid)
+	if r == nil {
+		return "", errors.New("invalid_target")
+	}
+	v := st.Data[rid]
+	if v.Server != nil {
+		return endpointHint(v), nil
+	}
+	return string(v.Bundle["SKILL.md"].Data), nil
+}
+
+func (s *Service) CheckDraft(id string, v Draft) (map[string]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	r, _, err := draftValue(v)
+	if err != nil {
+		return nil, err
+	}
+	p := st.find(id)
+	if p != nil && p.Removing != nil {
+		return nil, errors.New("unfinished")
+	}
+	if v.ResourceID != "" {
+		old := p.item(v.ResourceID)
+		if old == nil || old.Origin == "source" {
+			return nil, errors.New("protected")
+		}
+		r.ID, r.Aliases = old.ID, old.Aliases
+	}
+	out := map[string]string{}
+	for _, c := range clients {
+		switch {
+		case !r.Selected.Has(c):
+			out[c] = "off"
+		case p != nil && p.any(c) && !p.Enabled.Has(c):
+			out[c] = "paused"
+		default:
+			cur, e := s.inspect(r, c)
+			if e != nil {
+				out[c] = "failed"
+			} else if cur != "" && cur != st.Written[key(r.ID, c)].Digest {
+				out[c] = "conflict"
+			}
+		}
+	}
+	return out, nil
 }

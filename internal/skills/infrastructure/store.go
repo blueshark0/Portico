@@ -271,6 +271,9 @@ func (s Store) CommitFiles(st *d.State, old d.Instructions, desired map[string]s
 			continue
 		}
 		name := filepath.Join(s.Home, "."+client, base)
+		if fi, e := os.Lstat(filepath.Dir(name)); e == nil && !fi.IsDir() {
+			return errors.New("unsafe instructions directory")
+		}
 		mode := os.FileMode(0600)
 		fi, e := os.Lstat(name)
 		existed := e == nil
@@ -308,4 +311,20 @@ func (s Store) CommitFiles(st *d.State, old d.Instructions, desired map[string]s
 		})
 	}
 	return save()
+}
+
+// InstalledBundle 复用目标路径检查，目录异常时不允许将其作为合并基线。
+func (s Store) InstalledBundle(key string) (d.Bundle, error) {
+	dir, digest, err := s.inspect(key)
+	if err != nil {
+		return nil, err
+	}
+	if digest == "" || digest == "external" {
+		return nil, errors.New("conflict")
+	}
+	b, err := readBundle(dir, &budget{})
+	if err != nil || b.Digest() != digest {
+		return nil, errors.New("conflict")
+	}
+	return b, nil
 }

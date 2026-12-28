@@ -1,5 +1,7 @@
 # Portico 插件管理改版与验收记录
 
+本轮交付见 [2026-12-28 改版、V01–V18 验证与复现](verification/README.md)。下文保留 2026-12-24 的历史基线和当时的验证结论。
+
 2026-12-24 · [Notion 清单](https://app.notion.com/p/440b924aaaab811e81b6c14272a212f9) · [Figma 关键状态](https://www.figma.com/design/tTvxpX6kIPGe0FoJBUhp1m/Portico?node-id=569-11811)
 
 ## T01 开发基线

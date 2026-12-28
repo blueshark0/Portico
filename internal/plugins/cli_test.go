@@ -92,7 +92,7 @@ func TestLocalCLIs(t *testing.T) {
 			}
 			before := calls.Load()
 			if client == "codex" {
-				codexProbe(t, command("app-server"))
+				codexProbe(t, command("app-server"), true)
 			} else {
 				data, err := command("mcp", "list").Output()
 				check(t, err)
@@ -105,6 +105,9 @@ func TestLocalCLIs(t *testing.T) {
 					t.Errorf("Claude local tool response failed: %v", err)
 				}
 			}
+			if client == "claude" && !skillSeen.Load() {
+				t.Fatal("skill missing in Claude request")
+			}
 			if client == "claude" && skillSeen.Load() {
 				t.Log("skill present in local Claude request")
 			}
@@ -113,6 +116,9 @@ func TestLocalCLIs(t *testing.T) {
 			rec := st.Written[key(cat.Plugins[0].Resources[0].ID, client)]
 			if status := agg.BoundStatus(rec.Binding); status != "connected" {
 				t.Errorf("expected observed session, got %s", status)
+			}
+			if !agg.Verified(rec.Binding) {
+				t.Error("binding missing successful call evidence")
 			}
 			if calls.Load() <= before {
 				t.Error("no tool call observed")
@@ -140,12 +146,26 @@ func TestLocalCLIs(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(home, "."+client, "skills", "sample-skill")); !os.IsNotExist(err) {
 				t.Fatal("skill left")
 			}
+			before = calls.Load()
+			if client == "codex" {
+				codexProbe(t, command("app-server"), false)
+			} else {
+				skillSeen.Store(false)
+				_, err = command("-p", "Check available tools", "--max-turns", "2").Output()
+				check(t, err)
+				if skillSeen.Load() {
+					t.Fatal("Claude retained withdrawn skill")
+				}
+			}
+			if calls.Load() != before {
+				t.Fatal("call after withdrawal")
+			}
 			t.Log("clean after withdrawal")
 		})
 	}
 }
 
-func codexProbe(t *testing.T, cmd *exec.Cmd) {
+func codexProbe(t *testing.T, cmd *exec.Cmd, enabled bool) {
 	in, err := cmd.StdinPipe()
 	check(t, err)
 	out, err := cmd.StdoutPipe()
@@ -178,6 +198,12 @@ func codexProbe(t *testing.T, cmd *exec.Cmd) {
 	var start struct{ Thread struct{ ID string } }
 	check(t, json.Unmarshal(call(2, "thread/start", map[string]any{"cwd": cmd.Dir, "ephemeral": true}), &start))
 	status := call(3, "mcpServerStatus/list", map[string]any{"threadId": start.Thread.ID})
+	if !enabled {
+		if strings.Contains(string(status), "probe__echo") || strings.Contains(string(call(5, "skills/list", map[string]any{"cwds": []string{cmd.Dir}})), "sample-skill") {
+			t.Fatal("withdrawn resource listed")
+		}
+		return
+	}
 	if !strings.Contains(string(status), "probe__echo") {
 		t.Fatal("tool not listed")
 	}

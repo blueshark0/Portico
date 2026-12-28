@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/pelletier/go-toml/v2"
@@ -38,24 +40,41 @@ func (e PluginEntry) read() (string, []byte, error) {
 	b, _, err := readConfigFile(path, initial)
 	return path, b, err
 }
-func (e PluginEntry) digest(b []byte) (string, error) {
+func (e PluginEntry) servers(b []byte) (map[string]any, error) {
 	var doc map[string]any
 	field := "mcp_servers"
 	if e.Client == "claude" {
 		field = "mcpServers"
 		if validateJSONObject(b) != nil || json.Unmarshal(b, &doc) != nil {
-			return "", ErrEntryConflict
+			return nil, ErrEntryConflict
 		}
 	} else if toml.Unmarshal(b, &doc) != nil {
-		return "", ErrEntryConflict
+		return nil, ErrEntryConflict
 	}
 	v, ok := doc[field]
 	if !ok {
-		return "", nil
+		return nil, nil
 	}
 	servers, ok := v.(map[string]any)
 	if !ok {
-		return "", ErrEntryConflict
+		return nil, ErrEntryConflict
+	}
+	return servers, nil
+}
+
+func (e PluginEntry) Names() ([]string, error) {
+	_, b, err := e.read()
+	if err != nil {
+		return nil, err
+	}
+	servers, err := e.servers(b)
+	return slices.Sorted(maps.Keys(servers)), err
+}
+
+func (e PluginEntry) digest(b []byte) (string, error) {
+	servers, err := e.servers(b)
+	if err != nil {
+		return "", err
 	}
 	item, ok := servers[e.Name]
 	if !ok {
@@ -137,6 +156,13 @@ func (e PluginEntry) Commit(owned string, enable bool, save func(string) error) 
 	}
 	if err = writeConfigFileIfChanged(path, before, after); err != nil {
 		return err
+	}
+	actual, err := e.Digest()
+	if err != nil {
+		return err
+	}
+	if actual != next {
+		return ErrEntryConflict
 	}
 	if err = save(next); err != nil {
 		if _, b, re := e.read(); re == nil && bytes.Equal(b, after) {

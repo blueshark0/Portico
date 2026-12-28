@@ -48,9 +48,10 @@ function resource(v: Draft, origin = 'custom') {
 function save(key: string, name: string, v: Draft) {
   const p = key ? find(key) : new Plugin({ id: id(), name: nameFor(name), kind: 'custom' })
   if (!key) catalog.plugins.push(p)
+  const paused = clients.filter((c) => !p.enabled[c] && p.resources.some((r) => r.selected[c]))
   const r = resource(v, p.kind === 'custom' ? 'custom' : 'personal')
   p.resources = [...p.resources.filter((item) => item.id !== r.id), r]
-  for (const c of clients) p.enabled[c] = p.resources.some((item) => item.selected[c])
+  for (const c of clients) p.enabled[c] = !paused.includes(c) && p.resources.some((item) => item.selected[c])
   return result(p.id)
 }
 for (const [name, repo, server, skill] of [
@@ -101,6 +102,9 @@ for (const [name, repo, server, skill] of [
 }
 let pending: Preview
 export const pluginHandlers = {
+  1249668281: (_: string, rid: string) => drafts.get(rid)?.source || drafts.get(rid)?.server?.url || '',
+  2371824869: () => [],
+  3765945112: () => ({}),
   1821427431: () => result(),
   2277188682: save,
   1123513514: (_: string, rid: string) => clone(drafts.get(rid)),
@@ -127,12 +131,18 @@ export const pluginHandlers = {
   },
   256548714: (v: Instructions) => {
     catalog.instructions = clone(v)
+    for (const c of clients) if (v.clients[c]) catalog.sections[c] = v.text
   },
   1625398179: (key: string, rid: string, name: string) => {
     const p = find(key)
     if (rid) p.resources = p.resources.filter((r) => r.id !== rid)
     else {
       p.resources = p.resources.filter((r) => r.origin === 'personal')
+      if (p.resources.length) {
+        nameFor(name)
+        p.id = id()
+        for (const r of p.resources) r.origin = 'custom'
+      }
       p.name = name
       p.kind = 'custom'
       p.source = new Input()

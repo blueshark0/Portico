@@ -3,6 +3,7 @@ package plugins
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/google/uuid"
@@ -13,7 +14,7 @@ import (
 )
 
 func (s *Service) entry(r Resource, c, token string) proxy.PluginEntry {
-	return proxy.PluginEntry{Home: s.home, Client: c, Name: r.Name, Endpoint: s.endpoint, Binding: token}
+	return proxy.PluginEntry{Home: s.home, Client: c, Name: r.target(c), Endpoint: s.endpoint, Binding: token}
 }
 func (s *Service) inspect(r Resource, c string) (string, error) {
 	if r.Kind == "mcp" {
@@ -33,9 +34,14 @@ func (s *Service) status(st *library, p *Plugin, r Resource, c string) string {
 		return "failed"
 	case cur != "" && cur != rec.Digest:
 		return "conflict"
+	case st.Failures[key(r.ID, c)] != "":
+		return "failed"
 	case !want || cur == "":
 		return "retry"
 	case r.Kind == "mcp" && s.agg != nil:
+		if s.agg.Verified(rec.Binding) {
+			return "effective"
+		}
 		return s.agg.BoundStatus(rec.Binding)
 	case r.Kind == "skill" && cur != st.Data[r.ID].digest():
 		return "retry"
@@ -55,12 +61,14 @@ func (s *Service) bind(st *library) {
 			}
 			for _, c := range clients {
 				rec := st.Written[key(r.ID, c)]
-				if !p.Enabled.Has(c) || !r.Selected.Has(c) || rec.Binding == "" || rec.ID != r.ID || rec.Key != c+"/"+r.Name {
+				if !p.Enabled.Has(c) || !r.Selected.Has(c) || rec.Binding == "" || rec.ID != r.ID || rec.Key != c+"/"+r.target(c) {
 					continue
 				}
 				cur, err := s.inspect(r, c)
 				if err == nil && cur != "" && cur == rec.Digest {
-					if v := st.Data[r.ID]; v.Server != nil {
+					if rec.Server != nil {
+						entries[rec.Binding] = *rec.Server
+					} else if v := st.Data[r.ID]; v.Server != nil {
 						entries[rec.Binding] = *v.Server
 					}
 				}
@@ -83,13 +91,17 @@ func (s *Service) view(st *library, focus string, notes []string) Catalog {
 		p := &st.Plugins[i]
 		for j, r := range p.Resources {
 			r.Status = map[string]string{}
+			r.Issues = map[string]string{}
 			for _, c := range clients {
 				r.Status[c] = s.status(st, p, r, c)
+				k := key(r.ID, c)
+				set(&r.Written, c, st.Written[k].ID != "")
+				r.Issues[c] = st.Failures[k]
 			}
 			p.Resources[j] = r
 		}
 	}
-	return Catalog{Plugins: st.Plugins, Instructions: st.Instructions, Focus: focus, Notices: notes}
+	return Catalog{Existing: s.existing(st), Sections: st.Sections, Plugins: st.Plugins, Instructions: st.Instructions, Focus: focus, Notices: notes}
 }
 func (s *Service) List() (Catalog, error) {
 	s.mu.Lock()
@@ -109,7 +121,7 @@ func (s *Service) deliver(st *library, r Resource, c string, want bool) error {
 	if !want && !ok {
 		return nil
 	}
-	dest := c + "/" + r.Name
+	dest := c + "/" + r.target(c)
 	if ok && (prev.ID != r.ID || prev.Key != dest) {
 		return proxy.ErrEntryConflict
 	}
@@ -124,6 +136,8 @@ func (s *Service) deliver(st *library, r Resource, c string, want bool) error {
 	save := func(digest string) error {
 		if want {
 			next.Digest = digest
+			next.Server = st.Data[r.ID].Server
+			next.Files = fingerprints(st.Data[r.ID].Bundle)
 			st.Written[k] = next
 		} else {
 			delete(st.Written, k)
@@ -163,11 +177,31 @@ func (s *Service) deliver(st *library, r Resource, c string, want bool) error {
 		state.Bundles[desired[dest]] = v.Bundle
 	}
 	return store.CommitFiles(&state, d.Instructions{}, desired, func() error {
-		if state.Installed[dest] != desired[dest] {
+		actual, e := store.SkillDigest(dest)
+		if e != nil {
+			return e
+		}
+		if actual != desired[dest] || state.Installed[dest] != desired[dest] {
 			return proxy.ErrEntryConflict
 		}
 		return save(desired[dest])
 	})
+}
+
+func (s *Service) attempt(st *library, r Resource, c string, want bool) error {
+	k := key(r.ID, c)
+	delete(st.Failures, k)
+	err := s.deliver(st, r, c, want)
+	if err != nil {
+		reason := "ioError"
+		if errors.Is(err, proxy.ErrEntryConflict) {
+			reason = "conflict"
+		} else if errors.Is(err, os.ErrPermission) {
+			reason = "permission"
+		}
+		st.Failures[k] = reason
+	}
+	return err
 }
 
 func deliveryNotice(client, name string, err error) string {
@@ -192,10 +226,13 @@ func (s *Service) commit(st *library, p *Plugin, onlyID, client string) (Catalog
 				continue
 			}
 			want := p.Enabled.Has(c) && r.Selected.Has(c)
-			if err := s.deliver(st, r, c, want); err != nil {
-				notes = append(notes, deliveryNotice(c, r.Name, err))
+			if err := s.attempt(st, r, c, want); err != nil {
+				notes = append(notes, deliveryNotice(c, r.target(c), err))
 			}
 		}
+	}
+	if err := s.persist(st); err != nil {
+		return Catalog{}, err
 	}
 	s.bind(st)
 	return s.view(st, p.ID, notes), nil
@@ -209,6 +246,9 @@ func (s *Service) Switch(id, rid, c string, on bool) (Catalog, error) {
 		return Catalog{}, err
 	}
 	p := st.find(id)
+	if p != nil && p.Removing != nil {
+		return Catalog{}, errors.New("unfinished")
+	}
 	if p == nil || c != "claude" && c != "codex" {
 		return Catalog{}, errors.New("invalid_target")
 	}
@@ -222,6 +262,9 @@ func (s *Service) Switch(id, rid, c string, on bool) (Catalog, error) {
 		if r == nil {
 			return Catalog{}, errors.New("invalid_target")
 		}
+		if p.any(c) && !p.Enabled.Has(c) {
+			return Catalog{}, errors.New("paused")
+		}
 		p.selectItem(r, c, on)
 	}
 	return s.commit(st, p, rid, c)
@@ -234,8 +277,16 @@ func (s *Service) Retry(id, rid, c string) (Catalog, error) {
 		return Catalog{}, err
 	}
 	p := st.find(id)
+	if p != nil && p.Removing != nil {
+		return Catalog{}, errors.New("unfinished")
+	}
 	if p.item(rid) == nil || c != "claude" && c != "codex" {
 		return Catalog{}, errors.New("invalid_target")
+	}
+	switch s.status(st, p, *p.item(rid), c) {
+	case "failed", "retry", "conflict", "needs_auth":
+	default:
+		return s.view(st, id, nil), nil
 	}
 	if s.agg != nil {
 		if srv := st.Data[rid].Server; srv != nil && s.agg.BoundStatus(st.Written[key(rid, c)].Binding) == "failed" {
@@ -254,9 +305,28 @@ func (s *Service) Instructions(v d.Instructions) error {
 	if strings.TrimSpace(v.Text) == "" && v.Clients.Any() {
 		return errors.New("empty_instructions")
 	}
-	prev := st.Instructions
-	st.Instructions = v
-	return (skills.Store{Home: s.home}).CommitFiles(&d.State{Instructions: v}, prev, nil, func() error { return s.persist(st) })
+	if !v.Clients.Any() {
+		return errors.New("invalid_target")
+	}
+	// 每端有各自的受管段落。未选中的端不参加替换、删除或回退。
+	var write func(int) error
+	write = func(i int) error {
+		if i == len(clients) {
+			st.Instructions = v
+			return s.persist(st)
+		}
+		c := clients[i]
+		if !v.Clients.Has(c) || st.Sections[c] == v.Text {
+			return write(i + 1)
+		}
+		old := d.Instructions{Text: st.Sections[c]}
+		set(&old.Clients, c, old.Text != "")
+		next := d.Instructions{Text: v.Text}
+		set(&next.Clients, c, true)
+		st.Sections[c] = v.Text
+		return (skills.Store{Home: s.home}).CommitFiles(&d.State{Instructions: next}, old, nil, func() error { return write(i + 1) })
+	}
+	return write(0)
 }
 
 // 独立网关继续使用 portico 条目，不把旧的、无法证实归属的条目视为自己创建的。

@@ -84,6 +84,7 @@ type Aggregator struct {
 	handler   http.Handler
 	bound     map[int64]*boundServer
 	bindings  map[string]int64
+	called    map[string]bool
 	seen      map[string]bool
 
 	mu              sync.Mutex
@@ -117,7 +118,7 @@ type AggregatorOptions struct {
 // NewAggregator 创建聚合器；opts 零值可用（默认 connector、无版本号）。
 func NewAggregator(repo Repository, opts AggregatorOptions) *Aggregator {
 	a := &Aggregator{
-		seen: map[string]bool{}, catalogRevision: 1, // 版本 0 留给“尚无快照”的调用方，保证首次轮询必定拿到目录
+		called: map[string]bool{}, seen: map[string]bool{}, catalogRevision: 1, // 版本 0 留给“尚无快照”的调用方，保证首次轮询必定拿到目录
 		repo:   repo,
 		ups:    make(map[int64]*upstream),
 		tools:  make(map[string]toolRef),

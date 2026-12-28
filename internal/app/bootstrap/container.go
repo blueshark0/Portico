@@ -148,6 +148,7 @@ func Initialize(appVersion string) (*Container, error) {
 	startStartupMaintenance(pricing)
 
 	pluginService := plugins.New(home, "http://"+relayServer.Addr()+"/mcp", mcpAggregator)
+	pluginService.OAuth = mcpOAuth
 	return &Container{
 		skills:             skillService,
 		plugins:            pluginService,

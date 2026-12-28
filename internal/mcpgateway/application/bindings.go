@@ -53,6 +53,11 @@ func (a *Aggregator) Bind(entries map[string]domain.McpServer) {
 			delete(a.seen, token)
 		}
 	}
+	for token := range a.called {
+		if keys[token] != a.bindings[token] || next[keys[token]] != a.bound[keys[token]] {
+			delete(a.called, token)
+		}
+	}
 	a.bound, a.bindings = next, keys
 	a.flushCatalogLocked()
 	a.NotifyChanged()
@@ -126,4 +131,11 @@ func registryKey(id int64, name string) string {
 		return strconv.FormatInt(id, 10) + "/" + name
 	}
 	return name
+}
+
+func (a *Aggregator) Verified(token string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	up := a.ups[a.bindings[token]]
+	return up != nil && up.state == StateConnected && a.seen[token] && a.called[token]
 }

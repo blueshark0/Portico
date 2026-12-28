@@ -64,6 +64,9 @@ func TestBindingIsolation(t *testing.T) {
 		}
 	}
 	probe(claude, "a__echo", "b__echo")
+	if !agg.Verified("claude-binding") || agg.Verified("codex-binding") {
+		t.Fatal("call attribution")
+	}
 	probe(codex, "b__echo", "a__echo")
 	agg.Bind(map[string]domain.McpServer{"codex-binding": b})
 	if _, err := claude.ListTools(ctx, nil); err == nil {

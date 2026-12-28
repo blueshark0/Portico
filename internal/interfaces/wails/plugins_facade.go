@@ -2,6 +2,8 @@ package wails
 
 import (
 	"context"
+	gateway "portico/internal/mcpgateway/application"
+	m "portico/internal/mcpgateway/domain"
 	p "portico/internal/plugins"
 	d "portico/internal/skills/domain"
 )
@@ -33,4 +35,26 @@ func (f *PluginsFacade) Preview(ctx context.Context, in p.Import) (p.Preview, er
 func (f *PluginsFacade) Apply(ctx context.Context, token, name string, choices map[string]d.Clients) (p.Catalog, error) {
 	return f.service.Apply(ctx, token, name, choices)
 }
-func (f *PluginsFacade) Instructions(v d.Instructions) error { return f.service.Instructions(v) }
+func (f *PluginsFacade) Instructions(v d.Instructions) error    { return f.service.Instructions(v) }
+func (f *PluginsFacade) Inspect(id, rid string) (string, error) { return f.service.Inspect(id, rid) }
+func (f *PluginsFacade) Servers() ([]m.McpServer, error)        { return f.service.Servers() }
+func (f *PluginsFacade) Probe(ctx context.Context, id int64) (m.TestResult, error) {
+	return f.service.Probe(ctx, id)
+}
+func (f *PluginsFacade) Authorize(ctx context.Context, srv m.McpServer) (gateway.Authorization, error) {
+	return f.service.OAuth.BeginDraft(ctx, srv)
+}
+func (f *PluginsFacade) AuthorizationState(ref string) string { return f.service.OAuth.DraftState(ref) }
+func (f *PluginsFacade) CancelAuthorization(ref string)       { f.service.OAuth.CancelDraft(ref) }
+func (f *PluginsFacade) CheckDraft(id string, v p.Draft) (map[string]string, error) {
+	return f.service.CheckDraft(id, v)
+}
+func (f *PluginsFacade) Alias(id, rid, c, name string) (p.Catalog, error) {
+	return f.service.Alias(id, rid, c, name)
+}
+func (f *PluginsFacade) PreviewAlias(token, rid, c, name string) (p.Preview, error) {
+	return f.service.PreviewAlias(token, rid, c, name)
+}
+func (f *PluginsFacade) AuthorizeSaved(ctx context.Context, id, rid string) (string, error) {
+	return f.service.AuthorizeSaved(ctx, id, rid)
+}

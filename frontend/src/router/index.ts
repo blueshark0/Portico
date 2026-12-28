@@ -35,7 +35,8 @@ const routes = [
     component: () => import('../components/Logs/SessionTrace.vue'),
     meta: { nav: 'sessions', crumb: 'sessionTrace' },
   },
-  { path: '/mcp', component: () => import('../components/Mcp/Index.vue'), meta: { nav: 'plugins' } },
+  { path: '/mcp', redirect: '/plugins?view=mcp' },
+  { path: '/settings/clients', component: () => import('../components/Plugins/ClientSettings.vue'), meta: { nav: 'settings' } },
   {
     path: '/mcp/diagnostics',
     component: () => import('../components/Mcp/Diagnostics.vue'),

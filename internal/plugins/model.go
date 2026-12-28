@@ -21,6 +21,9 @@ import (
 var clients = []string{"claude", "codex"}
 
 type Resource struct {
+	Aliases  map[string]string `json:"aliases"`
+	Issues   map[string]string `json:"issues"`
+	Written  d.Clients         `json:"written"`
 	ID       string            `json:"id"`
 	Kind     string            `json:"kind"`
 	Name     string            `json:"name"`
@@ -33,7 +36,13 @@ type Resource struct {
 	Endpoint string            `json:"endpoint"`
 	Change   string            `json:"change"`
 }
+type Removal struct {
+	ResourceID string   `json:"resourceId"`
+	LocalName  string   `json:"localName"`
+	Skipped    []string `json:"skipped"`
+}
 type Plugin struct {
+	Removing  *Removal   `json:"removing,omitempty"`
 	ID        string     `json:"id"`
 	Name      string     `json:"name"`
 	Kind      string     `json:"kind"`
@@ -42,13 +51,22 @@ type Plugin struct {
 	Enabled   d.Clients  `json:"enabled"`
 	Resources []Resource `json:"resources"`
 }
+type Existing struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Client string `json:"client"`
+}
 type Catalog struct {
-	Plugins      []Plugin       `json:"plugins"`
-	Instructions d.Instructions `json:"instructions"`
-	Notices      []string       `json:"notices"`
-	Focus        string         `json:"focus"`
+	Existing     []Existing        `json:"existing"`
+	Sections     map[string]string `json:"sections"`
+	Plugins      []Plugin          `json:"plugins"`
+	Instructions d.Instructions    `json:"instructions"`
+	Notices      []string          `json:"notices"`
+	Focus        string            `json:"focus"`
 }
 type Draft struct {
+	Authorized bool              `json:"authorized"`
+	AuthRef    string            `json:"authRef"`
 	ResourceID string            `json:"resourceId"`
 	Title      string            `json:"title"`
 	Clients    d.Clients         `json:"clients"`
@@ -58,6 +76,7 @@ type Draft struct {
 	Executable []string          `json:"executable"`
 }
 type payload struct {
+	Files    map[string]string
 	Server   *m.McpServer
 	Bundle   d.Bundle
 	Baseline string
@@ -71,9 +90,13 @@ func (v payload) digest() string {
 }
 
 type receipt struct {
+	Files                    map[string]string
+	Server                   *m.McpServer
 	ID, Key, Digest, Binding string
 }
 type library struct {
+	Sections     map[string]string
+	Failures     map[string]string
 	Schema       int
 	Next         int64
 	Plugins      []Plugin
@@ -83,6 +106,7 @@ type library struct {
 	Instructions d.Instructions
 }
 type Service struct {
+	OAuth          *gateway.OAuthManager
 	mu             sync.Mutex
 	home, endpoint string
 	agg            *gateway.Aggregator
@@ -152,14 +176,6 @@ func (p *Plugin) any(c string) bool {
 }
 func (p *Plugin) selectItem(r *Resource, c string, on bool) {
 	set(&r.Selected, c, on)
-	// 插件关着时，单项启用只选择本次明确开启的资源。
-	if on && !p.Enabled.Has(c) {
-		for i := range p.Resources {
-			if p.Resources[i].ID != r.ID {
-				set(&p.Resources[i].Selected, c, false)
-			}
-		}
-	}
 	if on || !p.any(c) {
 		set(&p.Enabled, c, on)
 	}
@@ -167,6 +183,20 @@ func (p *Plugin) selectItem(r *Resource, c string, on bool) {
 func key(id, c string) string { return id + "/" + c }
 
 // 只在新目录不存在时迁移。旧库留作恢复依据，临时文件不会参与下次启动。
+// 兼容 v1。仅补齐内存中的新增字段，直到用户提交才写回。
+func (st *library) defaults() {
+	if st.Failures == nil {
+		st.Failures = map[string]string{}
+	}
+	if st.Sections == nil {
+		st.Sections = map[string]string{}
+		for _, c := range clients {
+			if st.Instructions.Clients.Has(c) {
+				st.Sections[c] = st.Instructions.Text
+			}
+		}
+	}
+}
 func (s *Service) load() (*library, error) {
 	var st library
 	data, err := os.ReadFile(s.path())
@@ -174,6 +204,7 @@ func (s *Service) load() (*library, error) {
 		if json.Unmarshal(data, &st) != nil || st.Schema != 1 || st.Data == nil || st.Written == nil {
 			return nil, errors.New("invalid_catalog")
 		}
+		st.defaults()
 		return &st, nil
 	}
 	if !os.IsNotExist(err) {
@@ -184,6 +215,7 @@ func (s *Service) load() (*library, error) {
 		return nil, err
 	}
 	st = library{Schema: 1, Plugins: []Plugin{}, Instructions: old.Instructions, Data: map[string]payload{}, Written: map[string]receipt{}}
+	st.defaults()
 	claimed := map[string]bool{}
 	for _, src := range old.Sources {
 		if len(src.Skills) == 0 {

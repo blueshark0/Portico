@@ -253,6 +253,12 @@ func TestPinnedPublications(t *testing.T) {
 				check(t, err)
 				_, err = s.Apply(t.Context(), v.Token, "lark", map[string]d.Clients{"skill/lark-doc": both})
 				check(t, err)
+				check(t, New(home, endpoint, nil).Start())
+				for _, cfg := range []string{".claude.json", ".codex/config.toml"} {
+					if _, err := os.Stat(filepath.Join(home, cfg)); !os.IsNotExist(err) {
+						t.Fatal("unexpected MCP config")
+					}
+				}
 				for _, c := range clients {
 					dirs, err := os.ReadDir(filepath.Join(home, "."+c, "skills"))
 					check(t, err)

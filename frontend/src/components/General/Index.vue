@@ -68,6 +68,7 @@ onMounted(() => {
     <div class="cs-page-head">
       <div>
         <h1 class="cs-page-title">{{ t('settingsPage.title') }}</h1>
+        <RouterLink class="cs-btn" to="/settings/clients">{{ t('plugins.clientSettings') }}</RouterLink>
         <p class="cs-page-sub">{{ t('settingsPage.subtitle') }}</p>
       </div>
     </div>
