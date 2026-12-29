@@ -1,0 +1,201 @@
+Portico 2026-12-29 · main @ 56050ec + working tree
+Go 1.26.10 · Wails 3.1.0 · GTK3 · pnpm 10.16.1
+Claude Code 2.1.354 · Codex 0.180.0 · isolated HOME · loopback test upstream
+
+Wails bindings
+ INFO  Processed: 444 Packages, 13 Services, 91 Methods, 3 Enums, 59 Models, 0 Events in 2.321504397s.
+
+testfinal.log / buildfinal.log
+ Test Files  27 passed (27)
+      Tests  187 passed (187)
+   Duration  2.94s (transform 10.80s, setup 0ms, import 19.76s, tests 5.23s, environment 9.43s)
+✓ built in 3.02s
+Warning: 127.0.0.1:3000 ECONNREFUSED (also present in baseline)
+
+frozen-test / frozen-build
+ Test Files  27 passed (27)
+      Tests  187 passed (187)
+   Duration  14.27s (transform 1.54s, setup 0ms, import 4.17s, tests 2.34s, environment 5.09s)
+✓ built in 3.66s
+
+go vet -tags gtk3 ./...  exit 0
+go build -tags gtk3  exit 0
+go test -tags gtk3 -race -count=1 -v ./...  exit 0
+510 top-level tests, 0 skipped, 0 failed
+ok  	portico/internal/app/bootstrap	1.706s
+ok  	portico/internal/configsync/application	11.877s
+ok  	portico/internal/configsync/infrastructure	1.118s
+ok  	portico/internal/interfaces/http/relay	1.579s
+ok  	portico/internal/interfaces/wails	1.095s
+ok  	portico/internal/mcpgateway	1.074s
+ok  	portico/internal/mcpgateway/application	5.864s
+ok  	portico/internal/mcpgateway/domain	1.023s
+ok  	portico/internal/mcpgateway/infrastructure	1.566s
+ok  	portico/internal/observability/application	2.040s
+ok  	portico/internal/observability/infrastructure	32.988s
+ok  	portico/internal/platformproxy/infrastructure	1.553s
+ok  	portico/internal/plugins	14.148s
+ok  	portico/internal/routing/application	1.021s
+ok  	portico/internal/routing/domain	1.024s
+ok  	portico/internal/routing/infrastructure	2.778s
+ok  	portico/internal/sessions/application	1.030s
+ok  	portico/internal/sessions/infrastructure	1.879s
+ok  	portico/internal/shared/kernel	1.013s
+ok  	portico/internal/shared/logging	1.024s
+ok  	portico/internal/shared/storage	1.276s
+ok  	portico/internal/skills/infrastructure	1.319s
+ok  	portico/resources/model-pricing	9.961s
+
+Selected gateway and plugin tests
+--- PASS: TestRefreshToolsOnListChanged (0.03s)
+--- PASS: TestBoundToSharedRejectsStaleHandlers (0.03s)
+--- PASS: TestOAuthAuthorizeConnectAndSurviveRestart (0.04s)
+--- PASS: TestOAuthRegistrationRejected (0.01s)
+--- PASS: TestOAuthCallbackStateIsSingleUse (0.03s)
+--- PASS: TestOAuthDeniedByUser (0.01s)
+--- PASS: TestOAuthTokenNeverFollowsURLChange (0.04s)
+--- PASS: TestDraftOAuth (0.01s)
+--- PASS: TestLegacyRevocationPrecedesReconcile (0.04s)
+    cli_test.go:157: both clients online, portico/probe__echo returned sample-ok to Codex then Claude
+    cli_test.go:198: portico tool=true skills=true/true
+    cli_test.go:198: portico tool=true skills=true/true
+    cli_test.go:198: portico tool=true skills=false/true
+    cli_test.go:198: portico tool=true skills=false/true
+    cli_test.go:198: portico tool=false skills=false/true
+    cli_test.go:198: portico tool=false skills=false/true
+    cli_test.go:198: portico tool=false skills=false/false
+    cli_test.go:198: portico tool=false skills=false/false
+    cli_test.go:220: same thread denied, gateway calls=1, cached listing=false
+    cli_test.go:267: Claude in-flight request denied, gateway calls=1
+    cli_test.go:292: Codex gateway=true probe=true survivor=true skills=false/true
+    cli_test.go:292: Codex gateway=false probe=false survivor=false skills=false/true
+    cli_test.go:292: Codex gateway=true probe=false survivor=true skills=false/true
+    cli_test.go:292: Codex gateway=false probe=false survivor=false skills=true/true
+    cli_test.go:322: Claude gateway=false skills=true/true
+    cli_test.go:292: Codex gateway=false probe=false survivor=false skills=false/true
+    cli_test.go:322: Claude gateway=false skills=false/true
+--- PASS: TestLocalCLIs (3.29s)
+    --- PASS: TestLocalCLIs/simultaneous (0.27s)
+    --- PASS: TestLocalCLIs/all (0.00s)
+        --- PASS: TestLocalCLIs/all/codex (0.17s)
+        --- PASS: TestLocalCLIs/all/claude (0.32s)
+    --- PASS: TestLocalCLIs/one-skill (0.00s)
+        --- PASS: TestLocalCLIs/one-skill/codex (0.13s)
+        --- PASS: TestLocalCLIs/one-skill/claude (0.29s)
+    --- PASS: TestLocalCLIs/mcp-off (0.00s)
+        --- PASS: TestLocalCLIs/mcp-off/codex (0.14s)
+        --- PASS: TestLocalCLIs/mcp-off/claude (0.28s)
+    --- PASS: TestLocalCLIs/paused (0.00s)
+        --- PASS: TestLocalCLIs/paused/codex (0.14s)
+        --- PASS: TestLocalCLIs/paused/claude (0.29s)
+    --- PASS: TestLocalCLIs/open-session (0.39s)
+        --- PASS: TestLocalCLIs/open-session/codex (0.15s)
+        --- PASS: TestLocalCLIs/open-session/claude (0.20s)
+    --- PASS: TestLocalCLIs/reconnect (1.35s)
+        --- PASS: TestLocalCLIs/reconnect/both-tools (0.13s)
+        --- PASS: TestLocalCLIs/reconnect/codex-disconnected (0.11s)
+        --- PASS: TestLocalCLIs/reconnect/claude-still-connected (0.27s)
+        --- PASS: TestLocalCLIs/reconnect/codex-reconnected (0.12s)
+        --- PASS: TestLocalCLIs/reconnect/offline-codex-true (0.10s)
+        --- PASS: TestLocalCLIs/reconnect/offline-claude-true (0.23s)
+        --- PASS: TestLocalCLIs/reconnect/offline-codex-false (0.10s)
+        --- PASS: TestLocalCLIs/reconnect/offline-claude-false (0.22s)
+--- PASS: TestSharedGatewayOpenSessions (0.14s)
+--- PASS: TestImportRequiresCurrentPreview (0.01s)
+--- PASS: TestImportAmbiguousServerDefinitions (0.00s)
+--- PASS: TestUpdateKeepsPluginAndPersonalIdentity (0.01s)
+--- PASS: TestUpdateSkipsLibraryEditsOnBothClients (0.03s)
+--- PASS: TestUpdateDoesNotAdoptMatchingExternalEdit (0.02s)
+--- PASS: TestSQLiteMigrationInterruptedSwitch (0.16s)
+    --- PASS: TestSQLiteMigrationInterruptedSwitch/before (0.04s)
+    --- PASS: TestSQLiteMigrationInterruptedSwitch/after (0.04s)
+    --- PASS: TestSQLiteMigrationInterruptedSwitch/edited (0.04s)
+    --- PASS: TestSQLiteMigrationInterruptedSwitch/external (0.04s)
+--- PASS: TestMigrationSkillReceiptOwnership (0.02s)
+    --- PASS: TestMigrationSkillReceiptOwnership/selected (0.01s)
+    --- PASS: TestMigrationSkillReceiptOwnership/duplicate (0.00s)
+    --- PASS: TestMigrationSkillReceiptOwnership/stale (0.01s)
+    --- PASS: TestMigrationSkillReceiptOwnership/invalid (0.00s)
+--- PASS: TestMigrationBindingReceipt (0.08s)
+    --- PASS: TestMigrationBindingReceipt/claude/alias (0.01s)
+    --- PASS: TestMigrationBindingReceipt/claude/edited (0.01s)
+    --- PASS: TestMigrationBindingReceipt/claude/wrong_digest (0.01s)
+    --- PASS: TestMigrationBindingReceipt/claude/wrong_id (0.01s)
+    --- PASS: TestMigrationBindingReceipt/claude/gateway (0.01s)
+    --- PASS: TestMigrationBindingReceipt/codex/alias (0.01s)
+    --- PASS: TestMigrationBindingReceipt/codex/edited (0.01s)
+    --- PASS: TestMigrationBindingReceipt/codex/wrong_digest (0.01s)
+    --- PASS: TestMigrationBindingReceipt/codex/wrong_id (0.01s)
+    --- PASS: TestMigrationBindingReceipt/codex/gateway (0.01s)
+--- PASS: TestSQLiteMigrationRejectsWrongOAuthDraft (0.04s)
+--- PASS: TestLegacyPauseFailureAndUndo (0.05s)
+--- PASS: TestV1ReadOnlyUpgrade (0.00s)
+--- PASS: TestSelectedSections (0.01s)
+--- PASS: TestSkillRoundTripPreview (0.02s)
+--- PASS: TestRenameRejectedPreservesCatalog (0.01s)
+--- PASS: TestPausedEditsAndEmptySelection (0.02s)
+--- PASS: TestReadOnlyClientRetry (0.01s)
+--- PASS: TestConfigPaths (0.00s)
+--- PASS: TestRootsAndFileIdentity (0.00s)
+--- PASS: TestUnifiedGatewayProtectsIndependentKeys (0.02s)
+--- PASS: TestStaleTargetsAndPartialFiles (0.07s)
+--- PASS: TestRemoveResumeAfterRestart (0.02s)
+--- PASS: TestUninstallMigrateAndReinstall (0.06s)
+--- PASS: TestExistingReadOnlyInventory (0.00s)
+--- PASS: TestCreationAndRename (0.04s)
+--- PASS: TestMigrationAndSelection (0.04s)
+--- PASS: TestImportConflictRetry (0.01s)
+--- PASS: TestUpdateAndUninstall (0.05s)
+--- PASS: TestPinnedPublications (8.12s)
+    --- PASS: TestPinnedPublications/figma (0.16s)
+    --- PASS: TestPinnedPublications/notion (0.29s)
+    --- PASS: TestPinnedPublications/lark (7.67s)
+--- PASS: TestPartialDeliveryAndRetry (0.02s)
+--- PASS: TestIndependentAndSourceProtection (0.01s)
+--- PASS: TestGenericPluginAndBounds (0.00s)
+--- PASS: TestMixedSelectionAndIgnoredLegacyFields (0.08s)
+--- PASS: TestAddedAndRemovedResourcesOnRefresh (0.02s)
+--- PASS: TestDocumentedExample (0.00s)
+--- PASS: TestSQLiteOwnership (0.06s)
+--- PASS: TestConfirmOldScope (0.06s)
+--- PASS: TestWithdrawalAfterRestart (0.05s)
+--- PASS: TestInitialAndAppend (0.06s)
+--- PASS: TestMovingGitReferenceAndSwitches (0.31s)
+--- PASS: TestDeleteKeepsPluginAndPersonalChoices (0.05s)
+--- PASS: TestGatewayNameOnResume (0.02s)
+--- PASS: TestDisableCancelsPendingSkillRetry (0.01s)
+
+Chrome · demo data and diagnostics
+overview
+detail
+skill-only
+disabled
+empty
+list
+mcp-only
+new-mcp
+skills
+editor
+settings
+upstream
+downstream
+tools
+independent
+PASS
+
+Chrome · PluginsFacade / temporary files · switch counts
+create-skill 0
+preview-skill 0
+renamed 4
+paused 4
+all-off 4
+write-failed 5
+retried 3
+conflict 0
+update 0
+stale 0
+personal 2
+scope 3
+access 2
+rules 0
+PASS

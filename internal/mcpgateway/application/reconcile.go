@@ -137,6 +137,9 @@ func stopReconcileTimer(timer **time.Timer) <-chan time.Time {
 // 消失 → 删除记录；禁用 → 保留记录置为 disabled 并摘除连接；
 // 新增/指纹变化/disabled 重新启用/失败到期 → 发起连接。
 func (a *Aggregator) syncOnce(ctx context.Context) error {
+	a.mu.Lock()
+	revision := a.configRevision
+	a.mu.Unlock()
 	servers, err := a.repo.List(ctx)
 	if err != nil {
 		return err
@@ -158,9 +161,12 @@ func (a *Aggregator) syncOnce(ctx context.Context) error {
 	var jobs []connectJob
 
 	a.mu.Lock()
-	if a.closed {
+	if a.closed || revision != a.configRevision {
 		a.mu.Unlock()
-		return nil
+		return nil // invalidate 已唤醒下一轮，不能再发布旧配置
+	}
+	for id, cfg := range a.shared {
+		desired[id] = cfg
 	}
 	for id, b := range a.bound {
 		desired[id] = b.config
@@ -174,14 +180,9 @@ func (a *Aggregator) syncOnce(ctx context.Context) error {
 			continue
 		}
 		if cfg, isDisabled := disabled[id]; isDisabled {
-			// 禁用：摘除连接但保留记录，Statuses 才能展示 disabled 态
-			if up.state != StateDisabled {
-				a.detachLocked(up)
-				up.cfg = cfg
-				up.fingerprint = cfg.Fingerprint()
-				up.state = StateDisabled
-				up.err = ""
-			}
+			a.disableLocked(up)
+			up.cfg = cfg
+			up.fingerprint = cfg.Fingerprint()
 			continue
 		}
 		a.teardownLocked(id) // 已删除
@@ -327,12 +328,32 @@ func (a *Aggregator) markFailed(serverID int64, session UpstreamSession, callErr
 
 // Reconnect 丢弃某个上游的当前连接并立即重新连接（授权完成或凭证被清除后调用）。
 func (a *Aggregator) Reconnect(id int64) {
+	a.invalidate(id, false)
+}
+
+// 禁用时摘除连接但保留记录，Statuses 才能展示 disabled 态。
+func (a *Aggregator) disableLocked(up *upstream) {
+	if up.state != StateDisabled {
+		a.detachLocked(up)
+		up.cfg.Enabled = false
+		up.state = StateDisabled
+		up.err = ""
+	}
+}
+
+// invalidate 在写操作返回前同步撤回工具，同时阻止较早的读库结果恢复该连接。
+func (a *Aggregator) invalidate(id int64, disabled bool) {
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
 		return
 	}
-	a.teardownLocked(id)
+	a.configRevision++
+	if up := a.ups[id]; disabled && up != nil {
+		a.disableLocked(up)
+	} else {
+		a.teardownLocked(id)
+	}
 	a.flushCatalogLocked()
 	a.mu.Unlock()
 	a.NotifyChanged()

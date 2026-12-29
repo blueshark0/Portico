@@ -101,3 +101,60 @@ func TestReconcileLoopRetriesAfterRepositoryRecovery(t *testing.T) {
 	// 首次同步失败后应按退避再次尝试，而不是永久等待下一次配置变更。
 	waitForRepoLists(t, repo, 2)
 }
+
+// 在读库与加锁发布之间插入一次写操作，确定性模拟旧快照迟到。
+type afterListRepo struct {
+	*fakeRepo
+	afterList func()
+}
+
+func (r afterListRepo) List(ctx context.Context) ([]domain.McpServer, error) {
+	rows, err := r.fakeRepo.List(ctx)
+	r.afterList()
+	return rows, err
+}
+
+func TestLegacyRevocationPrecedesReconcile(t *testing.T) {
+	for _, action := range []string{"disable", "save-disabled", "edit", "delete"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			cfg := domain.McpServer{ID: 1, Name: "legacy", Type: domain.ServerTypeStdio, Command: "old", Enabled: true}
+			repo := &fakeRepo{servers: []domain.McpServer{cfg}}
+			agg := newTestAggregator(t, repo, func(context.Context, domain.McpServer) (UpstreamSession, error) {
+				return &fakeSession{tools: []*mcp.Tool{{Name: "echo", InputSchema: objectSchema()}}}, nil
+			})
+			svc := NewService(repo, agg, nil)
+			if err := agg.Sync(ctx); err != nil {
+				t.Fatal(err)
+			}
+			waitForState(t, agg, 1, StateConnected)
+			agg.repo = afterListRepo{repo, func() {
+				var err error
+				switch action {
+				case "disable":
+					err = svc.SetEnabled(ctx, 1, false)
+				case "save-disabled":
+					cfg.Enabled = false
+					_, err = svc.Save(ctx, cfg)
+				case "edit":
+					cfg.Command = "new"
+					_, err = svc.Save(ctx, cfg)
+				case "delete":
+					err = svc.Delete(ctx, 1)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if hasTool(agg, "legacy__echo") || len(agg.ToolCatalog()) > 0 {
+					t.Fatal("写操作返回后仍保留旧工具")
+				}
+			}}
+			if err := agg.Sync(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if state := statusOf(agg, 1).State; state != "" && state != StateDisabled {
+				t.Fatalf("迟到快照恢复了连接: %s", state)
+			}
+		})
+	}
+}

@@ -72,12 +72,12 @@ async function render(path: string) {
 }
 
 it.each([
-  ['/settings/clients?view=instructions', '/instructions'],
-  ['/settings/clients', '/plugins/access'],
+  ['/settings/clients?view=instructions', '/settings/clients/instructions'],
+  ['/settings/clients', '/settings/clients'],
 ])('redirects legacy link %s to its new editor without writing', async (path, destination) => {
   const { wrapper, route } = await render(path)
   expect(route.value.fullPath).toBe(destination)
-  expect(wrapper.find('textarea').exists()).toBe(destination === '/instructions')
+  expect(wrapper.find('textarea').exists()).toBe(destination.endsWith('/instructions'))
   expectNoWrites()
   wrapper.unmount()
 })
@@ -286,6 +286,18 @@ it('rejects gateway changes if the local entry changed after preview', async () 
   await click('确认写入')
   expect(wrapper.get('[role=alert]').text()).toBeTruthy()
   expect(route.value.path).toBe('/plugins/access')
+  expectNoWrites()
+  wrapper.unmount()
+})
+
+it('keeps settings access and global instruction previews separate', async () => {
+  const { wrapper, click, toggle, crumbs } = await render('/settings/clients')
+  expect(crumbs()).toEqual(['PORTICO', '设置', '客户端配置'])
+  await toggle('Claude Code').trigger('click')
+  await click('全局指令')
+  expect(wrapper.find('textarea').exists()).toBe(true)
+  await click('接入与同步')
+  expect(toggle('Claude Code').attributes('aria-checked')).toBe('false')
   expectNoWrites()
   wrapper.unmount()
 })

@@ -25,11 +25,7 @@ func (s *Service) Servers() ([]m.McpServer, error) {
 				} else {
 					rec.Command = endpointHint(v)
 				}
-				for _, c := range clients {
-					if st.Written[key(r.ID, c)].Binding != "" {
-						rec.Enabled = true
-					}
-				}
+				rec.Enabled = p.Enabled && r.Selected && !st.collides(r)
 				list = append(list, rec)
 			}
 		}
@@ -60,6 +56,11 @@ func (s *Service) AuthorizeSaved(ctx context.Context, id, rid string) (string, e
 		return "", err
 	}
 	p := st.find(id)
+	if r := p.item(rid); r != nil && r.LegacyID != 0 && p.Removing == nil && s.OAuth != nil {
+		if srv, ok := st.legacyServer(*r); ok {
+			return s.OAuth.Begin(ctx, srv)
+		}
+	}
 	if p.item(rid) == nil || p.Removing != nil || st.Data[rid].Server == nil || s.OAuth == nil {
 		return "", errors.New("invalid_target")
 	}

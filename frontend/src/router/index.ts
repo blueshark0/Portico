@@ -39,10 +39,9 @@ const routes: RouteRecordRaw[] = [
   { path: '/mcp', redirect: '/plugins?view=mcp' },
   { path: '/instructions', component: clientSettings, meta: { nav: 'dashboard', clientPage: 'instructions' } },
   { path: '/plugins/access', component: clientSettings, meta: { nav: 'plugins', clientPage: 'access' } },
-  {
-    path: '/settings/clients',
-    redirect: to => ({ path: to.query.view === 'instructions' ? '/instructions' : '/plugins/access', query: {} }),
-  },
+  { path: '/settings/clients', component: clientSettings, meta: { nav: 'settings', clientPage: 'access' },
+    beforeEnter: to => to.query.view === 'instructions' ? '/settings/clients/instructions' : true },
+  { path: '/settings/clients/instructions', component: clientSettings, meta: { nav: 'settings', clientPage: 'instructions' } },
   {
     path: '/mcp/diagnostics',
     component: () => import('../components/Mcp/Diagnostics.vue'),

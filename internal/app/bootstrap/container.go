@@ -149,6 +149,7 @@ func Initialize(appVersion string) (*Container, error) {
 
 	pluginService := plugins.New(home, "http://"+relayServer.Addr()+"/mcp", mcpAggregator)
 	pluginService.OAuth = mcpOAuth
+	pluginService.Legacy = mcpService
 	return &Container{
 		skills:             skillService,
 		plugins:            pluginService,
@@ -163,7 +164,7 @@ func Initialize(appVersion string) (*Container, error) {
 		pricingFacade:      facades.NewPricingFacade(pricingService, routingService),
 		appLogFacade:       facades.NewAppLogFacade(observabilityinfra.NewAppLogReader(appLogPath)),
 		proxyFacade:        facades.NewPlatformProxyFacade(platformProxyService, nil),
-		mcpFacade:          facades.NewMcpGatewayFacade(mcpService, platformProxyService, "http://"+relayServer.Addr()+"/mcp", pluginService.IndependentGateway),
+		mcpFacade:          facades.NewMcpGatewayFacade(mcpService, pluginService, "http://"+relayServer.Addr()+"/mcp"),
 		mcpAggregator:      mcpAggregator,
 		dockService:        dock.New(),
 	}, nil

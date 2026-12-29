@@ -494,7 +494,7 @@ func callThrough(t *testing.T, agg *Aggregator, publicName, args string) *mcp.Ca
 	if !ok {
 		t.Fatalf("工具未注册: %s", publicName)
 	}
-	handler := agg.makeCallHandler(ref.serverID, ref.upstreamName)
+	handler := agg.makeCallHandler(ref)
 	req := &mcp.CallToolRequest{}
 	req.Params = &mcp.CallToolParamsRaw{Name: publicName, Arguments: json.RawMessage(args)}
 	res, err := handler(context.Background(), req)
@@ -546,7 +546,9 @@ func TestCallerCancelDoesNotMarkFailed(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	handler := agg.makeCallHandler(1, "slow")
+	agg.mu.Lock()
+	handler := agg.makeCallHandler(agg.tools["fs__slow"])
+	agg.mu.Unlock()
 	req := &mcp.CallToolRequest{}
 	req.Params = &mcp.CallToolParamsRaw{Name: "fs__slow", Arguments: json.RawMessage(`{}`)}
 	res, err := handler(ctx, req)
@@ -618,6 +620,21 @@ func TestRefreshToolsOnListChanged(t *testing.T) {
 	if !hasTool(agg, "fs__a") {
 		t.Fatal("初始工具应已注册")
 	}
+	ts := httptest.NewServer(agg.Handler())
+	defer ts.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "codex", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: ts.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if _, err := session.ListTools(t.Context(), nil); err != nil || agg.SharedStatus(1, "codex") != "connected" {
+		t.Fatal("未记录当前客户端的发现证据", err)
+	}
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "fs__a"})
+	if err != nil || res.IsError || agg.SharedStatus(1, "codex") != "effective" || agg.SharedStatus(1, "claude") != "reload" {
+		t.Fatal("调用证据未正确隔离", err)
+	}
 
 	// 上游新增 b、移除 a
 	fake.tools = []*mcp.Tool{{Name: "b", InputSchema: objectSchema()}}
@@ -625,6 +642,9 @@ func TestRefreshToolsOnListChanged(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if hasTool(agg, "fs__b") && !hasTool(agg, "fs__a") {
+			if agg.SharedStatus(1, "codex") != "reload" {
+				t.Fatal("刷新后的目录沿用了上一次发现或调用证据")
+			}
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

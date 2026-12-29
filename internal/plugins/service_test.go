@@ -35,10 +35,10 @@ func put(t *testing.T, path, body string) {
 	check(t, os.WriteFile(path, []byte(body), 0600))
 }
 func skill(name string) Draft {
-	return Draft{Title: name, Source: "---\nname: " + name + "\ndescription: demo\nmetadata:\n  requires: [hidden]\n---\nBody", Clients: both}
+	return Draft{Title: name, Source: "---\nname: " + name + "\ndescription: demo\nmetadata:\n  requires: [hidden]\n---\nBody", Selected: true}
 }
 func server(name string) Draft {
-	return Draft{Server: &m.McpServer{Name: name, Type: m.ServerTypeHTTP, URL: "https://example.org/mcp", Headers: map[string]string{"X-Account": "secret"}}, Clients: both}
+	return Draft{Server: &m.McpServer{Name: name, Type: m.ServerTypeHTTP, URL: "https://example.org/mcp", Headers: map[string]string{"X-Account": "secret"}}, Selected: true}
 }
 
 func TestCreationAndRename(t *testing.T) {
@@ -54,7 +54,9 @@ func TestCreationAndRename(t *testing.T) {
 		id := cat.Focus
 		_, err = s.Save(id, "", b)
 		check(t, err)
-		_, err = s.Save(id, "", skill("release-notes"))
+		release := skill("release-notes")
+		release.Selected = false
+		_, err = s.Save(id, "", release)
 		check(t, err)
 		before, err := s.load()
 		check(t, err)
@@ -105,26 +107,29 @@ func TestMigrationAndSelection(t *testing.T) {
 	check(t, err)
 	p = cat.Plugins[0]
 	rid := p.Resources[1].ID
+	for _, c := range clients {
+		check(t, s.IndependentGateway(c, true))
+	}
 	codex := filepath.Join(home, ".codex", "config.toml")
 	saved := readFile(t, codex)
-	if !strings.Contains(saved, "X-Portico-Binding") || strings.Contains(saved, "secret") {
-		t.Fatal("binding")
+	if !strings.Contains(saved, "portico") || strings.Contains(saved, "X-Portico-Binding") || strings.Contains(saved, "secret") {
+		t.Fatal("gateway")
 	}
-	_, err = s.Switch(p.ID, rid, "claude", false)
+	_, err = s.Switch(p.ID, rid, false)
 	check(t, err)
-	_, err = s.Switch(p.ID, "", "claude", false)
+	_, err = s.Switch(p.ID, "", false)
 	check(t, err)
-	cat, err = s.Switch(p.ID, "", "claude", true)
+	cat, err = s.Switch(p.ID, "", true)
 	check(t, err)
-	if cat.Plugins[0].Resources[1].Selected.Claude || strings.Contains(readFile(t, filepath.Join(home, ".claude.json")), "tapd") {
+	if cat.Plugins[0].Resources[1].Selected || strings.Contains(readFile(t, filepath.Join(home, ".claude.json")), "tapd") {
 		t.Fatal("implicitly enabled")
 	}
-	cat, err = s.Switch(p.ID, p.Resources[0].ID, "claude", false)
+	cat, err = s.Switch(p.ID, p.Resources[0].ID, false)
 	check(t, err)
-	if cat.Plugins[0].Enabled.Claude || saved != readFile(t, codex) {
+	if !cat.Plugins[0].Enabled || saved != readFile(t, codex) {
 		t.Fatal("client isolation")
 	}
-	if _, err = s.Switch(p.ID, "", "claude", true); err == nil {
+	if _, err = s.Switch(p.ID, "", true); err != nil {
 		t.Fatal("empty selection")
 	}
 	_, err = s.Remove(p.ID, rid, "")
@@ -161,14 +166,12 @@ func TestImportConflictRetry(t *testing.T) {
 			t.Fatal("preview")
 		}
 	}
-	cat, err := s.Apply(t.Context(), v.Token, "team", map[string]d.Clients{"mcp/docs": both, "mcp/own": both})
+	cat, err := s.Apply(t.Context(), v.Token, "team", map[string]bool{"mcp/docs": true, "mcp/own": true})
 	check(t, err)
-	installed := readFile(t, cfg)
-	if !strings.Contains(installed, original) || !strings.Contains(installed, "own") || cat.Plugins[0].Resources[0].Status["codex"] != "conflict" {
-		t.Fatal("conflict")
+	if readFile(t, cfg) != original || !cat.Plugins[0].Resources[0].Selected || cat.Plugins[0].Resources[0].Status["codex"] != "disconnected" {
+		t.Fatal("gateway scope")
 	}
-	put(t, cfg, strings.Replace(installed, "18100", "19999", 1))
-	edited := readFile(t, cfg)
+	edited := original
 	_, err = s.Remove(cat.Focus, "", "")
 	check(t, err)
 	if readFile(t, cfg) != edited {
@@ -188,7 +191,7 @@ func TestUpdateAndUninstall(t *testing.T) {
 	in := Import{Source: d.Input{Kind: "local", Location: dir}}
 	v, err := s.Preview(ctx, in)
 	check(t, err)
-	cat, err := s.Apply(ctx, v.Token, "notes", map[string]d.Clients{"skill/prep": both, "skill/knowledge": both})
+	cat, err := s.Apply(ctx, v.Token, "notes", map[string]bool{"skill/prep": true, "skill/knowledge": true})
 	check(t, err)
 	id := cat.Focus
 	if _, err = s.Remove(id, cat.Plugins[0].Resources[0].ID, ""); err == nil {
@@ -251,8 +254,12 @@ func TestPinnedPublications(t *testing.T) {
 				s := New(home, endpoint, nil)
 				v, err := s.Preview(t.Context(), in)
 				check(t, err)
-				_, err = s.Apply(t.Context(), v.Token, "lark", map[string]d.Clients{"skill/lark-doc": both})
+				cat, err := s.Apply(t.Context(), v.Token, "lark", map[string]bool{"skill/lark-doc": true})
 				check(t, err)
+				for _, on := range []bool{false, true} {
+					_, err = s.Switch(cat.Focus, "", on)
+					check(t, err)
+				}
 				check(t, New(home, endpoint, nil).Start())
 				for _, cfg := range []string{".claude.json", ".codex/config.toml"} {
 					if _, err := os.Stat(filepath.Join(home, cfg)); !os.IsNotExist(err) {
@@ -365,39 +372,39 @@ func TestMixedSelectionAndIgnoredLegacyFields(t *testing.T) {
 	}
 	p := cat.Plugins[0]
 	for i, r := range p.Resources {
-		client := "claude"
-		if i >= 2 {
-			client = "codex"
-		}
-		_, err = s.Switch(id, r.ID, client, false)
+		_, err = s.Switch(id, r.ID, false)
 		check(t, err)
+		if i >= 2 {
+			_, err = s.Switch(id, r.ID, true)
+			check(t, err)
+		}
 	}
 	raw := readFile(t, s.path())
 	put(t, s.path(), strings.Replace(raw, `"name":"report"`, `"name":"report","requires":["tapd","bitbucket"]`, 1))
 	s = New(home, endpoint, nil)
 	check(t, s.Start())
-	for _, c := range clients {
-		_, err = s.Switch(id, "", c, false)
+	for range 2 {
+		_, err = s.Switch(id, "", false)
 		check(t, err)
-		cat, err = s.Switch(id, "", c, true)
+		cat, err = s.Switch(id, "", true)
 		check(t, err)
 	}
 	for i, r := range cat.Plugins[0].Resources {
-		if r.Selected.Claude != (i >= 2) || r.Selected.Codex != (i < 2) {
+		if r.Selected != (i >= 2) {
 			t.Fatal("selection leaked", r.Name)
 		}
 		if i >= 2 {
 			if readFile(t, filepath.Join(home, ".claude", "skills", r.Name, "SKILL.md")) != skill(r.Name).Source {
 				t.Fatal("missing skill")
 			}
-			if _, err := os.Stat(filepath.Join(home, ".codex", "skills", r.Name)); !os.IsNotExist(err) {
-				t.Fatal("unexpected skill")
+			if readFile(t, filepath.Join(home, ".codex", "skills", r.Name, "SKILL.md")) != skill(r.Name).Source {
+				t.Fatal("missing codex skill")
 			}
 		}
 	}
-	for _, service := range []string{"tapd", "bitbucket"} {
-		if strings.Contains(readFile(t, filepath.Join(home, ".claude.json")), service) || !strings.Contains(readFile(t, filepath.Join(home, ".codex", "config.toml")), service) {
-			t.Fatal("unexpected service", service)
+	for _, cfg := range []string{".claude.json", ".codex/config.toml"} {
+		if _, e := os.Stat(filepath.Join(home, cfg)); !os.IsNotExist(e) {
+			t.Fatal("unexpected service")
 		}
 	}
 }
@@ -410,7 +417,7 @@ func TestAddedAndRemovedResourcesOnRefresh(t *testing.T) {
 	in := Import{Source: d.Input{Kind: "local", Location: root}}
 	preview, err := s.Preview(t.Context(), in)
 	check(t, err)
-	cat, err := s.Apply(t.Context(), preview.Token, "one", map[string]d.Clients{"skill/one": both})
+	cat, err := s.Apply(t.Context(), preview.Token, "one", map[string]bool{"skill/one": true})
 	check(t, err)
 	before := cat.Plugins[0].Resources[0]
 	check(t, os.Rename(old, filepath.Join(root, "moved")))
@@ -421,7 +428,7 @@ func TestAddedAndRemovedResourcesOnRefresh(t *testing.T) {
 		cat, err = s.Apply(t.Context(), preview.Token, "", nil)
 		check(t, err)
 		p := cat.Plugins[0]
-		if len(p.Resources) != 2 || p.Resources[0].ID != before.ID || p.Resources[1].Selected.Any() {
+		if len(p.Resources) != 2 || p.Resources[0].ID != before.ID || p.Resources[1].Selected {
 			t.Fatal("unsafe reimport")
 		}
 		for _, c := range clients {

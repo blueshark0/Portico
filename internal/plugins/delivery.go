@@ -1,12 +1,13 @@
 package plugins
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 
-	"github.com/google/uuid"
 	m "portico/internal/mcpgateway/domain"
 	proxy "portico/internal/platformproxy/infrastructure"
 	d "portico/internal/skills/domain"
@@ -24,7 +25,46 @@ func (s *Service) inspect(r Resource, c string) (string, error) {
 }
 func (s *Service) status(st *library, p *Plugin, r Resource, c string) string {
 	rec := st.Written[key(r.ID, c)]
-	want := p.Enabled.Has(c) && r.Selected.Has(c)
+	want := p.enabledFor(r, c)
+	if r.Kind == "mcp" && p.Pending == nil && r.Pending == nil {
+		if st.blocked(r) {
+			return "gatewayConflict"
+		}
+		if reason := st.Failures[key(r.ID, c)]; reason != "" {
+			if reason == "conflict" {
+				return reason
+			}
+			return "failed"
+		}
+		id := r.LegacyID
+		if id != 0 {
+			srv, ok := st.legacyServer(r)
+			if !ok {
+				return "conflict"
+			}
+			if srv.Enabled != want {
+				return "retry"
+			}
+		} else {
+			id = st.Data[r.ID].Server.ID
+		}
+		if rec.Binding != "" {
+			return "retry"
+		}
+		if !want {
+			return "off"
+		}
+		if st.collides(r) {
+			return "gatewayConflict"
+		}
+		if !s.connected(c) {
+			return "disconnected"
+		}
+		if s.agg != nil {
+			return s.agg.SharedStatus(id, c)
+		}
+		return "pending"
+	}
 	if !want && rec.ID == "" {
 		return "off"
 	}
@@ -43,7 +83,8 @@ func (s *Service) status(st *library, p *Plugin, r Resource, c string) string {
 			return "effective"
 		}
 		return s.agg.BoundStatus(rec.Binding)
-	case r.Kind == "skill" && cur != st.Data[r.ID].digest():
+	case r.Kind == "skill" && cur != st.Data[r.ID].digest() &&
+		(rec.Files == nil || !maps.Equal(rec.Files, st.Data[r.ID].Files)):
 		return "retry"
 	}
 	return "pending"
@@ -53,15 +94,24 @@ func (s *Service) bind(st *library) {
 		return
 	}
 	entries := map[string]m.McpServer{}
+	shared := map[int64]m.McpServer{}
 	// 即使用户改过客户端配置，停用时也必须撤销旧绑定。
 	for _, p := range st.Plugins {
 		for _, r := range p.Resources {
-			if r.Kind != "mcp" {
+			if r.Kind != "mcp" || r.LegacyID != 0 || p.Removing != nil && (p.Removing.ResourceID == "" || p.Removing.ResourceID == r.ID) {
+				continue
+			}
+			if p.Pending == nil && r.Pending == nil {
+				if p.Enabled && r.Selected && !st.collides(r) {
+					cfg := *st.Data[r.ID].Server
+					cfg.Enabled = true
+					shared[cfg.ID] = cfg
+				}
 				continue
 			}
 			for _, c := range clients {
 				rec := st.Written[key(r.ID, c)]
-				if !p.Enabled.Has(c) || !r.Selected.Has(c) || rec.Binding == "" || rec.ID != r.ID || rec.Key != c+"/"+r.target(c) {
+				if !p.enabledFor(r, c) || rec.Binding == "" || rec.ID != r.ID || rec.Key != c+"/"+r.target(c) {
 					continue
 				}
 				cur, err := s.inspect(r, c)
@@ -75,13 +125,30 @@ func (s *Service) bind(st *library) {
 			}
 		}
 	}
-	s.agg.Bind(entries)
+	s.agg.Publish(shared, entries)
 }
 func (s *Service) Start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, err := s.load()
 	if err == nil {
+		// 只有核对成功的旧分项连接可以撤回。未决项保持原件与隔离范围。
+		for _, p := range st.Plugins {
+			for _, r := range p.Resources {
+				if r.Kind != "mcp" || r.Pending != nil || p.Pending != nil || p.Removing != nil {
+					continue
+				}
+				for _, c := range clients {
+					if rec := st.Written[key(r.ID, c)]; rec.Binding != "" && st.Failures[key(r.ID, c)] == "" {
+						if e := s.attempt(st, r, c, false); e != nil {
+							if err = s.persist(st); err != nil {
+								return err
+							}
+						}
+					}
+				}
+			}
+		}
 		s.bind(st)
 	}
 	return err
@@ -97,6 +164,12 @@ func (s *Service) view(st *library, focus string, notes []string) Catalog {
 				k := key(r.ID, c)
 				set(&r.Written, c, st.Written[k].ID != "")
 				r.Issues[c] = st.Failures[k]
+				// 旧服务由 SQLite 控制，停用失败时没有客户端文件回执可供提示。
+				if r.LegacyID != 0 && !p.enabledFor(r, c) {
+					if srv, ok := st.legacyServer(r); ok && srv.Enabled {
+						r.Issues[c] = "stillEnabled"
+					}
+				}
 			}
 			p.Resources[j] = r
 		}
@@ -153,8 +226,8 @@ func (s *Service) deliver(st *library, r Resource, c string, want bool) error {
 		return err
 	}
 	if r.Kind == "mcp" {
-		if next.Binding == "" {
-			next.Binding = uuid.NewString()
+		if want || prev.Binding == "" {
+			return proxy.ErrEntryConflict
 		}
 		return s.entry(r, c, next.Binding).Commit(prev.Digest, want, save)
 	}
@@ -213,6 +286,16 @@ func deliveryNotice(client, name string, err error) string {
 }
 
 func (s *Service) commit(st *library, p *Plugin, onlyID, client string) (Catalog, error) {
+	// 先把冲突与意图一起持久化，重启后也不能挤掉已发布的同名服务。
+	for _, r := range p.Resources {
+		if r.Kind != "mcp" || onlyID != "" && r.ID != onlyID || r.Pending != nil || p.Pending != nil {
+			continue
+		}
+		delete(st.Failures, r.ID)
+		if p.Enabled && r.Selected && st.nameInUse(r.Name, r.ID) {
+			st.Failures[r.ID] = "gatewayConflict"
+		}
+	}
 	if err := s.persist(st); err != nil {
 		return Catalog{}, err
 	}
@@ -221,12 +304,25 @@ func (s *Service) commit(st *library, p *Plugin, onlyID, client string) (Catalog
 		if onlyID != "" && r.ID != onlyID {
 			continue
 		}
+		if (p.Pending != nil || r.Pending != nil) && (p.Enabled || p.Pending != nil) {
+			continue
+		}
+		if st.blocked(r) {
+			notes = append(notes, r.Name+" · gatewayConflict")
+			continue
+		}
+		if r.LegacyID != 0 {
+			if err := s.syncLegacy(st, r, p.Enabled && r.Selected); err != nil {
+				notes = append(notes, r.Name+" · failed")
+			}
+			continue
+		}
 		for _, c := range clients {
 			if client != "" && client != c {
 				continue
 			}
-			want := p.Enabled.Has(c) && r.Selected.Has(c)
-			if err := s.attempt(st, r, c, want); err != nil {
+			want := p.enabledFor(r, c)
+			if err := s.attempt(st, r, c, want && r.Kind == "skill"); err != nil {
 				notes = append(notes, deliveryNotice(c, r.target(c), err))
 			}
 		}
@@ -238,7 +334,13 @@ func (s *Service) commit(st *library, p *Plugin, onlyID, client string) (Catalog
 	return s.view(st, p.ID, notes), nil
 }
 
-func (s *Service) Switch(id, rid, c string, on bool) (Catalog, error) {
+func (s *Service) Switch(id, rid string, on bool) (Catalog, error) {
+	return s.change(id, rid, on, false)
+}
+func (s *Service) ConfirmScope(id, rid string, on bool) (Catalog, error) {
+	return s.change(id, rid, on, true)
+}
+func (s *Service) change(id, rid string, on, confirm bool) (Catalog, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, err := s.load()
@@ -246,28 +348,36 @@ func (s *Service) Switch(id, rid, c string, on bool) (Catalog, error) {
 		return Catalog{}, err
 	}
 	p := st.find(id)
-	if p != nil && p.Removing != nil {
-		return Catalog{}, errors.New("unfinished")
-	}
-	if p == nil || c != "claude" && c != "codex" {
+	if p == nil {
 		return Catalog{}, errors.New("invalid_target")
 	}
+	if p.Removing != nil {
+		return Catalog{}, errors.New("unfinished")
+	}
 	if rid == "" {
-		if on && !p.any(c) {
-			return Catalog{}, errors.New("choose")
-		}
-		set(&p.Enabled, c, on)
-	} else {
-		r := p.item(rid)
-		if r == nil {
+		if (p.Pending != nil) != confirm {
 			return Catalog{}, errors.New("invalid_target")
 		}
-		if p.any(c) && !p.Enabled.Has(c) {
+		p.Enabled, p.Pending = on, nil
+	} else {
+		r := p.item(rid)
+		if r == nil || (r.Pending != nil) != confirm {
+			return Catalog{}, errors.New("invalid_target")
+		}
+		if p.Pending != nil || !p.Enabled && !confirm {
 			return Catalog{}, errors.New("paused")
 		}
-		p.selectItem(r, c, on)
+		if on && p.Enabled && r.Kind == "mcp" && st.nameInUse(r.Name, r.ID) {
+			return Catalog{}, errors.New("gatewayConflict")
+		}
+		if r.LegacyID != 0 {
+			if _, ok := st.legacyServer(*r); !ok {
+				return Catalog{}, errors.New("conflict")
+			}
+		}
+		r.Selected, r.Pending = on, nil
 	}
-	return s.commit(st, p, rid, c)
+	return s.commit(st, p, rid, "")
 }
 func (s *Service) Retry(id, rid, c string) (Catalog, error) {
 	s.mu.Lock()
@@ -284,13 +394,17 @@ func (s *Service) Retry(id, rid, c string) (Catalog, error) {
 		return Catalog{}, errors.New("invalid_target")
 	}
 	switch s.status(st, p, *p.item(rid), c) {
-	case "failed", "retry", "conflict", "needs_auth":
+	case "failed", "retry", "conflict", "needs_auth", "gatewayConflict":
 	default:
 		return s.view(st, id, nil), nil
 	}
 	if s.agg != nil {
-		if srv := st.Data[rid].Server; srv != nil && s.agg.BoundStatus(st.Written[key(rid, c)].Binding) == "failed" {
-			s.agg.Reconnect(srv.ID)
+		sid := p.item(rid).LegacyID
+		if srv := st.Data[rid].Server; srv != nil {
+			sid = srv.ID
+		}
+		if sid != 0 && s.agg.SharedStatus(sid, c) == "failed" {
+			s.agg.Reconnect(sid)
 		}
 	}
 	return s.commit(st, p, rid, c)
@@ -344,8 +458,110 @@ func (s *Service) IndependentGateway(client string, enable bool) error {
 		st.Gateway = map[string]string{}
 	}
 	entry := s.entry(Resource{Name: "portico"}, client, "")
-	return entry.Commit(st.Gateway[client], enable, func(digest string) error {
+	err = entry.Commit(st.Gateway[client], enable, func(digest string) error {
 		st.Gateway[client] = digest
 		return s.persist(st)
 	})
+	if err == nil && s.agg != nil {
+		s.agg.ResetClient(client)
+	}
+	return err
+}
+
+func (s *Service) GatewayStatus(c string) (bool, error) {
+	return s.entry(Resource{Name: "portico"}, c, "").MatchesGateway()
+}
+func (s *Service) connected(c string) bool {
+	ok, err := s.GatewayStatus(c)
+	return err == nil && ok
+}
+
+func (st *library) blocked(r Resource) bool {
+	return st.Failures[r.ID] == "gatewayConflict"
+}
+
+// 新启用的服务不能挤掉正在使用相同工具前缀的服务，即使前者创建得更早。
+func (st *library) nameInUse(name, except string) bool {
+	for _, p := range st.Plugins {
+		if !p.Enabled || p.Pending != nil {
+			continue
+		}
+		for _, r := range p.Resources {
+			if r.Kind == "mcp" && r.ID != except && r.Name == name && r.Selected && r.Pending == nil && !st.blocked(r) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// 旧数据可能已有重名选择，优先保留原 SQLite 服务，其次为最早创建的服务。
+func (st *library) collides(r Resource) bool {
+	if st.blocked(r) {
+		return true
+	}
+	if r.LegacyID != 0 {
+		return false
+	}
+	for _, srv := range st.legacy {
+		if srv.Name == r.Name && srv.Enabled {
+			return true
+		}
+	}
+	for _, p := range st.Plugins {
+		if p.Enabled && p.Pending == nil {
+			for _, other := range p.Resources {
+				if other.Kind == "mcp" && other.Name == r.Name && other.Selected && other.Pending == nil && other.ID != r.ID && other.LegacyID == 0 && !st.blocked(other) && st.Data[other.ID].Server.ID > st.Data[r.ID].Server.ID {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (s *Service) syncLegacy(st *library, r Resource, want bool) error {
+	srv, ok := st.legacyServer(r)
+	if !ok {
+		return proxy.ErrEntryConflict
+	}
+	for _, c := range clients {
+		delete(st.Failures, key(r.ID, c))
+	}
+	if srv.Enabled == want {
+		return nil
+	}
+	v := st.Data[r.ID]
+	v.LegacySyncing = true
+	st.Data[r.ID] = v
+	if err := s.persist(st); err != nil {
+		v.LegacySyncing = false
+		st.Data[r.ID] = v
+		return err
+	}
+	ctx := context.Background()
+	err := s.Legacy.SetEnabled(ctx, srv.ID, want)
+	if err != nil {
+		v.LegacySyncing = false
+		st.Data[r.ID] = v
+	} else {
+		var list []m.McpServer
+		list, err = s.Legacy.List(ctx)
+		if err == nil {
+			err = errors.New("ioError")
+			for _, actual := range list {
+				if actual.ID == srv.ID && actual.Fingerprint() == srv.Fingerprint() && actual.Enabled == want {
+					st.legacy[srv.ID] = actual
+					v.LegacySyncing = false
+					v.LegacyEnabled = want
+					st.Data[r.ID] = v
+					return s.persist(st)
+				}
+			}
+		}
+	}
+	for _, c := range clients {
+		st.Failures[key(r.ID, c)] = "ioError"
+	}
+	return err
 }

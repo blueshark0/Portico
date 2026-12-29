@@ -22,7 +22,7 @@ const activeNav = computed(() => (route.meta.nav as string) || 'dashboard')
 const crumb = computed(() => {
   const section = t(`shell.nav.${activeNav.value}`)
   if (route.meta.clientPage) {
-    const page = t(`plugins.${route.meta.clientPage}`)
+    const page = activeNav.value === 'settings' ? t('plugins.clientSettings') : t(`plugins.${route.meta.clientPage}`)
     const review = route.query.review === '1' ? `  /  ${t('plugins.reviewSettings')}` : ''
     return `PORTICO  /  ${section}  /  ${page}${review}`
   }
@@ -81,7 +81,7 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
         <span class="shell-crumb">{{ crumb }}</span>
       </header>
       <main class="shell-content">
-        <RouterView :key="route.meta.clientPage as string | undefined" />
+        <RouterView :key="route.meta.clientPage ? route.path : undefined" />
       </main>
     </div>
     <QuickSwitchModal />

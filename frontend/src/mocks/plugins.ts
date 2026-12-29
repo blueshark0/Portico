@@ -1,6 +1,5 @@
 import {
   Catalog,
-  Clients,
   Document,
   Draft,
   Import,
@@ -9,7 +8,6 @@ import {
   Preview,
   Resource,
   clients,
-  type Client,
   type Instructions,
 } from '../services/plugins'
 import { McpServer, ServerType } from '../services/mcp'
@@ -22,7 +20,7 @@ const clone = <T>(data: T): T => JSON.parse(JSON.stringify(data))
 function result(focus = '') {
   for (const p of catalog.plugins)
     for (const r of p.resources)
-      for (const c of clients) r.status[c] = r.selected[c] && p.enabled[c] ? 'pending' : 'off'
+      for (const c of clients) r.status[c] = r.selected && p.enabled ? 'pending' : 'off'
   return clone({ ...catalog, focus })
 }
 function nameFor(name: string, key = '') {
@@ -38,7 +36,7 @@ function resource(v: Draft, origin = 'custom') {
     kind: v.server ? 'mcp' : 'skill',
     origin,
     name,
-    selected: clone(v.clients),
+    selected: v.selected,
     files: v.server ? [] : ['SKILL.md', ...Object.keys(v.assets || {})],
   })
   drafts.set(r.id, clone({ ...v, resourceId: r.id }))
@@ -47,10 +45,9 @@ function resource(v: Draft, origin = 'custom') {
 function save(key: string, name: string, v: Draft) {
   const p = key ? find(key) : new Plugin({ id: id(), name: nameFor(name), kind: 'custom' })
   if (!key) catalog.plugins.push(p)
-  const paused = clients.filter((c) => !p.enabled[c] && p.resources.some((r) => r.selected[c]))
   const r = resource(v, p.kind === 'custom' ? 'custom' : 'personal')
   p.resources = [...p.resources.filter((item) => item.id !== r.id), r]
-  for (const c of clients) p.enabled[c] = !paused.includes(c) && p.resources.some((item) => item.selected[c])
+  if (!key) p.enabled = r.selected
   return result(p.id)
 }
 for (const [name, repo, server, skill] of [
@@ -62,13 +59,13 @@ for (const [name, repo, server, skill] of [
   ['研发周报', '', '', 'weekly-report'],
   ['PR 需求核对', '', '', 'pr-review'],
 ]) {
-  const selected = new Clients({ claude: true, codex: name !== 'Figma' })
+  const selected = true
   const p = new Plugin({
     id: id(),
     name,
     kind: repo ? 'official' : 'custom',
     source: new Input({ location: repo ? 'https://github.com/' + repo : '' }),
-    enabled: clone(selected),
+    enabled: selected,
   })
   catalog.plugins.push(p)
   const origin = repo ? 'source' : 'custom'
@@ -82,7 +79,7 @@ for (const [name, repo, server, skill] of [
             type: ServerType.ServerTypeHTTP,
             url: 'https://example.org/mcp',
           }),
-          clients: selected,
+          selected,
         }),
         origin,
       ),
@@ -93,7 +90,7 @@ for (const [name, repo, server, skill] of [
         new Draft({
           title: repo ? skill : name,
           source: '---\nname: ' + skill + '\ndescription: demo\n---\nDemo',
-          clients: selected,
+          selected,
         }),
         origin,
       ),
@@ -111,11 +108,21 @@ export const pluginHandlers = {
     find(key).name = nameFor(name, key)
     return result(key)
   },
-  3890135679: (key: string, rid: string, c: Client, on: boolean) => {
+  3890135679: (key: string, rid: string, on: boolean) => {
     const p = find(key)
-    if (rid) p.resources.find((r) => r.id === rid)!.selected[c] = on
-    p.enabled[c] = rid ? p.resources.some((r) => r.selected[c]) : on
+    if (rid) {
+      const item = p.resources.find((r) => r.id === rid)!
+      item.selected = on
+      const draft = drafts.get(rid)
+      if (draft) draft.selected = on
+    } else p.enabled = on
     return result(key)
+  },
+  870862487: (key: string, rid: string, on: boolean) => {
+    const p = find(key)
+    if (rid) delete p.resources.find((r) => r.id === rid)!.pending
+    else delete p.pending
+    return pluginHandlers[3890135679](key, rid, on)
   },
   2216731935: () => result(),
   3985477178: (v: Document, raw: boolean) => {
@@ -147,7 +154,7 @@ export const pluginHandlers = {
       p.source = new Input()
     }
     if (!p.resources.length) catalog.plugins = catalog.plugins.filter((q) => q.id !== key)
-    return result(p.resources.length ? key : '')
+    return result(p.resources.length ? p.id : '')
   },
   3265607913: (v: Import) => {
     const p = v.updateId
@@ -170,12 +177,12 @@ export const pluginHandlers = {
     pending = new Preview({ plugin: p, token: id(), update: !!v.updateId })
     return clone(pending)
   },
-  967503377: (_: string, name: string, choices: Record<string, Clients>) => {
+  967503377: (_: string, name: string, choices: Record<string, boolean>) => {
     const p = pending.plugin
     if (!pending.update) {
       p.name = nameFor(name)
       for (const r of p.resources) r.selected = choices[r.id]
-      for (const c of clients) p.enabled[c] = p.resources.some((r) => r.selected[c])
+      p.enabled = p.resources.some((r) => r.selected)
       catalog.plugins.push(p)
     }
     return result(p.id)

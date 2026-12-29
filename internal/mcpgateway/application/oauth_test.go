@@ -809,8 +809,27 @@ func TestDraftOAuth(t *testing.T) {
 	}
 	bad := cfg
 	bad.URL += "/other"
-	if f.manager.CommitDraft(v.Ref, bad) == nil {
+	if f.manager.ValidateDraft(v.Ref, bad) == nil || f.manager.CommitDraft(v.Ref, bad) == nil {
 		t.Fatal("wrong endpoint")
+	}
+	legacy := cfg
+	legacy.ID = 42
+	bad = legacy
+	bad.OAuthClientID = "another-client"
+	if f.manager.ValidateDraft(v.Ref, bad) == nil || f.manager.CommitDraft(v.Ref, bad) == nil {
+		t.Fatal("wrong client")
+	}
+	if err := f.manager.ValidateDraft(v.Ref, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if cred, _ := f.store.GetOAuthCredential(ctx, legacy.ID); cred != nil {
+		t.Fatal("preflight persisted a credential")
+	}
+	if err := f.manager.CommitDraft(v.Ref, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if cred, _ := f.store.GetOAuthCredential(ctx, legacy.ID); cred == nil {
+		t.Fatal("missing legacy credential")
 	}
 	if err := f.manager.CommitDraft(v.Ref, cfg); err != nil {
 		t.Fatal(err)

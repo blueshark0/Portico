@@ -99,7 +99,7 @@ func Convert(v Document, fromRaw bool) (Document, error) {
 }
 
 func draftValue(v Draft) (Resource, payload, error) {
-	r := Resource{Title: strings.TrimSpace(v.Title), Selected: v.Clients, Kind: "skill", Origin: "custom"}
+	r := Resource{Title: strings.TrimSpace(v.Title), Selected: v.Selected, Kind: "skill", Origin: "custom"}
 	var data payload
 	if v.Server != nil {
 		srv := *v.Server
@@ -151,7 +151,14 @@ func (s *Service) Draft(id, rid string) (Draft, error) {
 		return Draft{}, errors.New("protected")
 	}
 	data := st.Data[rid]
-	v := Draft{ResourceID: rid, Title: r.Title, Clients: r.Selected, Server: data.Server, Assets: map[string]string{}}
+	if r.LegacyID != 0 {
+		srv, ok := st.legacyServer(*r)
+		if !ok {
+			return Draft{}, errors.New("conflict")
+		}
+		data.Server = &srv
+	}
+	v := Draft{ResourceID: rid, Title: r.Title, Selected: r.Selected, Server: data.Server, Assets: map[string]string{}}
 	if data.Server != nil && s.OAuth != nil {
 		v.Authorized = s.OAuth.HasCredential(data.Server.ID)
 	}
@@ -217,9 +224,13 @@ func (s *Service) Save(id, name string, v Draft) (Catalog, error) {
 	if p.Kind != "custom" {
 		r.Origin = "personal"
 	}
-	paused := map[string]bool{}
-	for _, c := range clients {
-		paused[c] = p.any(c) && !p.Enabled.Has(c)
+	if id == "" {
+		p.Enabled = r.Selected
+	} else if !p.Enabled || p.Pending != nil {
+		r.Selected = false
+	}
+	if r.Kind == "mcp" && r.Selected && st.nameInUse(r.Name, v.ResourceID) {
+		return Catalog{}, errors.New("gatewayConflict")
 	}
 	var retired int64
 	if v.ResourceID != "" {
@@ -227,7 +238,14 @@ func (s *Service) Save(id, name string, v Draft) (Catalog, error) {
 		if prev == nil || prev.Origin == "source" || prev.Kind != r.Kind || prev.Name != r.Name && (r.Kind != "skill" || st.Written[key(prev.ID, "claude")].ID != "" || st.Written[key(prev.ID, "codex")].ID != "") {
 			return Catalog{}, errors.New("protected")
 		}
+		if !p.Enabled || p.Pending != nil || prev.Pending != nil {
+			r.Selected = prev.Selected
+		}
+		r.Pending = prev.Pending
 		r.Aliases = prev.Aliases
+		if prev.LegacyID != 0 {
+			return s.editLegacy(st, p, prev, r, data, v.AuthRef)
+		}
 		r.ID = prev.ID
 		if data.Server != nil {
 			old := st.Data[r.ID].Server
@@ -243,9 +261,6 @@ func (s *Service) Save(id, name string, v Draft) (Catalog, error) {
 	} else {
 		r.ID = st.add(p, r, data)
 	}
-	for _, c := range clients {
-		set(&p.Enabled, c, p.any(c) && !paused[c])
-	}
 	if v.AuthRef != "" {
 		if s.OAuth == nil || data.Server == nil {
 			return Catalog{}, errors.New("needs_auth")
@@ -254,7 +269,15 @@ func (s *Service) Save(id, name string, v Draft) (Catalog, error) {
 			return Catalog{}, err
 		}
 	}
-	cat, err := s.commit(st, p, r.ID, "")
+	var cat Catalog
+	if !p.Enabled || p.Pending != nil || r.Pending != nil {
+		// 暂停时只保存草稿内容。已失败的撤回由用户单独重试。
+		if err = s.persist(st); err == nil {
+			cat = s.view(st, p.ID, nil)
+		}
+	} else {
+		cat, err = s.commit(st, p, r.ID, "")
+	}
 	if s.OAuth != nil {
 		if err != nil && v.AuthRef != "" {
 			_ = s.OAuth.Clear(context.Background(), data.Server.ID)
@@ -303,6 +326,9 @@ func (s *Service) Inspect(id, rid string) (string, error) {
 		return "", errors.New("invalid_target")
 	}
 	v := st.Data[rid]
+	if r.LegacyID != 0 {
+		return r.Endpoint, nil
+	}
 	if v.Server != nil {
 		return endpointHint(v), nil
 	}
@@ -334,10 +360,17 @@ func (s *Service) CheckDraft(id string, v Draft) (map[string]string, error) {
 	out := map[string]string{}
 	for _, c := range clients {
 		switch {
-		case !r.Selected.Has(c):
+		case !r.Selected:
 			out[c] = "off"
-		case p != nil && p.any(c) && !p.Enabled.Has(c):
+		case p != nil && (!p.Enabled || p.Pending != nil):
 			out[c] = "paused"
+		case r.Kind == "mcp" && st.nameInUse(r.Name, r.ID):
+			out[c] = "gatewayConflict"
+		case r.Kind == "mcp" && !s.connected(c):
+			out[c] = "disconnected"
+		case r.Kind == "mcp":
+			// 共享服务只占用网关命名空间，同名的外部连接不受影响。
+			continue
 		default:
 			cur, e := s.inspect(r, c)
 			if e != nil {

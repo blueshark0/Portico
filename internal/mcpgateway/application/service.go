@@ -48,6 +48,10 @@ func (s *Service) Save(ctx context.Context, server domain.McpServer) (domain.Mcp
 		if err := s.repo.Update(ctx, server); err != nil {
 			return server, err
 		}
+		if !server.Enabled || !found || previous.Fingerprint() != server.Fingerprint() {
+			s.agg.invalidate(server.ID, !server.Enabled)
+			return server, nil
+		}
 	}
 	s.agg.NotifyChanged()
 	return server, nil
@@ -73,7 +77,7 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if s.oauth != nil {
 		s.oauth.Forget(id) // 凭证行已随服务一并删除，这里只清内存态
 	}
-	s.agg.NotifyChanged()
+	s.agg.invalidate(id, false)
 	return nil
 }
 
@@ -116,7 +120,11 @@ func (s *Service) SetEnabled(ctx context.Context, id int64, enabled bool) error 
 	if err := s.repo.SetEnabled(ctx, id, enabled); err != nil {
 		return err
 	}
-	s.agg.NotifyChanged()
+	if enabled {
+		s.agg.NotifyChanged()
+	} else {
+		s.agg.invalidate(id, true)
+	}
 	return nil
 }
 

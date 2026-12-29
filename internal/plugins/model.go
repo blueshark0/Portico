@@ -29,7 +29,9 @@ type Resource struct {
 	Name     string            `json:"name"`
 	Title    string            `json:"title"`
 	Origin   string            `json:"origin"`
-	Selected d.Clients         `json:"selected"`
+	LegacyID int64             `json:"legacyId,omitempty"`
+	Pending  *d.Clients        `json:"pending,omitempty"`
+	Selected bool              `json:"selected"`
 	Files    []string          `json:"files"`
 	Status   map[string]string `json:"status"`
 	Diff     []string          `json:"diff"`
@@ -48,7 +50,8 @@ type Plugin struct {
 	Kind      string     `json:"kind"`
 	Source    d.Input    `json:"source"`
 	Version   string     `json:"version"`
-	Enabled   d.Clients  `json:"enabled"`
+	Pending   *d.Clients `json:"pending,omitempty"`
+	Enabled   bool       `json:"enabled"`
 	Resources []Resource `json:"resources"`
 }
 type Existing struct {
@@ -69,17 +72,19 @@ type Draft struct {
 	AuthRef    string            `json:"authRef"`
 	ResourceID string            `json:"resourceId"`
 	Title      string            `json:"title"`
-	Clients    d.Clients         `json:"clients"`
+	Selected   bool              `json:"selected"`
 	Server     *m.McpServer      `json:"server,omitempty"`
 	Source     string            `json:"source"`
 	Assets     map[string]string `json:"assets"` // base64
 	Executable []string          `json:"executable"`
 }
 type payload struct {
-	Files    map[string]string
-	Server   *m.McpServer
-	Bundle   d.Bundle
-	Baseline string
+	LegacyEnabled bool `json:",omitempty"`
+	LegacySyncing bool `json:",omitempty"`
+	Files         map[string]string
+	Server        *m.McpServer
+	Bundle        d.Bundle
+	Baseline      string
 }
 
 func (v payload) digest() string {
@@ -95,6 +100,8 @@ type receipt struct {
 	ID, Key, Digest, Binding string
 }
 type library struct {
+	Unmanaged    map[int64]bool `json:",omitempty"`
+	legacy       map[int64]m.McpServer
 	Sections     map[string]string
 	Failures     map[string]string
 	Schema       int
@@ -106,6 +113,7 @@ type library struct {
 	Instructions d.Instructions
 }
 type Service struct {
+	Legacy         LegacyStore
 	OAuth          *gateway.OAuthManager
 	mu             sync.Mutex
 	home, endpoint string
@@ -166,20 +174,6 @@ func set(v *d.Clients, c string, on bool) {
 		v.Codex = on
 	}
 }
-func (p *Plugin) any(c string) bool {
-	for _, r := range p.Resources {
-		if r.Selected.Has(c) {
-			return true
-		}
-	}
-	return false
-}
-func (p *Plugin) selectItem(r *Resource, c string, on bool) {
-	set(&r.Selected, c, on)
-	if on || !p.any(c) {
-		set(&p.Enabled, c, on)
-	}
-}
 func key(id, c string) string { return id + "/" + c }
 
 // 只在内存中补齐旧版插件库的缺失字段，避免读取时改写文件。
@@ -196,11 +190,11 @@ func (st *library) defaults() {
 		}
 	}
 }
-func (s *Service) load() (*library, error) {
+func (s *Service) readCatalog() (*library, error) {
 	var st library
 	data, err := os.ReadFile(s.path())
 	if err == nil {
-		if json.Unmarshal(data, &st) != nil || st.Schema != 1 || st.Data == nil || st.Written == nil {
+		if decodeCatalog(data, &st) != nil || st.Data == nil || st.Written == nil || !s.validReceipts(&st) {
 			return nil, errors.New("invalid_catalog")
 		}
 		st.defaults()
@@ -214,9 +208,9 @@ func (s *Service) load() (*library, error) {
 	if err != nil {
 		return nil, err
 	}
-	st = library{Schema: 1, Plugins: []Plugin{}, Instructions: old.Instructions, Data: map[string]payload{}, Written: map[string]receipt{}}
+	st = library{Schema: 2, Plugins: []Plugin{}, Instructions: old.Instructions, Data: map[string]payload{}, Written: map[string]receipt{}}
 	st.defaults()
-	claimed := map[string]bool{}
+	claimed := map[string]string{}
 	for _, src := range old.Sources {
 		if len(src.Skills) == 0 {
 			continue
@@ -241,24 +235,33 @@ func (s *Service) load() (*library, error) {
 		}
 		for _, sk := range src.Skills {
 			b := old.Bundles[sk.Digest]
-			if b == nil || b.Digest() != sk.Digest {
+			if !d.ValidName(sk.Name) || b == nil || b.Digest() != sk.Digest {
 				return nil, errors.New("invalid_skill_snapshot")
 			}
-			r := Resource{ID: uuid.NewString(), Kind: "skill", Name: sk.Name, Title: sk.Title, Origin: origin, Files: sk.Files, Selected: sk.Clients}
+			r := Resource{ID: uuid.NewString(), Kind: "skill", Name: sk.Name, Title: sk.Title, Origin: origin, Files: sk.Files, Selected: sk.Clients.Claude && sk.Clients.Codex}
+			if sk.Clients.Claude != sk.Clients.Codex {
+				v := sk.Clients
+				r.Pending = &v
+			}
+			p.Enabled = p.Enabled || sk.Clients.Any()
 			if r.Title == "" {
 				r.Title = r.Name
 			}
 			st.Data[r.ID] = payload{Bundle: b, Baseline: sk.Digest}
 			for _, c := range clients {
 				dest := c + "/" + sk.Name
-				if !r.Selected.Has(c) {
+
+				if !sk.Clients.Has(c) || old.Installed[dest] != sk.Digest {
 					continue
 				}
-				set(&p.Enabled, c, true)
-				if v := old.Installed[dest]; v != "" && !claimed[dest] {
-					st.Written[key(r.ID, c)] = receipt{ID: r.ID, Key: dest, Digest: v}
-					claimed[dest] = true
+				// 同名且摘要相同的多个候选无法确定归属，保留客户端原件。
+				if prev, exists := claimed[dest]; exists {
+					delete(st.Written, prev)
+					continue
 				}
+				k := key(r.ID, c)
+				st.Written[k] = receipt{ID: r.ID, Key: dest, Digest: sk.Digest}
+				claimed[dest] = k
 			}
 			p.Resources = append(p.Resources, r)
 		}

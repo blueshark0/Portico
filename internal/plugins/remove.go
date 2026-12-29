@@ -30,7 +30,7 @@ func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 			return Catalog{}, errors.New("protected")
 		}
 	}
-	local := Plugin{ID: uuid.NewString(), Kind: "custom", Enabled: p.Enabled}
+	local := Plugin{ID: uuid.NewString(), Kind: "custom", Enabled: p.Enabled, Pending: p.Pending}
 	if rid == "" {
 		for _, r := range p.Resources {
 			if r.Origin == "personal" {
@@ -44,11 +44,6 @@ func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 			}
 			if err = st.rename(&local, localName); err != nil {
 				return Catalog{}, err
-			}
-			for _, c := range clients {
-				if !local.any(c) {
-					set(&local.Enabled, c, false)
-				}
 			}
 		}
 	}
@@ -64,6 +59,21 @@ func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 	for _, r := range p.Resources {
 		if rid != "" && rid != r.ID || rid == "" && r.Origin == "personal" {
 			continue
+		}
+		// 上次卸载已经删除或跳过的旧服务，不因其他资源失败而重复处理。
+		if _, exists := st.legacy[r.LegacyID]; r.LegacyID != 0 && exists && !st.Unmanaged[r.LegacyID] {
+			if _, ok := st.legacyServer(r); !ok {
+				if st.Unmanaged == nil {
+					st.Unmanaged = map[int64]bool{}
+				}
+				st.Unmanaged[r.LegacyID] = true
+				p.Removing.Skipped = append(p.Removing.Skipped, r.Name+" · conflict")
+			} else if err = s.Legacy.Delete(context.Background(), r.LegacyID); err != nil {
+				failed = append(failed, r.Name+" · ioError")
+				continue
+			} else {
+				delete(st.legacy, r.LegacyID)
+			}
 		}
 		if srv := st.Data[r.ID].Server; srv != nil {
 			retired = append(retired, srv.ID)
@@ -102,15 +112,11 @@ func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 		}
 		if rid != "" || r.Origin != "personal" {
 			delete(st.Data, r.ID)
+			delete(st.Failures, r.ID)
 		}
 		return true
 	})
 	focus := id
-	for _, c := range clients {
-		if !p.any(c) {
-			set(&p.Enabled, c, false)
-		}
-	}
 	if len(p.Resources) == 0 {
 		st.Plugins = slices.DeleteFunc(st.Plugins, func(q Plugin) bool { return q.ID == id })
 		focus = ""

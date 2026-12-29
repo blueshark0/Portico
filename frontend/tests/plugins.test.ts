@@ -10,6 +10,8 @@ const api = vi.hoisted(() => ({
   List: vi.fn(),
   Rename: vi.fn(),
   Switch: vi.fn(),
+  ConfirmScope: vi.fn(),
+  Retry: vi.fn(),
   Remove: vi.fn(),
   Preview: vi.fn(),
   Apply: vi.fn(),
@@ -33,13 +35,13 @@ const fixture = () => {
     title: '变更摘要',
     name: 'changes',
     origin: 'custom',
-    selected: new Clients({ claude: true }),
+    selected: true,
     status: { claude: 'pending', codex: 'off' },
   })
   return new Plugin({
     id: 'p',
     name: '助手',
-    enabled: new Clients({ claude: true }),
+    enabled: true,
     kind: 'custom',
     resources: [r],
   })
@@ -77,25 +79,19 @@ describe('plugin management', () => {
     expect(api.Save).not.toHaveBeenCalled()
     wrapper.unmount()
   })
-  it.each([
-    { tab: '插件', source: '全部插件', query: {} },
-    { tab: '插件', source: '官方', query: { source: 'official' } },
-    { tab: 'MCP', source: '自建', query: { view: 'mcp', source: 'custom' } },
-    { tab: '技能', source: '第三方', query: { view: 'skill', source: 'third' } },
-  ])('preserves $tab and $source on a round trip to access and sync', async ({ tab, source, query }) => {
+  it('returns from client sync with its original source filter', async () => {
     const first = await render()
-    await first.click(source)
-    await first.click(tab)
-    await first.click('接入与同步')
+    await first.click('官方')
+    await first.click('技能')
+    await first.click('客户端同步')
+    const query = { source: 'official', view: 'skill' }
     expect(ui.push).toHaveBeenCalledExactlyOnceWith({ path: '/plugins/access', query })
     first.wrapper.unmount()
-
     useRoute.mockReturnValueOnce({ query })
     const { wrapper, click } = await render()
-    const selected = () => wrapper.findAll('[aria-pressed="true"]').map((button) => button.text())
-    expect(selected()[0]).toBe(tab)
-    if (tab !== '插件') await click('插件')
-    expect(selected()).toEqual(['插件', source])
+    expect(wrapper.get('[aria-pressed=true]').text()).toBe('技能')
+    await click('插件')
+    expect(wrapper.findAll('[aria-pressed=true]').map((b) => b.text())).toEqual(['插件', '官方'])
     expect(api.Switch).not.toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -105,10 +101,12 @@ describe('plugin management', () => {
   ])('rejects invalid return parameters and opens the unfiltered overview', async (query) => {
     useRoute.mockReturnValueOnce({ query })
     const { wrapper, click } = await render()
-    expect(wrapper.findAll('[aria-pressed="true"]').map((button) => button.text())).toEqual(['插件', '全部插件'])
+    expect(wrapper.findAll('[aria-pressed="true"]').map((button) => button.text())).toEqual([
+      '插件',
+      '全部插件',
+    ])
     expect(wrapper.text()).toContain('助手')
-    await click('接入与同步')
-    expect(ui.push).toHaveBeenCalledExactlyOnceWith({ path: '/plugins/access', query: {} })
+    expect(wrapper.text()).not.toContain('接入与同步')
     wrapper.unmount()
   })
   it('groups local entries by exact name within a view and keeps gateway diagnostics separate', async () => {
@@ -124,25 +122,25 @@ describe('plugin management', () => {
     const cells = () => wrapper.findAll('tbody tr').map((row) => row.findAll('td').map((td) => td.text()))
     await click('MCP')
     expect(cells()).toEqual([
-      ['context7', '本地已有', '已配置', '已配置', '—'],
-      ['Context7', '本地已有', '—', '已配置', '—'],
-      ['context7', '独立网关', '—', '—', '服务诊断'],
+      ['context7', '外部配置', 'Claude Code · Codex 本地已有', '原配置保留'],
+      ['Context7', '外部配置', 'Codex 本地已有', '原配置保留'],
     ])
+    expect(ui.listServers).not.toHaveBeenCalled()
     expect(wrapper.find('tbody [role=switch]').exists()).toBe(false)
-    await wrapper.get('tbody button').trigger('click')
-    expect(ui.push).toHaveBeenCalledWith('/mcp/diagnostics?view=upstream&server=42')
+    await click('服务诊断')
+    expect(ui.push).toHaveBeenCalledWith('/mcp/diagnostics?view=upstream')
     await click('技能')
     expect(cells().slice(1)).toEqual([
-      ['context7', '本地已有', '—', '已配置', '—'],
-      ['changes', '本地已有', '已配置', '已配置', '—'],
+      ['context7', '外部配置', 'Codex 本地已有', '原配置保留'],
+      ['changes', '外部配置', 'Claude Code · Codex 本地已有', '原配置保留'],
     ])
-    expect(wrapper.findAll('tbody [role=switch]')).toHaveLength(2)
+    expect(wrapper.findAll('tbody [role=switch]')).toHaveLength(1)
     expect(api.Switch).not.toHaveBeenCalled()
     wrapper.unmount()
   })
   it('shows a transient conflict notice and keeps the affected skill accessible', async () => {
     const initial = fixture()
-    initial.enabled.claude = false
+    initial.enabled = false
     initial.resources[0].status.claude = 'off'
     const { wrapper, click } = await render(initial)
     const p = fixture()
@@ -162,13 +160,13 @@ describe('plugin management', () => {
     expect(wrapper.text()).toContain('同名技能未写入')
     expect(wrapper.text()).toContain(zh.plugins.retryAction)
     expect(api.Switch).toHaveBeenCalledTimes(1)
-    expect(api.Switch).toHaveBeenCalledWith('p', '', 'claude', true)
+    expect(api.Switch).toHaveBeenCalledWith('p', '', true)
     wrapper.unmount()
   })
   it('distinguishes local edits to a previously written skill from a name collision', async () => {
     const { wrapper } = await render()
     const p = fixture()
-    p.enabled.claude = false
+    p.enabled = false
     p.resources[0].written.claude = true
     p.resources[0].status.claude = 'conflict'
     api.Switch.mockResolvedValue(
@@ -210,25 +208,25 @@ describe('plugin management', () => {
     expect(wrapper.text()).toContain('版本发布助手')
     wrapper.unmount()
   })
-  it('preselects only the enabled client when appending a personal skill and protects imported resources', async () => {
+  it('defaults the shared choice to off when appending a personal skill and protects imported resources', async () => {
     const p = fixture()
     p.kind = 'official'
     p.resources[0].origin = 'source'
     const { wrapper, click } = await render(p)
     await click('详情')
     expect(wrapper.text()).not.toContain('删除')
-    await click('＋ 新建技能')
+    await click('＋ 新建个人技能')
     const checks = wrapper.findAll<HTMLInputElement>('input[type=checkbox]')
-    expect(checks.map((i) => i.element.checked)).toEqual([true, false])
+    expect(checks.map((i) => i.element.checked)).toEqual([false])
     await click('取消')
     expect(api.Save).not.toHaveBeenCalled()
     wrapper.unmount()
   })
-  it('keeps preview separate from commit and disables only the conflicting target', async () => {
+  it('keeps preview separate from commit and explains conflicts without client selectors', async () => {
     const { wrapper, click } = await render()
     const p = fixture()
     p.resources[0].status = { codex: 'conflict' }
-    p.resources[0].selected = new Clients()
+    p.resources[0].selected = false
     api.Preview.mockResolvedValue(new Preview({ token: 'reviewed', plugin: p }))
     await click('添加')
     await click('导入插件')
@@ -236,7 +234,7 @@ describe('plugin management', () => {
     await wrapper.get('textarea').setValue('{}')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(wrapper.get<HTMLInputElement>('input[aria-label="changes Codex"]').element.disabled).toBe(true)
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="changes"]').element.disabled).toBe(false)
     await click('取消')
     expect(api.Apply).not.toHaveBeenCalled()
     wrapper.unmount()
@@ -318,14 +316,14 @@ it('retains original title on rename failure', async () => {
 
 it('blocks resource switches while the plugin is paused', async () => {
   const p = fixture()
-  p.enabled.claude = false
+  p.enabled = false
   p.resources[0].status.claude = 'off'
   const { wrapper, click } = await render(p)
   await click('技能')
-  expect(wrapper.text()).toContain('停用 · 已选')
+  expect(wrapper.text()).toContain('插件已停用')
   expect(wrapper.findAll('[role=switch]')).toHaveLength(1)
   await click('查看插件')
-  expect(wrapper.text()).toContain('停用 · 已选')
+  expect(wrapper.text()).toContain('插件已停用')
   expect(api.Switch).not.toHaveBeenCalled()
   wrapper.unmount()
 })
@@ -342,14 +340,14 @@ it('invalidates a stale update, reloads differences and prevents empty apply', a
   await click('检查更新')
   expect(wrapper.text()).toContain(zh.plugins.mixed)
   api.Apply.mockRejectedValue(Error('stale'))
-  await click('确认应用')
+  await click('更新 1 项')
   expect(wrapper.text()).toContain(zh.plugins.stale)
   p.resources[0].change = 'same'
   p.resources[0].diff = []
   api.Preview.mockResolvedValue(new Preview({ token: 'fresh', plugin: p, update: true }))
   await click('重新读取差异')
   expect(wrapper.text()).toContain(zh.plugins.noChange)
-  expect(wrapper.findAll('button').find((b) => b.text() === '确认应用')!.element.disabled).toBe(true)
+  expect(wrapper.findAll('button').find((b) => b.text() === '更新 0 项')!.element.disabled).toBe(true)
   wrapper.unmount()
 })
 
@@ -407,5 +405,76 @@ it('keeps a successful OAuth reference on a failed replacement, then saves throu
   await wrapper.get('form').trigger('submit')
   await flushPromises()
   expect(api.Save.mock.calls[0][2].authRef).toBe('valid')
+  wrapper.unmount()
+})
+
+it('shares one switch between views and allows an empty enabled plugin', async () => {
+  const { wrapper, click } = await render()
+  const p = fixture()
+  p.resources[0].selected = false
+  api.Switch.mockResolvedValue(new Catalog({ plugins: [p] }))
+  await click('技能')
+  await wrapper.get('[role=switch]').trigger('click')
+  await flushPromises()
+  expect(api.Switch).toHaveBeenCalledWith('p', 'r', false)
+  await click('查看插件')
+  expect(wrapper.text()).toContain('尚未启用任何内容')
+  expect(wrapper.findAll('[role=switch]').map((b) => b.attributes('aria-checked'))).toEqual(['true', 'false'])
+  expect(wrapper.get('tbody [role=switch]').attributes('disabled')).toBeUndefined()
+  wrapper.unmount()
+})
+it('defers a mixed choice without writes, then confirms the resource only', async () => {
+  const p = fixture()
+  p.resources[0].pending = new Clients({ claude: true })
+  const { wrapper, click } = await render(p)
+  await click('技能')
+  await click('确认范围')
+  expect(wrapper.text()).toContain('Claude Code 已启用，Codex 未启用')
+  await click('暂不处理')
+  expect(api.ConfirmScope).not.toHaveBeenCalled()
+  await click('确认范围')
+  api.ConfirmScope.mockResolvedValue(new Catalog({ plugins: [fixture()] }))
+  await click('启用共享')
+  expect(api.ConfirmScope).toHaveBeenCalledWith('p', 'r', true)
+  expect(api.Switch).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+it.each(['技能', '详情'])('retries only the failed client from %s', async (view) => {
+  const p = fixture()
+  p.resources[0].status.codex = 'failed'
+  const { wrapper, click } = await render(p)
+  const restored = fixture()
+  restored.resources[0].status.codex = 'pending'
+  api.Retry.mockResolvedValue(new Catalog({ plugins: [restored] }))
+  await click(view)
+  await click('重试')
+  expect(api.Retry).toHaveBeenCalledWith('p', 'r', 'codex')
+  expect(ui.toast).toHaveBeenCalledWith('Codex 已写入，待验证', 'success')
+  wrapper.unmount()
+})
+
+it('reports verification per client without duplicating the shared switch', async () => {
+  const p = fixture()
+  p.resources[0].kind = 'mcp'
+  p.resources[0].status = { claude: 'effective', codex: 'reload' }
+  const { wrapper, click } = await render(p)
+  await click('详情')
+  const row = wrapper.get('tbody tr:last-child')
+  expect(row.findAll('[role=switch]')).toHaveLength(1)
+  expect(row.text()).toContain('Claude Code · 已生效')
+  expect(row.text()).toContain('Codex · 待重载')
+  wrapper.unmount()
+})
+it('retries a shared gateway name once without a client option', async () => {
+  const p = fixture()
+  p.resources[0].kind = 'mcp'
+  p.resources[0].status = { claude: 'gatewayConflict', codex: 'gatewayConflict' }
+  const { wrapper, click } = await render(p)
+  await click('MCP')
+  expect(wrapper.findAll('button').filter((b) => b.text() === '重试')).toHaveLength(1)
+  api.Switch.mockResolvedValue(new Catalog({ plugins: [p] }))
+  await click('重试')
+  expect(api.Switch).toHaveBeenCalledWith('p', 'r', true)
+  expect(api.Retry).not.toHaveBeenCalled()
   wrapper.unmount()
 })

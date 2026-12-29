@@ -27,21 +27,23 @@ func (a *Aggregator) registerToolsLocked(up *upstream, tools []*mcp.Tool) {
 			continue
 		}
 		seen[public] = true
-		if ref, taken := a.tools[registryKey(up.cfg.ID, public)]; taken && ref.serverID != up.cfg.ID {
+		if ref, taken := a.tools[a.registryKey(up.cfg.ID, public)]; taken && ref.serverID != up.cfg.ID {
 			log.Printf("mcpgateway: 公共工具名 %q 已被上游 #%d 占用，跳过上游 %q 的工具 %q",
 				public, ref.serverID, up.cfg.Name, tool.Name)
 			continue
 		}
 		schema := sanitizeInputSchema(up.cfg.Name, tool)
-		a.serverLocked(up.cfg.ID).AddTool(&mcp.Tool{
+		published := &mcp.Tool{
 			Name:        public,
 			Description: tool.Description,
 			InputSchema: schema,
 			Annotations: tool.Annotations,
-		}, a.makeCallHandler(up.cfg.ID, tool.Name))
+		}
+		ref := toolRef{serverID: up.cfg.ID, upstreamName: tool.Name, published: published}
+		a.serverLocked(up.cfg.ID).AddTool(published, a.makeCallHandler(ref))
 		up.toolNames = append(up.toolNames, public)
 		up.toolDetails = append(up.toolDetails, newToolInfo(up, tool, public, schema))
-		a.tools[registryKey(up.cfg.ID, public)] = toolRef{serverID: up.cfg.ID, upstreamName: tool.Name}
+		a.tools[a.registryKey(up.cfg.ID, public)] = ref
 	}
 }
 
@@ -107,17 +109,33 @@ func (a *Aggregator) refreshTools(id int64, session UpstreamSession, gen int64) 
 	if up == nil || up.session != session || up.generation != gen || a.closed {
 		return // 期间已重连/禁用/删除/关闭，旧会话的刷新结果作废
 	}
-	if len(up.toolNames) > 0 {
-		a.serverLocked(up.cfg.ID).RemoveTools(up.toolNames...)
-		for _, name := range up.toolNames {
-			delete(a.tools, registryKey(up.cfg.ID, name))
-		}
-		up.toolNames = nil
-		up.toolDetails = nil
-	}
+	a.removeToolsLocked(up)
 	a.registerToolsLocked(up, tools)
 	a.updateCatalogLocked()
 	log.Printf("mcpgateway: 上游 %q 工具列表已刷新，当前 %d 个工具", up.cfg.Name, len(up.toolNames))
+}
+
+// 发现和调用证据只属于当前发布的工具，不能沿用到刷新后的目录或新连接。
+func (a *Aggregator) removeToolsLocked(up *upstream) {
+	up.discovered = nil
+	up.invoked = nil
+	if a.bound[up.cfg.ID] != nil {
+		for token, id := range a.bindings {
+			if id == up.cfg.ID {
+				delete(a.seen, token)
+				delete(a.called, token)
+			}
+		}
+	}
+	if len(up.toolNames) > 0 {
+		a.serverLocked(up.cfg.ID).RemoveTools(up.toolNames...)
+		for _, name := range up.toolNames {
+			delete(a.tools, a.registryKey(up.cfg.ID, name))
+		}
+		up.toolNames = nil
+		up.toolDetails = nil
+		a.catalogDirty = true
+	}
 }
 
 // detachLocked 摘除上游全部工具并异步关闭会话，但保留记录；
@@ -126,15 +144,7 @@ func (a *Aggregator) refreshTools(id int64, session UpstreamSession, gen int64) 
 func (a *Aggregator) detachLocked(up *upstream) {
 	a.genSeq++
 	up.generation = a.genSeq
-	if len(up.toolNames) > 0 {
-		a.serverLocked(up.cfg.ID).RemoveTools(up.toolNames...)
-		for _, name := range up.toolNames {
-			delete(a.tools, registryKey(up.cfg.ID, name))
-		}
-		up.toolNames = nil
-		up.toolDetails = nil
-		a.catalogDirty = true
-	}
+	a.removeToolsLocked(up)
 	session := up.session
 	up.session = nil
 	if session != nil {
@@ -156,14 +166,30 @@ func (a *Aggregator) teardownLocked(id int64) {
 	delete(a.ups, id)
 }
 
-// makeCallHandler 生成转发闭包；每次调用按 serverID 现查会话，重连后自动生效。
-func (a *Aggregator) makeCallHandler(serverID int64, upstreamName string) mcp.ToolHandler {
+// SDK 取到 handler 后，工具可能被撤销、同名重建或移入统一入口。
+func (a *Aggregator) activeToolLocked(ref toolRef, token string) bool {
+	if a.bound[ref.serverID] != nil {
+		if token == "" || a.bindings[token] != ref.serverID {
+			return false
+		}
+	} else if token != "" {
+		return false
+	}
+	return a.tools[a.registryKey(ref.serverID, ref.published.Name)] == ref
+}
+
+func (a *Aggregator) makeCallHandler(ref toolRef) mcp.ToolHandler {
+	serverID := ref.serverID
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var token string
+		if req.Extra != nil {
+			token = req.Extra.Header.Get("X-Portico-Binding")
+		}
 		a.mu.Lock()
 		up := a.ups[serverID]
 		var session UpstreamSession
 		var timeoutSec int
-		if up != nil {
+		if up != nil && a.activeToolLocked(ref, token) {
 			session = up.session
 			timeoutSec = up.cfg.TimeoutSec
 		}
@@ -180,7 +206,7 @@ func (a *Aggregator) makeCallHandler(serverID int64, upstreamName string) mcp.To
 
 		// Arguments 为 json.RawMessage，赋给 any 后按原始字节转发，不做二次编解码
 		res, err := session.CallTool(callCtx, &mcp.CallToolParams{
-			Name:      upstreamName,
+			Name:      ref.upstreamName,
 			Arguments: req.Params.Arguments,
 		})
 		if err != nil {
@@ -194,11 +220,18 @@ func (a *Aggregator) makeCallHandler(serverID int64, upstreamName string) mcp.To
 			a.markFailed(serverID, session, err)
 			return toolErrorResult(fmt.Sprintf("调用上游 MCP 服务失败: %v", diagnosticError(serverID, err))), nil
 		}
-		if serverID < 0 && res != nil && !res.IsError && req.Extra != nil {
-			token := req.Extra.Header.Get("X-Portico-Binding")
+		if res != nil && !res.IsError && req.Session != nil {
+			c := reportedClient(req.Session)
 			a.mu.Lock()
-			if a.bindings[token] == serverID && a.ups[serverID] == up {
-				a.called[token] = true
+			if a.activeToolLocked(ref, token) {
+				if token != "" {
+					a.called[token] = true
+				} else if c != "" && up.discovered[c] {
+					if up.invoked == nil {
+						up.invoked = map[string]bool{}
+					}
+					up.invoked[c] = true
+				}
 			}
 			a.mu.Unlock()
 		}

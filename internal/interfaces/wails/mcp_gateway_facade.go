@@ -5,19 +5,18 @@ import (
 
 	mcpapp "portico/internal/mcpgateway/application"
 	mcpdomain "portico/internal/mcpgateway/domain"
-	platformproxyapp "portico/internal/platformproxy/application"
+	"portico/internal/plugins"
 )
 
 // McpGatewayFacade 暴露 MCP 网关管理与 CLI 注入能力给前端。
 type McpGatewayFacade struct {
-	mcpService    *mcpapp.Service
-	proxyService  *platformproxyapp.Service
-	endpoint      string
-	changeGateway func(string, bool) error
+	mcpService *mcpapp.Service
+	plugins    *plugins.Service
+	endpoint   string
 }
 
-func NewMcpGatewayFacade(mcpService *mcpapp.Service, proxyService *platformproxyapp.Service, endpoint string, changeGateway func(string, bool) error) *McpGatewayFacade {
-	return &McpGatewayFacade{mcpService: mcpService, proxyService: proxyService, endpoint: endpoint, changeGateway: changeGateway}
+func NewMcpGatewayFacade(mcpService *mcpapp.Service, pluginService *plugins.Service, endpoint string) *McpGatewayFacade {
+	return &McpGatewayFacade{mcpService: mcpService, plugins: pluginService, endpoint: endpoint}
 }
 
 func (f *McpGatewayFacade) List() ([]mcpdomain.McpServer, error) {
@@ -80,15 +79,15 @@ func (f *McpGatewayFacade) Endpoint() string {
 
 // GetInjectionStatus 目标平台（claude/codex）是否已注入网关条目。
 func (f *McpGatewayFacade) GetInjectionStatus(platform string) (bool, error) {
-	return f.proxyService.McpGatewayStatus(platform)
+	return f.plugins.GatewayStatus(platform)
 }
 
 // Inject 向目标平台配置注入网关条目（幂等）。
 func (f *McpGatewayFacade) Inject(platform string) error {
-	return f.changeGateway(platform, true)
+	return f.plugins.IndependentGateway(platform, true)
 }
 
 // RemoveInjection 从目标平台配置移除网关条目（幂等）。
 func (f *McpGatewayFacade) RemoveInjection(platform string) error {
-	return f.changeGateway(platform, false)
+	return f.plugins.IndependentGateway(platform, false)
 }

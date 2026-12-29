@@ -17,6 +17,11 @@ func (s *Service) existing(st *library) []Existing {
 		owned[kind+"/"+rec.Key] = true
 	}
 	var out []Existing
+	for id, srv := range st.legacy {
+		if st.Unmanaged[id] || srv.Validate() != nil {
+			out = append(out, Existing{srv.Name, "mcp", "unknown"})
+		}
+	}
 	for _, c := range clients {
 		names, err := s.entry(Resource{}, c, "").Names()
 		if err == nil {

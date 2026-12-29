@@ -20,8 +20,8 @@ func (f *PluginsFacade) Convert(v p.Document, fromRaw bool) (p.Document, error) 
 	return p.Convert(v, fromRaw)
 }
 func (f *PluginsFacade) Rename(id, name string) (p.Catalog, error) { return f.service.Rename(id, name) }
-func (f *PluginsFacade) Switch(id, rid, client string, on bool) (p.Catalog, error) {
-	return f.service.Switch(id, rid, client, on)
+func (f *PluginsFacade) Switch(id, rid string, on bool) (p.Catalog, error) {
+	return f.service.Switch(id, rid, on)
 }
 func (f *PluginsFacade) Retry(id, rid, client string) (p.Catalog, error) {
 	return f.service.Retry(id, rid, client)
@@ -32,7 +32,7 @@ func (f *PluginsFacade) Remove(id, rid, localName string) (p.Catalog, error) {
 func (f *PluginsFacade) Preview(ctx context.Context, in p.Import) (p.Preview, error) {
 	return f.service.Preview(ctx, in)
 }
-func (f *PluginsFacade) Apply(ctx context.Context, token, name string, choices map[string]d.Clients) (p.Catalog, error) {
+func (f *PluginsFacade) Apply(ctx context.Context, token, name string, choices map[string]bool) (p.Catalog, error) {
 	return f.service.Apply(ctx, token, name, choices)
 }
 func (f *PluginsFacade) Instructions(v d.Instructions) error    { return f.service.Instructions(v) }
@@ -49,11 +49,8 @@ func (f *PluginsFacade) CancelAuthorization(ref string)       { f.service.OAuth.
 func (f *PluginsFacade) CheckDraft(id string, v p.Draft) (map[string]string, error) {
 	return f.service.CheckDraft(id, v)
 }
-func (f *PluginsFacade) Alias(id, rid, c, name string) (p.Catalog, error) {
-	return f.service.Alias(id, rid, c, name)
-}
-func (f *PluginsFacade) PreviewAlias(token, rid, c, name string) (p.Preview, error) {
-	return f.service.PreviewAlias(token, rid, c, name)
+func (f *PluginsFacade) ConfirmScope(id, rid string, on bool) (p.Catalog, error) {
+	return f.service.ConfirmScope(id, rid, on)
 }
 func (f *PluginsFacade) AuthorizeSaved(ctx context.Context, id, rid string) (string, error) {
 	return f.service.AuthorizeSaved(ctx, id, rid)

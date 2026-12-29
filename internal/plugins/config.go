@@ -64,6 +64,9 @@ func (pub *publication) config(in Import) ([]Draft, error) {
 		return nil, errors.New("empty_name · name")
 	}
 	pub.Version = cfg.Version
+	if cfg.MCPServers != nil && cfg.CodexServers != nil {
+		return nil, errors.New("duplicate_resource · mcpServers")
+	}
 	if cfg.MCPServers == nil {
 		cfg.MCPServers = cfg.CodexServers
 	}

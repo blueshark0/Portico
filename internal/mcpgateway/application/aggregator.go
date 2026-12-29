@@ -64,16 +64,17 @@ var backoffSteps = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.S
 var supportedProtocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 
 type upstream struct {
-	cfg         domain.McpServer
-	fingerprint string
-	session     UpstreamSession
-	state       string
-	err         string
-	toolNames   []string
-	toolDetails []ToolInfo // 与 toolNames 同生共灭：注册时填充、摘除时清空
-	backoffIdx  int
-	nextRetry   time.Time
-	generation  int64 // 全局代际号，防止迟到的连接结果落在已变更的记录上
+	cfg                 domain.McpServer
+	fingerprint         string
+	session             UpstreamSession
+	state               string
+	err                 string
+	toolNames           []string
+	toolDetails         []ToolInfo // 与 toolNames 同生共灭：注册时填充、摘除时清空
+	backoffIdx          int
+	nextRetry           time.Time
+	discovered, invoked map[string]bool
+	generation          int64 // 全局代际号，防止迟到的连接结果落在已变更的记录上
 }
 
 // Aggregator MCP 聚合器：单例 mcp.Server + 上游连接池 + 工具注册表。
@@ -82,6 +83,7 @@ type Aggregator struct {
 	connect   Connector
 	mcpServer *mcp.Server
 	handler   http.Handler
+	shared    map[int64]domain.McpServer
 	bound     map[int64]*boundServer
 	bindings  map[string]int64
 	called    map[string]bool
@@ -91,6 +93,7 @@ type Aggregator struct {
 	ups             map[int64]*upstream
 	tools           map[string]toolRef
 	genSeq          int64
+	configRevision  uint64 // 丢弃配置撤销前已在读取的 SQLite 快照
 	catalogRevision uint64
 	catalog         []ToolInfo
 	catalogDirty    bool          // 有工具被摘除、目录尚未重建，见 flushCatalogLocked
@@ -105,6 +108,7 @@ type Aggregator struct {
 type toolRef struct {
 	serverID     int64
 	upstreamName string
+	published    *mcp.Tool // 每次注册独有，区分同名工具被撤销后重新发布
 }
 
 // AggregatorOptions 聚合器选项。
@@ -140,6 +144,7 @@ func NewAggregator(repo Repository, opts AggregatorOptions) *Aggregator {
 			HasTools:                  true, // 工具在客户端 Connect 之后动态注册，capability 不能靠推断
 			SupportedProtocolVersions: supportedProtocolVersions,
 		})
+	a.mcpServer.AddReceivingMiddleware(a.observeDiscovery)
 	a.handler = mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return a.mcpServer },
 		&mcp.StreamableHTTPOptions{SessionTimeout: sessionTimeout})

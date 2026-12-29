@@ -1,6 +1,6 @@
 # Portico 插件管理改版与验收记录
 
-本轮交付见 [2026-12-28 改版、V01–V18 验证与复现](verification/README.md)。下文保留 2026-12-24 的历史基线和当时的验证结论。
+本轮交付见 [2026-12-29 统一网关、共享开关与 V01–V21 验收记录](verification/2026-12-29/README.md)。保留 [12 月 28 日版](verification/README.md) 和下文 12 月 24 日的历史基线。旧版分端示例和绑定配置仅供追溯。
 
 2026-12-24 · [Notion 清单](https://app.notion.com/p/440b924aaaab811e81b6c14272a212f9) · [Figma 关键状态](https://www.figma.com/design/tTvxpX6kIPGe0FoJBUhp1m/Portico?node-id=569-11811)
 

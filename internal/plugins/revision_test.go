@@ -21,7 +21,7 @@ func TestV1ReadOnlyUpgrade(t *testing.T) {
 		st, err := s.load()
 		check(t, err)
 		p := st.find("old")
-		if p.Enabled.Any() || !p.item("w").Selected.Claude || st.Sections["codex"] != "hello" || st.Sections["claude"] != "" || readFile(t, s.path()) != old || !strings.Contains(readFile(t, cfg), "enabled=false") {
+		if p.Enabled || p.item("w").Pending == nil || !p.item("w").Pending.Claude || st.Sections["codex"] != "hello" || st.Sections["claude"] != "" || readFile(t, s.path()) != old || !strings.Contains(readFile(t, cfg), "enabled=false") {
 			t.Fatal("upgrade changed intent")
 		}
 	}
@@ -113,15 +113,15 @@ func TestPausedEditsAndEmptySelection(t *testing.T) {
 	cat, e := s.Save("", "demo", server("tapd"))
 	check(t, e)
 	id, rid := cat.Focus, cat.Plugins[0].Resources[0].ID
-	for _, c := range clients {
-		_, e = s.Switch(id, "", c, false)
+	for range 2 {
+		_, e = s.Switch(id, "", false)
 		check(t, e)
 	}
-	if _, e = s.Switch(id, rid, "claude", true); e == nil {
+	if _, e = s.Switch(id, rid, true); e == nil {
 		t.Fatal("row reactivated paused client")
 	}
 	v := skill("analysis")
-	v.Clients.Claude = false
+	v.Selected = true // 停用时即使旧表单提交开启也不能改意图
 	_, e = s.Save(id, "", v)
 	check(t, e)
 	edit, e := s.Draft(id, rid)
@@ -133,22 +133,22 @@ func TestPausedEditsAndEmptySelection(t *testing.T) {
 	cat, e = s.List()
 	check(t, e)
 	p := cat.Plugins[0]
-	if p.Enabled.Any() || !p.Resources[0].Selected.Claude || p.Resources[1].Selected.Claude || !p.Resources[1].Selected.Codex || p.Resources[0].Written.Any() || p.Resources[1].Written.Any() {
+	if p.Enabled || !p.Resources[0].Selected || p.Resources[1].Selected || p.Resources[0].Written.Any() || p.Resources[1].Written.Any() {
 		t.Fatal("paused intent lost")
 	}
-	cat, e = s.Switch(id, "", "claude", true)
+	cat, e = s.Switch(id, "", true)
 	check(t, e)
 	if cat.Plugins[0].Resources[1].Written.Any() {
 		t.Fatal("unselected write")
 	}
-	_, e = s.Switch(id, rid, "claude", false)
+	_, e = s.Switch(id, rid, false)
 	check(t, e)
-	if _, e = s.Switch(id, "", "claude", true); e == nil {
+	if _, e = s.Switch(id, "", true); e != nil {
 		t.Fatal("restored empty")
 	}
-	cat, e = s.Switch(id, p.Resources[1].ID, "claude", true)
+	cat, e = s.Switch(id, p.Resources[1].ID, true)
 	check(t, e)
-	if !cat.Plugins[0].Resources[1].Written.Claude || cat.Plugins[0].Enabled.Codex {
+	if !cat.Plugins[0].Resources[1].Written.Claude || !cat.Plugins[0].Enabled || !cat.Plugins[0].Resources[1].Written.Codex {
 		t.Fatal("first selection")
 	}
 }
@@ -173,7 +173,7 @@ func TestReadOnlyClientRetry(t *testing.T) {
 	cat, e = s.List()
 	check(t, e)
 	r := cat.Plugins[0].Resources[0]
-	if r.Issues["codex"] != "permission" || r.Written.Codex || !r.Written.Claude || !r.Selected.Codex {
+	if r.Issues["codex"] != "permission" || r.Written.Codex || !r.Written.Claude || !r.Selected {
 		t.Fatal("missing receipt", r.Issues)
 	}
 	check(t, os.Chmod(loc, 0700))
@@ -261,45 +261,32 @@ func TestRootsAndFileIdentity(t *testing.T) {
 	}
 }
 
-func TestClientAliasLifecycle(t *testing.T) {
-	for _, early := range []bool{true, false} {
-		s := New(t.TempDir(), endpoint, nil)
-		path := filepath.Join(s.home, ".codex", "config.toml")
-		old := "[mcp_servers.docs]\nenabled=false\nurl='https://example.org'\n"
-		put(t, path, old)
-		in := Import{Source: d.Input{Kind: "manual"}, Items: []Draft{server("docs")}}
-		v, e := s.Preview(t.Context(), in)
+func TestUnifiedGatewayProtectsIndependentKeys(t *testing.T) {
+	s := New(t.TempDir(), endpoint, nil)
+	path := filepath.Join(s.home, ".codex", "config.toml")
+	old := "[mcp_servers.docs]\nenabled=false\nurl='https://example.org'\n"
+	put(t, path, old)
+	for _, c := range clients {
+		check(t, s.IndependentGateway(c, true))
+	}
+	before := readFile(t, path)
+	in := Import{Source: d.Input{Kind: "manual"}, Items: []Draft{server("docs"), skill("report")}}
+	v, e := s.Preview(t.Context(), in)
+	check(t, e)
+	if v.Plugin.Resources[0].Status["codex"] != "conflict" || readFile(t, path) != before {
+		t.Fatal("preview")
+	}
+	cat, e := s.Apply(t.Context(), v.Token, "custom", map[string]bool{"skill/report": true})
+	check(t, e)
+	id, rid := cat.Focus, cat.Plugins[0].Resources[0].ID
+	if cat.Plugins[0].Resources[0].Selected || cat.Plugins[0].Resources[1].Written != both {
+		t.Fatal("choice")
+	}
+	for _, on := range []bool{true, false, true} {
+		cat, e = New(s.home, endpoint, nil).Switch(id, rid, on)
 		check(t, e)
-		if early {
-			if _, e = s.PreviewAlias(v.Token, "mcp/docs", "codex", "docs"); e == nil {
-				t.Fatal("occupied")
-			}
-			v, e = s.PreviewAlias(v.Token, "mcp/docs", "codex", "docs2")
-			check(t, e)
-			if readFile(t, path) != old {
-				t.Fatal("preview wrote")
-			}
-		}
-		cat, e := s.Apply(t.Context(), v.Token, "custom", map[string]d.Clients{"mcp/docs": both})
-		check(t, e)
-		id, rid := cat.Focus, cat.Plugins[0].Resources[0].ID
-		other := filepath.Join(s.home, ".claude.json")
-		stable := readFile(t, other)
-		if !early {
-			if _, e = s.Alias(id, rid, "codex", "docs"); e == nil || readFile(t, path) != old {
-				t.Fatal("occupied")
-			}
-			_, e = s.Alias(id, rid, "codex", "docs2")
-			check(t, e)
-		}
-		s = New(s.home, endpoint, nil)
-		for _, on := range []bool{false, true, false} {
-			cat, e = s.Switch(id, "", "codex", on)
-			check(t, e)
-			data := readFile(t, path)
-			if !strings.Contains(data, old) || strings.Contains(data, "docs2") != on || readFile(t, other) != stable || cat.Plugins[0].Name != "custom" {
-				t.Fatal("alias leakage")
-			}
+		if readFile(t, path) != before || !strings.Contains(before, old) || strings.Contains(before, "Binding") || cat.Plugins[0].Resources[0].Selected != on {
+			t.Fatal("modified external key")
 		}
 	}
 }
@@ -314,22 +301,25 @@ func TestStaleTargetsAndPartialFiles(t *testing.T) {
 	ctx := t.Context()
 	v, e := s.Preview(ctx, Import{Source: d.Input{Kind: "local", Location: root}})
 	check(t, e)
-	cat, e := s.Apply(ctx, v.Token, "", map[string]d.Clients{"skill/docs": both})
+	cat, e := s.Apply(ctx, v.Token, "", map[string]bool{"skill/docs": true})
 	check(t, e)
 	id := cat.Focus
 	in := Import{UpdateID: id}
 	put(t, filepath.Join(src, "templates", "a"), "a2")
 	put(t, filepath.Join(src, "templates", "b"), "b2")
 	target := filepath.Join(home, ".claude", "skills", "docs", "templates")
-	for _, change := range []string{"client", "selection", "library", "source"} {
+	for _, change := range []string{"selection", "client", "library", "source"} {
 		v, e = s.Preview(ctx, in)
 		check(t, e)
 		switch change {
 		case "client":
 			put(t, filepath.Join(target, "a"), "mine")
 		case "selection":
-			_, e = s.Switch(id, "", "codex", false)
+			_, e = s.Switch(id, "", false)
 			check(t, e)
+			_, e = s.Switch(id, "", true)
+			check(t, e)
+			check(t, s.IndependentGateway("codex", true))
 		case "library":
 			st, e := s.load()
 			check(t, e)
@@ -358,11 +348,13 @@ func TestStaleTargetsAndPartialFiles(t *testing.T) {
 	if !strings.HasSuffix(string(st.Data[cat.Plugins[0].Resources[0].ID].Bundle["SKILL.md"].Data), " local") {
 		t.Fatal("lost local source")
 	}
+	_, e = s.Switch(id, "", false)
+	check(t, e)
 	if _, e = os.Stat(filepath.Join(home, ".codex", "skills", "docs")); !os.IsNotExist(e) {
-		t.Fatal("paused client received update")
+		t.Fatal("paused copy")
 	}
 	s = New(home, endpoint, nil)
-	_, e = s.Switch(id, "", "codex", true)
+	_, e = s.Switch(id, "", true)
 	check(t, e)
 	if readFile(t, filepath.Join(home, ".codex", "skills", "docs", "templates", "b")) != "b2" {
 		t.Fatal("wrong restored version")
@@ -376,12 +368,12 @@ func TestStaleTargetsAndPartialFiles(t *testing.T) {
 
 func TestRemoveResumeAfterRestart(t *testing.T) {
 	s := New(t.TempDir(), endpoint, nil)
-	cat, e := s.Save("", "tapd", server("tapd"))
+	cat, e := s.Save("", "tapd", skill("tapd"))
 	check(t, e)
 	id, rid := cat.Focus, cat.Plugins[0].Resources[0].ID
 	_, e = s.Save(id, "", skill("defect"))
 	check(t, e)
-	path := filepath.Join(s.home, ".codex")
+	path := filepath.Join(s.home, ".codex", "skills")
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses directory permissions")
 	}
@@ -421,7 +413,7 @@ func TestUninstallMigrateAndReinstall(t *testing.T) {
 		if v.Update {
 			t.Fatal("merged with migrated local plugin")
 		}
-		cat, e := s.Apply(t.Context(), v.Token, "Notion", map[string]d.Clients{"skill/prep": both})
+		cat, e := s.Apply(t.Context(), v.Token, "Notion", map[string]bool{"skill/prep": true})
 		check(t, e)
 		return cat.Focus
 	}
@@ -429,8 +421,6 @@ func TestUninstallMigrateAndReinstall(t *testing.T) {
 	cat, e := s.Save(id, "", skill("minutes"))
 	check(t, e)
 	personal := cat.Plugins[0].Resources[1].ID
-	_, e = s.Switch(id, "", "claude", false)
-	check(t, e)
 	_, e = s.Save("", "Notion（本地）", skill("other"))
 	check(t, e)
 	before := readFile(t, s.path())
@@ -458,7 +448,7 @@ func TestUninstallMigrateAndReinstall(t *testing.T) {
 	st, e := s.load()
 	check(t, e)
 	p := st.find(local)
-	if local == id || p.Kind != "custom" || p.item(personal).Origin != "custom" || !p.item(personal).Selected.Claude || p.Enabled.Claude || !p.Enabled.Codex || st.find(id) != nil {
+	if local == id || p.Kind != "custom" || p.item(personal).Origin != "custom" || !p.item(personal).Selected || !p.Enabled || st.find(id) != nil {
 		t.Fatal("lost ownership or pause")
 	}
 	_, e = s.Rename(local, "Mine")

@@ -16,7 +16,8 @@ const route = useRoute()
 const router = useRouter()
 const editingRules = route.meta.clientPage === 'instructions'
 const reviewing = computed(() => route.query.review === '1')
-const pageTitle = editingRules ? 'instructions' : 'access'
+const fromSettings = route.meta.nav === 'settings'
+const pageTitle = fromSettings ? 'clientSettings' : editingRules ? 'instructions' : 'access'
 const previewTitle = editingRules ? 'confirmRules' : 'confirmAccess'
 const intro = editingRules ? 'rulesIntro' : 'accessIntro'
 const previewHint = editingRules ? 'sectionHint' : 'gatewayReviewHint'
@@ -57,7 +58,7 @@ const sync = computed(() => {
     const skillsWritten = skills.every((r) => r.status[client] === 'pending')
     const hasRules = !!catalog.value.sections?.[client]
     const needsAttention = active.some((r) =>
-      ['failed', 'conflict', 'retry', 'needs_auth'].includes(r.status[client] || ''),
+      ['failed', 'conflict', 'retry', 'needs_auth', 'gatewayConflict'].includes(r.status[client] || ''),
     )
     return {
       client,
@@ -75,6 +76,7 @@ function syncEditor(event: Event) {
   if (headings.value) headings.value.style.transform = `translate(${-scrollLeft}px, ${-scrollTop}px)`
 }
 function leave() {
+  if (fromSettings) return router.replace('/settings')
   if (editingRules) return router.replace('/')
   const { view, source } = route.query
   const query: Record<string, string> = {}
@@ -149,7 +151,15 @@ onMounted(async () => {
   <section class="cs-page pg client-page" :inert="busy" :aria-busy="busy">
     <button class="pg-link pg-back" @click="reviewing ? backToEdit() : leave()">
       <ArrowLeft :size="16" />{{
-        tr(reviewing ? 'backEdit' : editingRules ? 'backDashboard' : 'backPlugins')
+        tr(
+          reviewing
+            ? 'backEdit'
+            : fromSettings
+              ? 'backSettings'
+              : editingRules
+                ? 'backDashboard'
+                : 'backPlugins',
+        )
       }}
     </button>
     <header class="cs-page-head">
@@ -164,6 +174,14 @@ onMounted(async () => {
         </button>
       </div>
     </header>
+    <nav v-if="!reviewing && fromSettings" class="pg-filter">
+      <button :aria-pressed="!editingRules" @click="router.push('/settings/clients')">
+        {{ tr('access') }}
+      </button>
+      <button :aria-pressed="editingRules" @click="router.push('/settings/clients/instructions')">
+        {{ tr('instructions') }}
+      </button>
+    </nav>
     <div v-if="error" class="pg-alert pg-between" role="alert">
       {{ error }}
       <button v-if="!ready" class="pg-link" @click="load">{{ tr('retryAction') }}</button>
@@ -293,7 +311,16 @@ onMounted(async () => {
             <details v-if="active.length">
               <summary>{{ tr('resourceStatus') }} ({{ active.length }})</summary>
               <div v-for="r in active" :key="r.id" class="pg-between">
-                {{ r.title }}<span>{{ tr(r.status[c] || 'off') }}</span>
+                {{ r.title
+                }}<span>{{
+                  tr(
+                    r.status[c] === 'pending'
+                      ? r.kind === 'skill'
+                        ? 'skillPending'
+                        : 'unverified'
+                      : r.status[c] || 'off',
+                  )
+                }}</span>
               </div>
             </details>
           </div>

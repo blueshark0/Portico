@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { api, Document, Draft, Clients, clients, label, type Plugin } from '../../services/plugins'
+import { api, Document, Draft, clients, label, type Plugin } from '../../services/plugins'
 import { McpServer, ServerType, testMcpConnection } from '../../services/mcp'
 import { formToRecord, recordToForm } from '../Mcp/useMcpServers'
 import { openExternal } from '../../utils/openExternal'
@@ -15,7 +15,6 @@ const v = ref(
     ...props.draft,
     assets: { ...props.draft.assets },
     executable: [...(props.draft.executable || [])],
-    clients: new Clients(props.draft.clients),
   }),
 )
 const isMcp = !!v.value.server
@@ -24,6 +23,7 @@ const args = ref(JSON.stringify(v.value.server?.args || []))
 const doc = ref(new Document({ raw: v.value.source }))
 const raw = ref(!!v.value.source)
 const pluginName = ref('')
+const naming = ref(false)
 const title = computed(() => v.value.title.trim() || (isMcp ? form.value.name : doc.value.name))
 const reasons = ref<Partial<Record<string, string>>>({})
 const preview = ref(false),
@@ -235,7 +235,7 @@ function move(path: string, event: Event) {
   <form class="pg-stack" @submit.prevent="action('save')">
     <h1 class="cs-page-title">{{ code(v.resourceId ? 'edit' : isMcp ? 'newMcp' : 'newSkill') }}</h1>
     <p class="pg-muted">{{ parent ? code('append') : manual ? code('previewHint') : code('autoCreate') }}</p>
-    <div class="pg-columns">
+    <div class="pg-columns pg-edit">
       <section class="cs-card pg-box pg-stack" :inert="preview">
         <h2 class="cs-section-title">{{ code(isMcp ? 'mcp' : 'skillContent') }}</h2>
         <div v-if="isMcp" class="pg-between">
@@ -287,7 +287,7 @@ function move(path: string, event: Event) {
         <template v-else>
           <div class="pg-pair">
             <label
-              >{{ code('display')
+              >{{ code(isMcp ? 'mcpName' : 'skillName')
               }}<input v-model="v.title" class="cs-input" :placeholder="isMcp ? form.name : doc.name"
             /></label>
             <label v-if="isMcp"
@@ -346,37 +346,41 @@ function move(path: string, event: Event) {
             <template v-else>
               <label
                 >{{ code('when')
-                }}<textarea v-model="doc.description" rows="2" class="cs-textarea" required />
+                }}<textarea v-model="doc.description" rows="1" class="cs-textarea" required />
               </label>
               <label
-                >{{ code('markdown') }}<textarea v-model="doc.body" class="cs-textarea" rows="7" required />
+                >{{ code('markdown') }}<textarea v-model="doc.body" class="cs-textarea" rows="4" required />
               </label>
             </template>
-            <button type="button" class="pg-link" @click="action('convert')">
-              {{ code(raw ? 'backBody' : 'viewSource') }}
-            </button>
-            <details>
-              <summary>{{ code('assets') }} ({{ Object.keys(v.assets).length }})</summary>
-              <div class="pg-stack">
-                <div v-for="(_, path) in v.assets" :key="path" class="pg-row">
-                  <input class="cs-input" :value="path" @change="move(path, $event)" /><button
-                    type="button"
-                    class="pg-link"
-                    @click="editText(path)"
-                  >
-                    {{ code('edit') }}</button
-                  ><button type="button" class="pg-danger" @click="delete v.assets[path]">
-                    {{ code('delete') }}
+            <div class="pg-between pg-attachments">
+              <button type="button" class="pg-link" @click="action('convert')">
+                {{ code(raw ? 'backBody' : 'viewSource') }}
+              </button>
+              <details>
+                <summary class="cs-btn">
+                  ＋ {{ code('addFiles') }} {{ Object.keys(v.assets).length || '' }}
+                </summary>
+                <div class="pg-stack">
+                  <div v-for="(_, path) in v.assets" :key="path" class="pg-row">
+                    <input class="cs-input" :value="path" @change="move(path, $event)" /><button
+                      type="button"
+                      class="pg-link"
+                      @click="editText(path)"
+                    >
+                      {{ code('edit') }}</button
+                    ><button type="button" class="pg-danger" @click="delete v.assets[path]">
+                      {{ code('delete') }}
+                    </button>
+                  </div>
+                  <input v-model="assetPath" class="cs-input" placeholder="templates/template.md" />
+                  <input type="file" multiple @change="files" />
+                  <textarea v-model="assetText" class="cs-textarea" :placeholder="code('textAsset')" />
+                  <button class="cs-btn" type="button" :disabled="!assetPath" @click="addText">
+                    {{ code('addAsset') }}
                   </button>
                 </div>
-                <input v-model="assetPath" class="cs-input" placeholder="templates/template.md" />
-                <input type="file" multiple @change="files" />
-                <textarea v-model="assetText" class="cs-textarea" :placeholder="code('textAsset')" />
-                <button class="cs-btn" type="button" :disabled="!assetPath" @click="addText">
-                  {{ code('addAsset') }}
-                </button>
-              </div>
-            </details>
+              </details>
+            </div>
           </template>
           <p v-if="error" class="pg-danger" role="alert">{{ error }}</p>
           <div class="pg-actions">
@@ -392,31 +396,52 @@ function move(path: string, event: Event) {
       </section>
       <aside class="cs-card pg-box pg-stack">
         <template v-if="!manual">
-          <h2 class="cs-section-title">{{ code('distribute') }}</h2>
-          <p class="pg-muted">{{ code('localHint') }}</p>
-          <label v-for="c in clients" :key="c" class="pg-check"
-            ><input v-model="v.clients[c]" :disabled="preview" type="checkbox" /> {{ label[c] }}</label
+          <h2 class="cs-section-title">{{ code(isMcp ? 'sharedMcp' : 'sharedSkill') }}</h2>
+          <p class="pg-muted">{{ code(isMcp ? 'mcpScope' : 'skillScope') }}</p>
+          <label class="pg-check"
+            ><input
+              v-model="v.selected"
+              :disabled="preview || (!!parent && !parent.enabled)"
+              type="checkbox"
+            />{{ code(isMcp ? 'saveMcp' : 'saveSkill') }}</label
           >
+          <small v-if="parent && !parent.enabled">{{ code('pausedHint') }}</small>
         </template>
-        <label v-if="!parent && !manual"
-          >{{ code('saveTo')
-          }}<input v-model="pluginName" :disabled="preview" class="cs-input" :placeholder="title"
-        /></label>
-        <strong v-else-if="parent">{{ code('saveTo') }} · {{ parent.name }}</strong>
-        <div class="pg-hint">{{ code('protect') }}</div>
+        <p v-if="!manual" class="pg-muted">{{ code(isMcp ? 'gatewayOnly' : 'bothPaths') }}</p>
+        <template v-if="!manual">
+          <div class="pg-destination pg-stack">
+            <h2 class="cs-section-title">{{ code('saveTo') }}</h2>
+            <div class="pg-row">
+              <span class="pg-avatar" :class="{ purple: !isMcp }">{{
+                (parent?.name || pluginName || title).slice(0, 1)
+              }}</span>
+              <input
+                v-if="naming"
+                class="cs-input"
+                v-model="pluginName"
+                :disabled="preview"
+                :placeholder="title"
+                :aria-label="code('name')"
+              />
+              <strong v-else>{{ parent?.name || pluginName || title || code('name') }}</strong>
+              <span class="pg-badge">{{ code(parent?.kind || 'custom') }}</span>
+            </div>
+            <template v-if="!parent && !preview"
+              ><p class="pg-muted">{{ code('renameHint') }}</p>
+              <button v-if="!naming" type="button" class="pg-link" @click="naming = true">
+                {{ code('renamePlugin') }}
+              </button></template
+            >
+          </div>
+        </template>
+        <div v-else class="pg-hint">{{ code('protect') }}</div>
         <div v-if="preview" class="pg-stack">
           <button type="button" class="pg-link" @click="preview = false">← {{ code('backEdit') }}</button>
           <strong>{{ code('preview') }}</strong>
           <p v-for="c in clients" :key="c">
             {{ label[c] }} ·
-            {{
-              isMcp
-                ? (c === 'claude' ? '~/.claude.json' : '~/.codex/config.toml') +
-                  ' · ' +
-                  (parent?.resources.find((r) => r.id === v.resourceId)?.aliases?.[c] || form.name)
-                : '~/.' + c + '/skills/' + doc.name
-            }}
-            <small v-if="reasons[c] || !v.clients[c]">{{ code(reasons[c] || 'off') }}</small>
+            {{ isMcp ? 'Portico / ' + form.name : '~/.' + c + '/skills/' + doc.name }}
+            <small v-if="reasons[c] || !v.selected">{{ code(reasons[c] || 'off') }}</small>
           </p>
           <small v-if="!isMcp">SKILL.md {{ Object.keys(v.assets).join(' · ') }}</small>
         </div>

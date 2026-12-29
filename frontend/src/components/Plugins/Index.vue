@@ -6,7 +6,7 @@ import { ArrowLeft, Plus, ChevronRight, RefreshCw } from 'lucide-vue-next'
 import {
   api,
   Catalog,
-  Clients,
+  type Clients,
   Draft,
   Import,
   Input,
@@ -17,7 +17,7 @@ import {
   type Preview,
   type Client,
 } from '../../services/plugins'
-import { McpServer, ServerType, fetchMcpServers } from '../../services/mcp'
+import { McpServer, ServerType } from '../../services/mcp'
 import { skills } from '../../services/skills'
 import { openExternal } from '../../utils/openExternal'
 import { getErrorMessage } from '../../utils/errors'
@@ -40,7 +40,7 @@ const menu = ref(''),
   filter = ref(sources.find((source) => source === route.query.source) ?? 'all'),
   screen = ref(tabs.find((view) => view === route.query.view) ?? 'overview')
 const originView = ref(screen.value)
-const local = ref<McpServer[]>([])
+
 const inspect = ref<{ resource: Resource; content: string }>()
 async function showResource(p: Plugin, r: Resource) {
   await run(async () => {
@@ -50,10 +50,6 @@ async function showResource(p: Plugin, r: Resource) {
 function tab(view: string) {
   navigate(view)
   originView.value = view
-  if (view === 'mcp')
-    void run(async () => {
-      local.value = (await fetchMcpServers()) || []
-    })
 }
 function openAccess() {
   const query: Record<string, string> = {}
@@ -63,8 +59,7 @@ function openAccess() {
 }
 const current = ref(''),
   editing = ref(false),
-  newName = ref(''),
-  choice = ref('')
+  newName = ref('')
 const plugin = computed(() => cat.value.plugins.find((p) => p.id === current.value))
 const shown = computed(() =>
   cat.value.plugins.filter((p) => filter.value === 'all' || filter.value === p.kind),
@@ -99,30 +94,11 @@ const draft = ref(new Draft()),
   manual = ref(false)
 const input = ref(new Import({ source: new Input({ kind: 'github' }) })),
   review = ref<Preview>(),
-  targets = ref<Record<string, Clients>>({})
+  targets = ref<Record<string, boolean>>({})
 const previousSource = computed(() => cat.value.plugins.find((p) => p.id === review.value?.plugin.id))
-const alias = ref<{ owner?: Plugin; r: Resource; c: Client; name: string }>()
-function cancelAlias() {
-  alias.value = undefined
-  error.value = ''
-}
 function changeInput(kind: string) {
   input.value.source = new Input({ kind })
   input.value.config = ''
-}
-function saveAlias() {
-  const a = alias.value
-  if (!a) return
-  void run(async () => {
-    if (a.owner) accept(await api.Alias(a.owner.id, a.r.id, a.c, a.name))
-    else if (review.value) {
-      const name = review.value.plugin.name
-      review.value = await api.PreviewAlias(review.value.token, a.r.id, a.c, a.name)
-      review.value.plugin.name = name
-      targets.value[a.r.id][a.c] = true
-    }
-    alias.value = undefined
-  })
 }
 const confirm = ref(false),
   removing = ref<Resource>(),
@@ -144,8 +120,40 @@ function icon(p: Plugin) {
     ]
   )
 }
-function selected(p: Plugin, c: Client) {
-  return p.resources.some((r) => r.selected[c])
+const scope = ref<{ p: Plugin; r?: Resource; values: Clients }>()
+const failed = ref<{ p: Plugin; r: Resource; c: Client }>()
+function askScope(p: Plugin, r?: Resource) {
+  const values = r ? r.pending : p.pending
+  if (values) scope.value = { p, r, values }
+}
+function decide(on: boolean) {
+  const target = scope.value
+  if (!target) return
+  void run(async () => {
+    accept(await api.ConfirmScope(target.p.id, target.r?.id || '', on))
+    scope.value = undefined
+  })
+}
+function empty(p: Plugin) {
+  return p.enabled && !p.resources.some((r) => r.selected || r.pending)
+}
+function retry(p: Plugin, r: Resource, c: Client) {
+  void run(async () => {
+    const result = await api.Retry(p.id, r.id, c)
+    accept(result)
+    const status = result.plugins.find((item) => item.id === p.id)?.resources.find((item) => item.id === r.id)
+      ?.status[c]
+    failed.value = undefined
+    if (status === 'pending' && r.kind === 'skill')
+      showToast(t('plugins.retryWritten', { client: label[c] }), 'success')
+  })
+}
+function resultText(r: Resource, c: Client) {
+  const state = r.issues?.[c] || r.status[c] || 'off'
+  return tr(state === 'pending' ? (r.kind === 'skill' ? 'skillPending' : 'unverified') : state)
+}
+function details(r: Resource) {
+  return clients.map((c) => label[c] + ' · ' + resultText(r, c)).join(' / ')
 }
 function explain(note: string) {
   const [item, code] = note.split(' · ')
@@ -195,7 +203,6 @@ function navigate(view: string, id = '') {
   editing.value = false
   menu.value = ''
   error.value = ''
-  choice.value = ''
   notes.value = []
   if (view === 'import') input.value = new Import({ source: new Input({ kind: 'github' }) })
 }
@@ -236,13 +243,8 @@ function back() {
   }
   navigate(originView.value)
 }
-function toggle(p: Plugin, c: Client, r?: Resource) {
-  if (!r && !selected(p, c)) {
-    navigate('detail', p.id)
-    choice.value = c
-    return
-  }
-  void run(async () => accept(await api.Switch(p.id, r?.id || '', c, !(r ? r.selected[c] : p.enabled[c]))))
+function toggle(p: Plugin, r?: Resource, on = !(r ? r.selected : p.enabled)) {
+  void run(async () => accept(await api.Switch(p.id, r?.id || '', on)))
 }
 function editor(kind: string, r?: Resource, asManual = false) {
   const p = plugin.value
@@ -252,7 +254,7 @@ function editor(kind: string, r?: Resource, asManual = false) {
       r && p
         ? await api.Draft(p.id, r.id)
         : new Draft({
-            clients: new Clients(p?.enabled),
+            selected: false,
             server: kind === 'mcp' ? new McpServer({ type: ServerType.ServerTypeHTTP }) : undefined,
           })
     screen.value = 'editor'
@@ -264,7 +266,14 @@ function submit(v: Draft, name: string) {
     screen.value = 'import'
     return
   }
-  void run(async () => accept(await api.Save(current.value, name, v), true))
+  void run(async () => {
+    const result = await api.Save(current.value, name, v)
+    accept(result, true)
+    const owner = result.plugins.find((p) => p.id === result.focus)
+    const r = owner?.resources.find((item) => item.id === v.resourceId) ?? owner?.resources.at(-1)
+    const c = clients.find((c) => r?.status[c] === 'failed')
+    if (owner && r && c && r.kind === 'skill' && r.selected) failed.value = { p: owner, r, c }
+  })
 }
 function beginRename(p: Plugin) {
   newName.value = p.name
@@ -304,6 +313,20 @@ function destroy() {
   })
 }
 const outdated = ref(false)
+const previewName = ref(false)
+const changing = computed(
+  () => review.value?.plugin.resources.filter((r) => ['add', 'update'].includes(r.change)).length || 0,
+)
+const sourceLabel = (p: Plugin) =>
+  [
+    p.source.location.replace(/^https:\/\/github.com\//, '').replace(/\.git$/, ''),
+    p.source.subdir,
+    p.source.branch,
+    p.version,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
 const mixed = computed(() =>
   review.value?.plugin.resources.some((r) => r.diff?.some((line) => line.startsWith('! '))),
 )
@@ -328,8 +351,9 @@ function preview(p?: Plugin) {
   void run(async () => {
     const v = await api.Preview(p ? new Import({ updateId: p.id }) : input.value)
     outdated.value = false
+    previewName.value = false
     review.value = v
-    targets.value = Object.fromEntries(v.plugin.resources.map((r) => [r.id, new Clients(r.selected)]))
+    targets.value = Object.fromEntries(v.plugin.resources.map((r) => [r.id, r.selected]))
     if (p) current.value = p.id
     screen.value = 'preview'
   })
@@ -338,16 +362,16 @@ function act(key: string) {
   if (key === 'newSkill' || key === 'newMcp') editor(key === 'newSkill' ? 'skill' : 'mcp')
   else navigate(key)
 }
-const issues = ['failed', 'conflict', 'retry', 'needs_auth']
+const issues = ['failed', 'conflict', 'retry', 'needs_auth', 'gatewayConflict']
 const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includes(r.status[c] || ''))
 </script>
 
 <template>
   <section class="cs-page pg" :inert="busy" :aria-busy="busy" @click="menu = ''" @keydown.esc="menu = ''">
     <button v-if="!tabs.includes(screen)" class="pg-link pg-row pg-back" @click="back">
-      <ArrowLeft :size="15" />{{ tr(screen === 'preview' && !review?.update ? 'import' : 'overview') }}
+      <ArrowLeft :size="15" />{{ tr(screen === 'preview' && !review?.update ? 'backImport' : 'overview') }}
     </button>
-    <p v-if="error && !confirm && !alias" class="pg-alert" role="alert">{{ error }}</p>
+    <p v-if="error && !confirm && !scope && !failed" class="pg-alert" role="alert">{{ error }}</p>
     <div v-if="notes.length" class="pg-hint" role="status">
       <div v-for="msg in notes" :key="msg">{{ explain(msg) }}</div>
     </div>
@@ -366,8 +390,14 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
           <button v-if="screen === 'mcp'" class="cs-btn" @click="router.push('/mcp/diagnostics')">
             {{ tr('diagnostics') }}
           </button>
-          <button class="cs-btn pg-access" @click="openAccess">{{ tr('access') }}</button>
-          <button v-if="screen !== 'overview'" class="cs-btn cs-btn--primary pg-create" @click="editor(screen)">
+          <button v-if="screen === 'skill'" class="cs-btn pg-access" @click="openAccess">
+            {{ tr('sync') }}
+          </button>
+          <button
+            v-if="screen !== 'overview'"
+            class="cs-btn cs-btn--primary pg-create"
+            @click="editor(screen)"
+          >
             {{ tr(screen === 'mcp' ? 'newMcp' : 'newSkill') }}
           </button>
           <div v-else class="pg-menu">
@@ -392,28 +422,24 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
             {{ tr(view === 'overview' ? 'tab' : view + 'Tag') }}
           </button>
         </div>
-        <div v-if="screen === 'overview'" class="pg-row">
+        <span v-if="screen !== 'overview'" class="pg-muted pg-scope">{{ tr(screen + 'Hint') }}</span>
+        <div v-else class="pg-row">
           <span class="pg-muted">{{ tr('origin') }}</span>
           <div class="pg-filter">
-            <button
-              v-for="f in sources"
-              :key="f"
-              :aria-pressed="filter === f"
-              @click="filter = f"
-            >
+            <button v-for="f in sources" :key="f" :aria-pressed="filter === f" @click="filter = f">
               {{ tr(f) }}
             </button>
           </div>
         </div>
       </div>
-      <div v-if="screen === 'overview'" class="cs-card pg-table">
+      <div v-if="screen === 'overview'" class="cs-card pg-table pg-overview">
         <table>
           <thead>
             <tr>
               <th>{{ tr('name') }}</th>
               <th>{{ tr('origin') }}</th>
               <th>{{ tr('includes') }}</th>
-              <th v-for="c in clients" :key="c">{{ label[c] }}</th>
+              <th>{{ tr('enablePlugin') }}</th>
               <th>{{ tr('actions') }}</th>
             </tr>
           </thead>
@@ -441,24 +467,30 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
                   >{{ tr(kind + 'Tag') }}</span
                 >
               </td>
-              <td v-for="c in clients" :key="c">
+              <td>
+                <button v-if="p.pending" class="pg-link" @click="askScope(p)">
+                  {{ tr('confirmScope') }}
+                </button>
                 <button
-                  v-if="selected(p, c)"
+                  v-else
                   class="pg-switch"
                   role="switch"
-                  :aria-label="p.name + ' ' + label[c]"
-                  :aria-checked="p.enabled[c]"
-                  @click="toggle(p, c)"
+                  :disabled="!!p.removing"
+                  :aria-label="p.name"
+                  :aria-checked="p.enabled"
+                  @click="toggle(p)"
                 />
-                <button v-else class="pg-link" @click="toggle(p, c)">{{ tr('choose') }}</button>
+                <small v-if="empty(p)">{{ tr('emptySelection') }}</small>
                 <button
-                  v-if="p.resources.some((r) => skillConflict(r, c))"
+                  v-if="p.resources.some((r) => clients.some((c) => skillConflict(r, c)))"
                   class="pg-link pg-danger pg-attention"
                   @click="tab('skill')"
                 >
                   {{ tr('attention') }}
                 </button>
-                <small v-else-if="hasIssue(p, c)" class="pg-danger">{{ tr('attention') }}</small>
+                <small v-else-if="clients.some((c) => hasIssue(p, c))" class="pg-danger">{{
+                  tr('attention')
+                }}</small>
               </td>
               <td>
                 <button v-if="showSkillLink(p)" class="pg-link" @click="tab('skill')">
@@ -494,13 +526,13 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
             </form>
             <div v-else class="pg-row">
               <h1 class="cs-page-title">{{ plugin.name }}</h1>
-              <span class="pg-badge">{{ tr(plugin.kind) }}</span
+              <span class="pg-badge" :class="plugin.kind">{{ tr(plugin.kind) }}</span
               ><button v-if="plugin.kind === 'custom'" class="pg-link" @click="beginRename(plugin)">
                 {{ tr('rename') }}
               </button>
             </div>
             <p class="cs-page-sub">
-              {{ plugin.source.location || tr('append') }} {{ plugin.source.subdir }} {{ plugin.version }}
+              {{ sourceLabel(plugin) || tr('append') }}
             </p>
           </div>
         </div>
@@ -516,21 +548,32 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
       </div>
       <div class="cs-card pg-box pg-between pg-masters" :inert="!!plugin.removing">
         <div>
-          <h2 class="cs-section-title">{{ tr('byClient') }}</h2>
-          <p class="cs-page-sub">{{ tr('switchHint') }}</p>
+          <h2 class="cs-section-title">{{ tr('enablePlugin') }}</h2>
+          <p class="cs-page-sub">
+            {{
+              tr(
+                plugin.pending
+                  ? 'awaiting'
+                  : !plugin.enabled
+                    ? 'pausedHint'
+                    : empty(plugin)
+                      ? 'emptySelection'
+                      : 'switchHint',
+              )
+            }}
+          </p>
         </div>
-        <div v-for="c in clients" :key="c" class="pg-row">
-          {{ label[c] }}
-          <button
-            v-if="selected(plugin, c)"
-            class="pg-switch"
-            role="switch"
-            :aria-label="plugin.name + ' ' + label[c]"
-            :aria-checked="plugin.enabled[c]"
-            @click="toggle(plugin, c)"
-          />
-          <button v-else class="pg-link" @click="choice = c">{{ tr('chooseItems') }}</button>
-        </div>
+        <button v-if="plugin.pending" class="pg-link" @click="askScope(plugin)">
+          {{ tr('confirmScope') }}
+        </button>
+        <button
+          v-else
+          class="pg-switch"
+          role="switch"
+          :aria-label="plugin.name"
+          :aria-checked="plugin.enabled"
+          @click="toggle(plugin)"
+        />
       </div>
     </template>
 
@@ -656,67 +699,92 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
     </template>
 
     <template v-else-if="screen === 'preview' && review">
-      <h1 class="cs-page-title">{{ tr(review.update ? 'review' : 'chooseItems') }}</h1>
+      <h1 class="cs-page-title">{{ tr(review.update ? 'check' : 'chooseItems') }}</h1>
       <p class="pg-muted">{{ tr(review.update ? 'updateHint' : 'previewHint') }}</p>
-      <div class="cs-card pg-box pg-stack">
-        <label
-          >{{ tr('name') }}<input class="cs-input" v-model="review.plugin.name" :disabled="review.update"
-        /></label>
-        <small v-if="review.update && previousSource"
-          >{{ previousSource.source.branch || 'HEAD' }} · {{ previousSource.version }} →</small
-        >
-        <small
-          >{{ review.plugin.source.location }} {{ review.plugin.source.subdir }}
-          {{ review.plugin.source.branch }} {{ review.plugin.version }}</small
-        >
+      <div class="cs-card pg-box pg-stack pg-review">
+        <div class="pg-row">
+          <img v-if="icon(review.plugin)" :src="'/plugins/' + icon(review.plugin)" width="44" alt="" />
+          <span v-else class="pg-avatar pg-lg">{{ review.plugin.name.slice(0, 1) }}</span>
+          <div class="pg-review-name">
+            <div class="pg-row">
+              <input
+                v-if="previewName"
+                v-model="review.plugin.name"
+                class="cs-input"
+                :aria-label="tr('name')"
+              />
+              <h2 v-else class="cs-section-title">{{ review.plugin.name }}</h2>
+              <span class="pg-badge" :class="review.plugin.kind">{{ tr(review.plugin.kind) }}</span>
+              <button v-if="!review.update && !previewName" class="pg-link" @click="previewName = true">
+                {{ tr('rename') }}
+              </button>
+            </div>
+            <small
+              ><template v-if="review.update && previousSource"
+                >{{ previousSource.source.branch || 'HEAD' }} · {{ previousSource.version }} → </template
+              >{{ sourceLabel(review.plugin) }}</small
+            >
+          </div>
+        </div>
         <p v-if="mixed" class="pg-alert">{{ tr('mixed') }}</p>
         <p v-if="!actionable" class="pg-hint">{{ tr('noChange') }}</p>
-        <table class="pg-preview">
-          <thead>
-            <tr>
-              <th>{{ tr('resource') }}</th>
-              <th v-if="review.update">{{ tr('change') }}</th>
-              <th v-for="c in clients" :key="c">{{ label[c] }}</th>
-            </tr>
-          </thead>
+        <div v-if="review.update">
+          <div v-for="r in review.plugin.resources" :key="r.id" class="pg-row pg-difference">
+            <span class="pg-badge" :class="r.change">{{ tr(r.change === 'add' ? 'added' : r.change) }}</span>
+            <div>
+              <strong>{{ r.title }}</strong> · {{ tr(r.kind + 'Tag') }}
+              <small v-for="line in r.diff" :key="line">{{ line }}</small>
+              <small>{{ tr(r.change + 'Reason') }}</small>
+            </div>
+          </div>
+        </div>
+        <table v-else class="pg-preview">
           <tbody>
-            <tr v-for="r in review.plugin.resources" :key="r.id">
-              <td>
-                <strong>{{ r.title }}</strong
-                ><small>{{ tr(r.kind + 'Tag') }} · {{ r.name }} {{ r.endpoint }}</small>
-                <small v-for="diff in r.diff" :key="diff">{{ diff }}</small>
-                <details v-if="r.files?.length">
-                  <summary>{{ tr('assets') }} ({{ r.files.length }})</summary>
-                  <small v-for="path in r.files" :key="path">{{ path }}</small>
-                </details>
-              </td>
-              <td v-if="review.update">{{ tr(r.change === 'add' ? 'added' : r.change) }}</td>
-              <td v-for="c in clients" :key="c">
-                <input
-                  :aria-label="r.name + ' ' + label[c]"
-                  type="checkbox"
-                  v-model="targets[r.id][c]"
-                  :disabled="review.update || r.status?.[c] === 'conflict'"
-                /><small v-if="r.aliases?.[c]">{{ r.aliases[c] }}</small>
-                <button
-                  v-if="!review.update && r.kind === 'mcp' && r.status?.[c] === 'conflict'"
-                  class="pg-link"
-                  @click="alias = { r, c, name: '' }"
-                >
-                  {{ tr('alias') }}
-                </button>
-                <small v-if="r.status?.[c] === 'conflict'" class="pg-danger">{{ tr('conflict') }}</small>
-              </td>
-            </tr>
+            <template v-for="kind in ['mcp', 'skill']" :key="kind">
+              <tr v-if="review.plugin.resources.some((r) => r.kind === kind)" class="pg-section">
+                <th colspan="2">{{ tr(kind === 'mcp' ? 'mcp' : 'skillTag') }}</th>
+              </tr>
+              <tr v-for="r in review.plugin.resources.filter((item) => item.kind === kind)" :key="r.id">
+                <td>
+                  <strong>{{ r.title }}</strong
+                  ><small>{{ tr(r.kind + 'Tag') }} · {{ r.name }} {{ r.endpoint }}</small>
+                  <small v-for="diff in r.diff" :key="diff">{{ diff }}</small>
+                  <details v-if="r.files?.length">
+                    <summary>{{ tr('assets') }} ({{ r.files.length }})</summary>
+                    <small v-for="path in r.files" :key="path">{{ path }}</small>
+                  </details>
+                </td>
+                <td>
+                  <label
+                    ><input :aria-label="r.name" type="checkbox" v-model="targets[r.id]" />
+                    {{ tr(r.kind === 'mcp' ? 'enableService' : 'enableSkill') }}</label
+                  >
+                  <small>{{ tr(r.kind + 'Scope') }}</small>
+                  <small v-if="r.status?.claude === 'gatewayConflict'" class="pg-danger">{{
+                    tr('gatewayConflict')
+                  }}</small>
+                  <template v-for="c in clients" :key="c">
+                    <small v-if="r.status?.[c] === 'conflict'" class="pg-danger"
+                      >{{ label[c] }} · {{ r.name }} ·
+                      {{ tr(r.kind === 'mcp' ? 'gatewayCoexist' : 'skillConflict') }}</small
+                    >
+                  </template>
+                </td>
+              </tr>
+            </template>
           </tbody>
         </table>
         <div class="pg-actions">
           <button class="cs-btn" @click="back">{{ tr('cancel') }}</button
-          ><button v-if="outdated" class="cs-btn cs-btn--primary" @click="preview(plugin)">
+          ><button
+            v-if="outdated"
+            class="cs-btn cs-btn--primary"
+            @click="preview(current ? plugin : undefined)"
+          >
             {{ tr('recheck') }}
           </button>
           <button v-else class="cs-btn cs-btn--primary" :disabled="busy || !actionable" @click="applyPreview">
-            {{ tr(review.update ? 'apply' : 'import') }}
+            {{ review.update ? t('plugins.applyCount', { count: changing }) : tr('import') }}
           </button>
         </div>
       </div>
@@ -734,150 +802,190 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
           <button v-if="plugin.kind === 'custom'" class="cs-btn" @click="editor('mcp')">
             ＋ {{ tr('newMcp') }}
           </button>
-          <button class="cs-btn" @click="editor('skill')">＋ {{ tr('newSkill') }}</button>
+          <button class="cs-btn" @click="editor('skill')">
+            ＋ {{ tr(plugin.kind === 'custom' ? 'newSkill' : 'newPersonal') }}
+          </button>
         </div>
       </div>
       <table>
-        <thead>
+        <thead v-if="screen !== 'detail'">
           <tr>
-            <th v-if="screen === 'detail'">{{ tr('type') }}</th>
-            <th>{{ tr(screen === 'detail' ? 'resource' : screen + 'Name') }}</th>
-            <th v-if="screen !== 'detail'">{{ tr('owner') }}</th>
-            <th v-for="c in clients" :key="c" :class="{ highlight: choice === c }">{{ label[c] }}</th>
+            <th>{{ tr(screen + 'Name') }}</th>
+            <th>{{ tr('owner') }}</th>
+            <th>{{ tr('sharedSwitch') }}</th>
             <th>{{ tr('actions') }}</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="{ p, r } in rows" :key="r.id">
-            <td v-if="screen === 'detail'">
-              <span class="pg-badge" :class="r.kind">{{ tr(r.kind + 'Tag') }}</span>
-            </td>
-            <td>
-              <strong>{{ r.title }}</strong
-              ><small
-                >{{ r.name }} {{ r.endpoint }} {{ r.origin === 'personal' ? tr('personal') : '' }}</small
-              >
-            </td>
-            <td v-if="screen !== 'detail'">
-              <button class="pg-link" @click="navigate('detail', p.id)">{{ p.name }}</button>
-            </td>
-            <td
-              v-for="c in clients"
-              :key="c"
-              :class="{
-                highlight: choice === c,
-                'pg-skill-conflict': screen === 'skill' && skillConflict(r, c),
-              }"
-            >
-              <small v-if="selected(p, c) && !p.enabled[c]">{{
-                tr(r.selected[c] ? 'pausedYes' : 'pausedNo')
-              }}</small>
-              <button
-                v-else
-                class="pg-switch"
-                role="switch"
-                :disabled="!!p.removing"
-                :aria-checked="r.selected[c]"
-                :aria-label="r.name + ' ' + label[c]"
-                @click="toggle(p, c, r)"
-              />
-              <small v-if="screen === 'skill' && skillConflict(r, c)" class="pg-danger">
-                {{ tr('skillConflict') }}
-              </small>
-              <small
-                v-else-if="r.status[c] !== 'off'"
-                :class="{ 'pg-danger': issues.includes(r.status[c] || '') }"
-                >{{ tr(r.issues?.[c] || r.status[c] || 'off') }}</small
-              >
-              <button
-                v-if="r.kind === 'mcp' && r.status[c] === 'conflict'"
-                class="pg-link"
-                @click="alias = { owner: p, r, c, name: '' }"
-              >
-                {{ tr('alias') }}
-              </button>
-              <small v-if="r.aliases?.[c]">{{ r.aliases[c] }}</small>
-              <small v-if="r.issues?.[c] && !(screen === 'skill' && skillConflict(r, c))"
-                >{{ r.aliases?.[c] || r.name }} · {{ tr(r.written?.[c] ? 'previous' : 'unwritten') }}</small
-              >
-              <button
-                v-if="!p.removing && r.status[c] === 'needs_auth'"
-                class="pg-link"
-                @click="authorizeSaved(p, r)"
-              >
-                {{ tr('authorize') }}
-              </button>
-              <button
-                v-else-if="!p.removing && issues.includes(r.status[c] || '')"
-                class="pg-link"
-                @click="run(async () => accept(await api.Retry(p.id, r.id, c)))"
-              >
-                {{ tr('retryAction') }}
-              </button>
-            </td>
-            <td>
-              <button v-if="screen !== 'detail'" class="pg-link" @click="navigate('detail', p.id)">
-                {{ tr('viewOwner') }} <ChevronRight :size="13" />
-              </button>
-              <div v-else-if="r.origin !== 'source'" class="pg-row">
-                <button class="pg-link" @click="actOn(p, r, true)">
-                  {{ tr('edit') }}
-                </button>
-                <button class="pg-link pg-danger" @click="actOn(p, r, false)">
-                  {{ tr('delete') }}
-                </button>
-              </div>
-              <button class="pg-link" v-else @click="showResource(p, r)">{{ tr('view') }}</button>
-            </td>
-          </tr>
-          <tr v-for="item in independent" :key="'existing-' + item.name">
-            <td>{{ item.name }}</td>
-            <td>
-              <span class="pg-badge">{{ tr('localResource') }}</span>
-            </td>
-            <td v-for="c in clients" :key="c">
-              <span v-if="item.configured.has(c)">{{ tr('configured') }}</span>
-              <span v-else class="pg-dash">—</span>
-            </td>
-            <td class="pg-dash">—</td>
-          </tr>
-          <template v-if="screen === 'mcp'">
-            <tr v-for="srv in local" :key="'local-' + srv.id">
-              <td>{{ srv.name }}</td>
-              <td>
-                <span class="pg-badge">{{ tr('independentGateway') }}</span>
+          <template v-for="kind in ['mcp', 'skill']" :key="kind">
+            <tr v-if="screen === 'detail' && rows.some(({ r }) => r.kind === kind)" class="pg-section">
+              <th>{{ tr(kind === 'mcp' ? 'mcp' : 'skillTag') }}</th>
+              <th>{{ tr(kind + 'Scope') }}</th>
+              <th>{{ tr('sharedSwitch') }}</th>
+              <th>{{ tr('actions') }}</th>
+            </tr>
+            <tr v-for="{ p, r } in rows.filter((row) => row.r.kind === kind)" :key="r.id">
+              <td v-if="screen === 'detail'">
+                <span class="pg-badge" :class="kind">{{ tr(kind + 'Tag') }}</span>
               </td>
-              <td v-for="c in clients" :key="c" class="pg-dash">—</td>
+              <td>
+                <strong>{{ r.title }}</strong>
+                <small v-if="screen === 'detail'"
+                  >{{ r.endpoint || r.name }} {{ r.origin === 'personal' ? tr('personal') : '' }}</small
+                >
+              </td>
+              <td v-if="screen !== 'detail'">
+                <button class="pg-link" @click="navigate('detail', p.id)">{{ p.name }}</button>
+                <span v-if="r.legacyId" class="pg-muted pg-legacy">{{ tr('legacy') }}</span>
+              </td>
+              <td :title="details(r)">
+                <span v-if="p.pending || r.pending" class="pg-muted">{{ tr('awaiting') }}</span>
+                <span v-else-if="r.legacyId && r.status.claude === 'conflict'">{{ tr('unknown') }}</span>
+                <button
+                  v-else
+                  class="pg-switch"
+                  role="switch"
+                  :disabled="!p.enabled || !!p.removing"
+                  :aria-checked="r.selected"
+                  :aria-label="r.name"
+                  :aria-description="details(r)"
+                  @click="toggle(p, r)"
+                />
+                <small v-if="!p.enabled && !p.pending">{{ tr('paused') }}</small>
+                <small v-if="r.status.claude === 'gatewayConflict'" class="pg-danger">
+                  {{ tr('gatewayConflict') }}
+                  <button v-if="!p.removing" class="pg-link" @click="toggle(p, r, true)">
+                    {{ tr('retryAction') }}
+                  </button>
+                </small>
+                <template v-else v-for="c in clients" :key="c">
+                  <small v-if="issues.includes(r.status[c] || '')" class="pg-danger">
+                    {{ label[c] }} ·
+                    {{ tr(skillConflict(r, c) ? 'skillConflict' : r.issues?.[c] || r.status[c] || 'failed') }}
+                    <span v-if="r.written?.[c]"> · {{ tr('previous') }}</span>
+                    <button
+                      v-if="!p.removing && r.status[c] === 'needs_auth'"
+                      class="pg-link"
+                      @click="authorizeSaved(p, r)"
+                    >
+                      {{ tr('authorize') }}
+                    </button>
+                    <button
+                      v-else-if="
+                        !p.removing && !r.pending && !p.pending && !(r.legacyId && r.status[c] === 'conflict')
+                      "
+                      class="pg-link"
+                      @click="retry(p, r, c)"
+                    >
+                      {{ tr('retryAction') }}
+                    </button>
+                  </small>
+                  <small
+                    v-else-if="
+                      r.status[c] === 'disconnected' ||
+                      (screen === 'detail' &&
+                        r.status[c] &&
+                        r.status[c] !== 'off' &&
+                        (c === 'claude' || r.status.claude !== r.status.codex))
+                    "
+                  >
+                    <template v-if="r.status[c] === 'disconnected' || r.status.claude !== r.status.codex"
+                      >{{ label[c] }} · </template
+                    >{{ resultText(r, c) }}
+                  </small>
+                </template>
+              </td>
               <td>
                 <button
+                  v-if="p.pending || r.pending"
                   class="pg-link"
-                  @click="router.push('/mcp/diagnostics?view=upstream&server=' + srv.id)"
+                  @click="askScope(p, p.pending ? undefined : r)"
                 >
-                  {{ tr('upstream') }} <ChevronRight :size="13" />
+                  {{ tr('confirmScope') }}
                 </button>
+                <button v-else-if="screen !== 'detail'" class="pg-link" @click="navigate('detail', p.id)">
+                  {{ tr('viewOwner') }} <ChevronRight :size="13" />
+                </button>
+                <div v-else-if="r.origin !== 'source'" class="pg-row">
+                  <button class="pg-link" @click="actOn(p, r, true)">
+                    {{ tr('edit') }}
+                  </button>
+                  <button class="pg-link pg-danger" @click="actOn(p, r, false)">
+                    {{ tr('delete') }}
+                  </button>
+                </div>
+                <button class="pg-link" v-else @click="showResource(p, r)">{{ tr('view') }}</button>
               </td>
             </tr>
           </template>
+          <tr v-for="item in independent" :key="'existing-' + item.name">
+            <td>{{ item.name }}</td>
+            <td>{{ tr(item.configured.has('unknown') ? 'unknown' : 'external') }}</td>
+            <td>
+              <span class="pg-badge"
+                >{{
+                  clients
+                    .filter((c) => item.configured.has(c))
+                    .map((c) => label[c])
+                    .join(' · ')
+                }}
+                {{ tr(item.configured.has('unknown') ? 'readOnly' : 'localResource') }}</span
+              >
+            </td>
+            <td class="pg-muted">{{ tr('kept') }}</td>
+          </tr>
         </tbody>
       </table>
-      <div v-if="!rows.length && !independent.length && !(screen === 'mcp' && local.length)" class="pg-empty">
-        {{ tr('empty') }}
-      </div>
+      <div v-if="!rows.length && !independent.length" class="pg-empty">{{ tr('empty') }}</div>
     </section>
-
-    <BaseModal :open="!!alias" :title="tr('alias')" @close="cancelAlias">
-      <form v-if="alias" class="pg-stack" @submit.prevent="saveAlias">
-        <label
-          >{{ label[alias.c] }} · {{ alias.r.name }}<input v-model="alias.name" class="cs-input" required
-        /></label>
-        <p v-if="error" class="pg-danger" role="alert">{{ error }}</p>
-        <div class="pg-actions">
-          <button type="button" class="cs-btn" @click="cancelAlias">
-            {{ tr('cancel') }}
-          </button>
-          <button class="cs-btn cs-btn--primary" :disabled="busy">{{ tr('save') }}</button>
-        </div>
-      </form>
+    <BaseModal
+      :open="!!scope"
+      :width="590"
+      :title="t('plugins.scopeTitle', { name: scope?.r?.title || scope?.p.name })"
+      @close="scope = undefined"
+    >
+      <div v-if="scope" class="pg-stack">
+        <p>
+          {{
+            t('plugins.oldScope', {
+              claude: tr(scope.values.claude ? 'enabled' : 'off'),
+              codex: tr(scope.values.codex ? 'enabled' : 'off'),
+            })
+          }}
+        </p>
+        <p>{{ tr((scope.r?.kind || 'plugin') + 'Impact') }} {{ tr('laterHint') }}</p>
+        <p v-if="error" class="pg-danger">{{ error }}</p>
+      </div>
+      <template #footer>
+        <button class="cs-btn" @click="scope = undefined">{{ tr('later') }}</button>
+        <button class="cs-btn" :disabled="busy" @click="decide(false)">{{ tr('disableBoth') }}</button>
+        <button class="cs-btn cs-btn--primary" :disabled="busy" @click="decide(true)">
+          {{ tr('enableBoth') }}
+        </button>
+      </template>
+    </BaseModal>
+    <BaseModal
+      :open="!!failed"
+      :width="560"
+      :title="t('plugins.failedTitle', { client: failed ? label[failed.c] : '' })"
+      @close="failed = undefined"
+    >
+      <template v-if="failed"
+        >{{ failed.r.title }} · {{ details(failed.r) }}
+        <p>{{ tr('retryHint') }}</p>
+        <p v-if="error">{{ error }}</p></template
+      >
+      <template #footer>
+        <button class="cs-btn" @click="failed = undefined">{{ tr('defer') }}</button>
+        <button
+          v-if="failed"
+          class="cs-btn cs-btn--primary"
+          :disabled="busy"
+          @click="retry(failed.p, failed.r, failed.c)"
+        >
+          {{ tr('retryAction') }} {{ label[failed.c] }}
+        </button>
+      </template>
     </BaseModal>
     <BaseModal :open="!!inspect" :title="inspect?.resource.title || ''" @close="inspect = undefined">
       <pre style="white-space: pre-wrap; max-height: 55vh; overflow: auto">{{ inspect?.content }}</pre>

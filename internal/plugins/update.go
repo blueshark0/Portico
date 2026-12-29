@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"bytes"
 	"maps"
 	"slices"
 	"strings"
@@ -24,20 +25,34 @@ func fingerprints(b d.Bundle) map[string]string {
 // 上游删除文件或同名文件缺少历史摘要时，保留本地副本。
 func mergeFiles(local, incoming d.Bundle, base map[string]string) (d.Bundle, []string) {
 	out := maps.Clone(local)
+	if out == nil {
+		out = d.Bundle{}
+	}
 	var skipped []string
 	for _, path := range slices.Sorted(maps.Keys(incoming)) {
 		file := incoming[path]
 		prev, exists := local[path]
-		if exists && hash(prev) == hash(file) {
-			continue
-		}
 		if exists && hash(prev) != base[path] || !exists && base[path] != "" {
 			skipped = append(skipped, path)
+			continue
+		}
+		if exists && hash(prev) == hash(file) {
 			continue
 		}
 		out[path] = file
 	}
 	return out, skipped
+}
+
+// 只向客户端传递本轮确实接受的变更，避免把库中标为保留或跳过的内容同步到两端。
+func changedFiles(before, after d.Bundle) d.Bundle {
+	files := d.Bundle{}
+	for path, file := range after {
+		if old, ok := before[path]; !ok || old.Executable != file.Executable || !bytes.Equal(old.Data, file.Data) {
+			files[path] = file
+		}
+	}
+	return files
 }
 
 func (s *Service) snapshot(p Plugin) string {
@@ -55,13 +70,13 @@ func (s *Service) snapshot(p Plugin) string {
 }
 
 // 预览与确认共用合并规则，差异列表只展示路径和变更标记。
-func (s *Service) compareSkill(st *library, p *Plugin, r *Resource, in payload) payload {
+func (s *Service) compareSkill(st *library, p *Plugin, r *Resource, in payload) (payload, d.Bundle) {
 	old := st.Data[r.ID]
 	base := old.Files
 	if base == nil {
 		if old.digest() != old.Baseline {
 			r.Change = "skip"
-			return old
+			return old, nil
 		}
 		base = fingerprints(old.Bundle)
 	}
@@ -84,18 +99,19 @@ func (s *Service) compareSkill(st *library, p *Plugin, r *Resource, in payload) 
 	}
 	in.Files = maps.Clone(base)
 	for path, f := range merged {
-		if !slices.Contains(skip, path) && in.Bundle[path].Data != nil {
+		if _, exists := in.Bundle[path]; exists && !slices.Contains(skip, path) {
 			in.Files[path] = hash(f)
 		}
 	}
 	in.Bundle = merged
 	r.Files = slices.Sorted(maps.Keys(merged))
+	changes := changedFiles(old.Bundle, merged)
 	for _, c := range clients {
-		if !p.Enabled.Has(c) || !r.Selected.Has(c) {
+		if !p.enabledFor(*r, c) || p.Pending != nil || r.Pending != nil {
 			continue
 		}
 		prev, ok := st.Written[key(r.ID, c)]
-		if !ok {
+		if !ok || prev.ID != r.ID || prev.Key != c+"/"+r.Name {
 			continue
 		}
 		current, e := (skills.Store{Home: s.home}).InstalledBundle(prev.Key)
@@ -106,24 +122,26 @@ func (s *Service) compareSkill(st *library, p *Plugin, r *Resource, in payload) 
 		if marks == nil && prev.Digest == old.digest() {
 			marks = fingerprints(old.Bundle)
 		}
-		_, paths := mergeFiles(current, merged, marks)
+		_, paths := mergeFiles(current, changes, marks)
 		for _, path := range paths {
 			r.Diff = append(r.Diff, "! "+c+"/"+path)
 		}
 	}
-	return in
+	return in, changes
 }
 
-func (s *Service) partial(st *library, r Resource, c string, rec receipt, expected string) error {
-	store := skills.Store{Home: s.home}
-	local, e := store.InstalledBundle(rec.Key)
-	if e != nil || local.Digest() != expected || rec.Files == nil {
+func (s *Service) partial(st *library, r Resource, c string, rec receipt, expected string, changes d.Bundle) error {
+	if rec.ID != r.ID || rec.Key != c+"/"+r.Name || rec.Files == nil {
 		return proxy.ErrEntryConflict
 	}
-	next := st.Data[r.ID].Bundle
-	merged, skips := mergeFiles(local, next, rec.Files)
-	if merged.Digest() == expected {
+	store := skills.Store{Home: s.home}
+	local, e := store.InstalledBundle(rec.Key)
+	if e != nil || local.Digest() != expected {
 		return proxy.ErrEntryConflict
+	}
+	merged, skips := mergeFiles(local, changes, rec.Files)
+	if merged.Digest() == expected {
+		return nil
 	}
 	desired := map[string]string{rec.Key: merged.Digest()}
 	state := d.State{Installed: map[string]string{rec.Key: expected}, Bundles: map[string]d.Bundle{merged.Digest(): merged}}
@@ -133,18 +151,28 @@ func (s *Service) partial(st *library, r Resource, c string, rec receipt, expect
 			return proxy.ErrEntryConflict
 		}
 		rec.Files = maps.Clone(rec.Files)
-		for path, file := range next {
+		for path, file := range changes {
 			if !slices.Contains(skips, path) {
 				rec.Files[path] = hash(file)
 			}
 		}
-		// 合并后仍记录期望版本的摘要，避免卸载时误删用户改过的文件。
-		rec.Digest = next.Digest()
+		// 仅对原件未变的目录认领新摘要，外部修改继续按预期版本保护。
+		if expected == rec.Digest {
+			rec.Digest = actual
+		} else if desired := st.Data[r.ID].digest(); desired != actual {
+			// 外部文件即使恰好与新版相同，也不能借本次更新取得其所有权。
+			rec.Digest = desired
+		}
 		k := key(r.ID, c)
 		previous := st.Written[k]
 		st.Written[k] = rec
+		failure := st.Failures[k]
+		delete(st.Failures, k)
 		if e = s.persist(st); e != nil {
 			st.Written[k] = previous
+			if failure != "" {
+				st.Failures[k] = failure
+			}
 			return e
 		}
 		return nil

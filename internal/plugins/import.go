@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/goccy/go-yaml"
 	"github.com/google/uuid"
 	m "portico/internal/mcpgateway/domain"
 	d "portico/internal/skills/domain"
@@ -94,17 +95,25 @@ func fileDiff(a, b d.Bundle) []string {
 }
 
 func (pub *publication) servers(raw []byte) error {
+	// 仓库中的 .mcp.json 不经过配置文件解析，先检查重复键再读取原始 JSON。
+	var checked any
+	if yaml.Unmarshal(raw, &checked) != nil {
+		return errors.New("invalid_servers · mcpServers")
+	}
 	var obj map[string]json.RawMessage
-	if json.Unmarshal(raw, &obj) != nil {
+	if json.Unmarshal(raw, &obj) != nil || obj == nil {
 		return errors.New("invalid_servers")
 	}
 	inner, wrapped := obj["mcpServers"]
+	if wrapped && obj["mcp_servers"] != nil {
+		return errors.New("duplicate_resource · mcpServers")
+	}
 	if !wrapped {
 		inner, wrapped = obj["mcp_servers"]
 	}
 	if wrapped {
 		obj = nil
-		if json.Unmarshal(inner, &obj) != nil {
+		if json.Unmarshal(inner, &obj) != nil || obj == nil {
 			return errors.New("invalid_servers")
 		}
 	}
@@ -131,6 +140,9 @@ func (pub *publication) servers(raw []byte) error {
 		}
 		r, v, err := draftValue(Draft{Server: &server})
 		if err != nil {
+			if len(name) > 32 || !d.ValidName(name) {
+				return errors.New("invalid_server · mcpServers")
+			}
 			return errors.New("invalid_server · mcpServers." + name)
 		}
 		if err = pub.put("mcp", r.Name, r.Title, v); err != nil {
@@ -202,6 +214,9 @@ func read(ctx context.Context, in Import) (publication, error) {
 
 func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 	s.mu.Lock()
+	// 新的读取即使失败也作废上次确认，较慢的旧读取不能覆盖新预览。
+	request := &plan{}
+	s.pending = request
 	st, err := s.load()
 	s.mu.Unlock()
 	if err != nil {
@@ -220,22 +235,29 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.pending != request {
+		return Preview{}, errors.New("stale")
+	}
 	out := Preview{Token: uuid.NewString(), Plugin: Plugin{Name: pub.Name, Kind: pub.Kind, Source: pub.Source, Version: pub.Version}}
 	old := map[string]Resource{}
 	if pub.Kind != "custom" {
 		for _, q := range st.Plugins {
-			if q.ID == in.UpdateID || q.Kind != "custom" && sameRoot(q.Source, pub.Source) {
+			if q.Kind != "custom" && (in.UpdateID == "" || q.ID == in.UpdateID) && sameRoot(q.Source, pub.Source) {
 				if q.Removing != nil {
 					return Preview{}, errors.New("unfinished")
 				}
 				out.Update = true
 				out.Plugin.ID = q.ID
 				out.Plugin.Name = q.Name
+				out.Plugin.Enabled, out.Plugin.Pending = q.Enabled, q.Pending
 				for _, r := range q.Resources {
 					old[r.Kind+"/"+r.Name] = r
 				}
 				break
 			}
+		}
+		if in.UpdateID != "" && !out.Update {
+			return Preview{}, errors.New("invalid_target")
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(pub.Items)) {
@@ -244,10 +266,12 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 		r := Resource{Endpoint: endpointHint(data), ID: k, Kind: kind, Name: name, Title: pub.Titles[k], Files: slices.Sorted(maps.Keys(data.Bundle)), Status: map[string]string{}, Change: "add"}
 		if prev, ok := old[k]; ok {
 			delete(old, k)
-			r.ID, r.Selected, r.Aliases = prev.ID, prev.Selected, prev.Aliases
+			r.ID, r.Selected, r.Aliases, r.Pending, r.Origin = prev.ID, prev.Selected, prev.Aliases, prev.Pending, prev.Origin
 			saved := st.Data[prev.ID]
 			switch {
 			case prev.Origin != "source":
+				r = prev
+				r.Status = map[string]string{}
 				r.Change = "keep"
 			case kind == "skill":
 				s.compareSkill(st, st.find(out.Plugin.ID), &r, data)
@@ -261,6 +285,10 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 			}
 		}
 		for _, c := range clients {
+			if kind == "mcp" && st.nameInUse(name, r.ID) {
+				r.Status[c] = "gatewayConflict"
+				continue
+			}
 			cur, e := s.inspect(r, c)
 			if e != nil || cur != "" && cur != st.Written[key(r.ID, c)].Digest {
 				r.Status[c] = "conflict"
@@ -273,15 +301,28 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 		r.Change = "keep"
 		out.Plugin.Resources = append(out.Plugin.Resources, r)
 	}
-	s.pending = &plan{input: in, preview: out, hash: hash(pub), base: hash(st), targets: s.snapshot(out.Plugin)}
+	// 分离表单草稿和返回给调用方的预览，确认只能使用当时审核过的动作和授权引用。
+	type review struct {
+		Input   Import
+		Preview Preview
+	}
+	frozen, err := json.Marshal(review{in, out})
+	if err != nil {
+		return Preview{}, err
+	}
+	var saved review
+	if err = json.Unmarshal(frozen, &saved); err != nil {
+		return Preview{}, err
+	}
+	s.pending = &plan{input: saved.Input, preview: saved.Preview, hash: hash(pub), base: hash(st), targets: s.snapshot(out.Plugin)}
 	return out, nil
 }
 
-func (s *Service) Apply(ctx context.Context, token, name string, choices map[string]d.Clients) (Catalog, error) {
+func (s *Service) Apply(ctx context.Context, token, name string, choices map[string]bool) (Catalog, error) {
 	s.mu.Lock()
 	plan := s.pending
 	s.mu.Unlock()
-	if plan == nil || plan.preview.Token != token {
+	if token == "" || plan == nil || plan.preview.Token != token {
 		return Catalog{}, errors.New("stale")
 	}
 	pub, err := read(ctx, plan.input)
@@ -299,7 +340,7 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 	if err != nil {
 		return Catalog{}, err
 	}
-	if plan != s.pending || plan.base != hash(st) || plan.preview.Update && plan.targets != s.snapshot(plan.preview.Plugin) {
+	if plan != s.pending || plan.base != hash(st) || plan.targets != s.snapshot(plan.preview.Plugin) {
 		if s.pending == plan {
 			s.pending = nil
 		}
@@ -321,7 +362,11 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 	p.Version, p.Source, p.Kind = pub.Version, pub.Source, pub.Kind
 	changed := map[string]bool{}
 	var notes []string
-	partial := map[string]string{}
+	type partialUpdate struct {
+		digest  string
+		changes d.Bundle
+	}
+	partial := map[string]partialUpdate{}
 	for _, r := range preview.Plugin.Resources {
 		data := pub.Items[r.Kind+"/"+r.Name]
 		action := r.Change
@@ -343,11 +388,12 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			}
 			if !preview.Update {
 				r.Selected = choices[r.ID]
-			}
-			for _, c := range clients {
-				if r.Selected.Has(c) {
-					set(&p.Enabled, c, true)
+				if r.Selected && r.Kind == "mcp" && st.nameInUse(r.Name, r.ID) {
+					return Catalog{}, errors.New("gatewayConflict")
 				}
+			}
+			if r.Selected {
+				p.Enabled = true
 			}
 			changed[st.add(p, r, data)] = true
 		case "update":
@@ -360,7 +406,9 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 				}
 			} else {
 				old := st.Data[r.ID]
-				data = s.compareSkill(st, p, &r, data)
+				var changes d.Bundle
+				data, changes = s.compareSkill(st, p, &r, data)
+				localEdits := !maps.Equal(data.Files, fingerprints(data.Bundle))
 				for _, c := range clients {
 					k := key(r.ID, c)
 					if rec, ok := st.Written[k]; ok {
@@ -368,8 +416,8 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 							rec.Files = fingerprints(old.Bundle)
 							st.Written[k] = rec
 						}
-						if cur, e := s.inspect(r, c); e == nil && cur != "" && cur != rec.Digest {
-							partial[k] = cur
+						if cur, e := s.inspect(r, c); e == nil && cur != "" && (cur != rec.Digest || localEdits) {
+							partial[k] = partialUpdate{cur, changes}
 						}
 					}
 				}
@@ -391,12 +439,12 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			continue
 		}
 		for _, c := range clients {
-			if !p.Enabled.Has(c) || !r.Selected.Has(c) {
+			if r.Kind == "mcp" || !p.enabledFor(r, c) || r.Pending != nil || p.Pending != nil {
 				continue
 			}
-			if digest := partial[key(r.ID, c)]; digest != "" {
+			if update, ok := partial[key(r.ID, c)]; ok {
 				k := key(r.ID, c)
-				err = s.partial(st, r, c, st.Written[k], digest)
+				err = s.partial(st, r, c, st.Written[k], update.digest, update.changes)
 				if err != nil {
 					notes = append(notes, deliveryNotice(c, r.Name, err))
 				}

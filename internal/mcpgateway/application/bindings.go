@@ -1,27 +1,35 @@
 package application
 
 import (
+	"context"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"portico/internal/mcpgateway/domain"
 )
 
-// 插件使用负数 ID，与原 SQLite 自增 ID 和独立连接的工具目录隔离。
-// 同一资源的多个客户端共享上游连接，每个客户端有独立可撤销的随机绑定。
+// 仅待确认的旧插件绑定保留独立目录，确认后移至统一网关。
 type boundServer struct {
 	config  domain.McpServer
 	server  *mcp.Server
 	handler http.Handler
 }
 
-func (a *Aggregator) Bind(entries map[string]domain.McpServer) {
+// Publish 在同一把锁下撤销过期工具和绑定。仅待确认的旧配置保留原来的隔离端点。
+func (a *Aggregator) Publish(shared map[int64]domain.McpServer, entries map[string]domain.McpServer) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.closed {
 		return
 	}
+	for id, old := range a.shared {
+		if cfg, ok := shared[id]; !ok || old.Fingerprint() != cfg.Fingerprint() {
+			a.teardownLocked(id)
+		}
+	}
+	a.shared = shared
 	next := map[int64]*boundServer{}
 	keys := map[string]int64{}
 	for token, cfg := range entries {
@@ -126,8 +134,8 @@ func (a *Aggregator) serverLocked(id int64) *mcp.Server {
 	}
 	return a.mcpServer
 }
-func registryKey(id int64, name string) string {
-	if id < 0 {
+func (a *Aggregator) registryKey(id int64, name string) string {
+	if a.bound[id] != nil {
 		return strconv.FormatInt(id, 10) + "/" + name
 	}
 	return name
@@ -138,4 +146,70 @@ func (a *Aggregator) Verified(token string) bool {
 	defer a.mu.Unlock()
 	up := a.ups[a.bindings[token]]
 	return up != nil && up.state == StateConnected && a.seen[token] && a.called[token]
+}
+
+// 客户端自行报告的名称仅用于展示验证结果，不作为访问控制依据。
+func reportedClient(session *mcp.ServerSession) string {
+	params := session.InitializeParams()
+	if params == nil || params.ClientInfo == nil {
+		return ""
+	}
+	n := strings.ToLower(params.ClientInfo.Name)
+	switch {
+	case strings.Contains(n, "claude"):
+		return "claude"
+	case strings.Contains(n, "codex"):
+		return "codex"
+	}
+	return ""
+}
+
+func (a *Aggregator) observeDiscovery(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		result, err := next(ctx, method, req)
+		list, ok := result.(*mcp.ListToolsResult)
+		if !ok || err != nil || list == nil {
+			return result, err
+		}
+		if c := reportedClient(req.(*mcp.ListToolsRequest).Session); c != "" {
+			a.mu.Lock()
+			for _, tool := range list.Tools {
+				ref := a.tools[tool.Name]
+				if up := a.ups[ref.serverID]; up != nil && ref.published == tool {
+					if up.discovered == nil {
+						up.discovered = map[string]bool{}
+					}
+					up.discovered[c] = true
+				}
+			}
+			a.mu.Unlock()
+		}
+		return result, err
+	}
+}
+func (a *Aggregator) SharedStatus(id int64, c string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	up := a.ups[id]
+	if up == nil || a.bound[id] != nil || up.state == StateDisabled {
+		return "pending"
+	}
+	if up.state != StateConnected {
+		return up.state
+	}
+	if up.invoked[c] {
+		return "effective"
+	}
+	if up.discovered[c] {
+		return "connected"
+	}
+	return "reload"
+}
+func (a *Aggregator) ResetClient(c string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, up := range a.ups {
+		delete(up.discovered, c)
+		delete(up.invoked, c)
+	}
 }

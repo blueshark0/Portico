@@ -171,3 +171,30 @@ func (e PluginEntry) Commit(owned string, enable bool, save func(string) error) 
 	}
 	return err
 }
+
+// MatchesGateway 只核对接入状态，不凭同名键认领外部条目。
+func (e PluginEntry) MatchesGateway() (bool, error) {
+	_, before, err := e.read()
+	if err != nil {
+		return false, err
+	}
+	cur, err := e.digest(before)
+	if err != nil || cur == "" {
+		return false, err
+	}
+	expected, err := e.ExpectedDigest()
+	return cur == expected, err
+}
+
+// ExpectedDigest 用写入时的同一模板重算回执，不访问客户端文件。
+func (e PluginEntry) ExpectedDigest() (string, error) {
+	var empty []byte
+	if e.Client == "claude" {
+		empty = []byte("{}")
+	}
+	raw, err := e.edit(empty, true)
+	if err != nil {
+		return "", err
+	}
+	return e.digest(raw)
+}

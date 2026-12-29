@@ -184,9 +184,9 @@
 .pg tr:last-child td {
   border-bottom: 0;
 }
-.pg :is(td, th):nth-last-child(-n + 3) {
+.pg :is(td, th):nth-last-child(-n + 2) {
   text-align: center;
-  width: 15%;
+  width: 25%;
 }
 .pg :is(td, th):last-child {
   width: 10%;
@@ -216,20 +216,6 @@
 .pg-resources .pg-dash {
   color: var(--cs-text-secondary);
   opacity: 0.65;
-}
-.pg-resources td.pg-skill-conflict {
-  padding-block: 6px;
-}
-.pg-skill-conflict .pg-switch {
-  display: block;
-  margin: 0 auto 4px;
-}
-.pg-skill-conflict small {
-  display: inline;
-}
-.pg-skill-conflict .pg-link {
-  margin-left: 6px;
-  font-size: 12px;
 }
 .pg-resources td:last-child .pg-link {
   max-width: 100%;
@@ -416,11 +402,163 @@
   }
 }
 
-.pg .pg-preview :is(th,td):first-child {
+.pg .pg-preview :is(th, td):first-child {
   width: 44%;
   text-align: left;
 }
-.pg .pg-preview :is(th,td):nth-last-child(-n+2) {
+.pg .pg-preview :is(th, td):nth-last-child(-n + 2) {
   width: 20%;
   text-align: left;
+}
+
+.pg .pg-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.pg .pg-scope {
+  flex: 1;
+  margin-left: 16px;
+}
+.pg-overview th:first-child {
+  width: 28%;
+}
+.pg-overview th:nth-child(2) {
+  width: 13%;
+}
+.pg-overview th:nth-child(3) {
+  width: 22%;
+}
+.pg-overview :is(td, th):nth-child(4) {
+  width: 23%;
+  text-align: center;
+}
+.pg-resources :is(td, th):nth-child(2) {
+  width: 24%;
+  text-align: left;
+}
+.pg-resources :is(td, th):nth-child(3) {
+  width: 30%;
+}
+.pg-inventory table {
+  table-layout: fixed;
+}
+.pg-inventory :is(td, th):nth-child(3) {
+  width: 30%;
+}
+.pg .pg-section th {
+  background: var(--cs-canvas);
+  height: 44px;
+  padding-block: 8px;
+  white-space: normal;
+}
+.pg .pg-legacy {
+  margin-left: 14px;
+  font-size: 12px;
+}
+.pg .pg-danger .pg-link {
+  margin-left: 8px;
+  font-size: 12px;
+}
+.pg-masters.pg-box {
+  padding: 18px 26px;
+}
+.pg .pg-preview .pg-section th {
+  text-align: left;
+}
+
+.pg-edit > .pg-stack {
+  min-height: min(690px, 72vh);
+}
+.pg-edit .pg-destination {
+  border-top: 1px solid var(--cs-border);
+  padding-top: 28px;
+  margin-top: 36px;
+}
+.pg-edit .pg-attachments {
+  flex-direction: row-reverse;
+}
+.pg-edit .pg-attachments details[open] {
+  width: 100%;
+}
+.pg-edit .pg-attachments summary {
+  width: fit-content;
+}
+.pg .pg-review {
+  min-height: min(660px, 70vh);
+}
+.pg .pg-review-name {
+  flex: 1;
+}
+.pg .pg-difference {
+  padding: 22px 4px;
+  border-top: 1px solid var(--cs-border);
+  gap: 30px;
+}
+.pg-difference .pg-badge {
+  min-width: 100px;
+}
+.pg-badge.update,
+.pg-badge.add {
+  background: var(--cs-brand-tint);
+  color: var(--cs-brand);
+}
+.pg-badge.skip {
+  background: var(--cs-warning-tint);
+  color: var(--cs-warning);
+}
+.pg-badge.keep {
+  background: var(--cs-success-tint);
+  color: var(--cs-success);
+}
+.pg table.pg-preview {
+  table-layout: fixed;
+}
+.pg table.pg-preview td:first-child {
+  width: 54%;
+  text-align: left;
+}
+.pg table.pg-preview td:last-child {
+  width: 46%;
+  white-space: normal;
+  text-align: left;
+}
+.pg table.pg-preview th {
+  background: transparent;
+  border-top: 1px solid var(--cs-border);
+  border-bottom: 0;
+}
+.pg table.pg-preview td {
+  height: 80px;
+}
+.pg .pg-overview :is(th, td):nth-child(2) {
+  width: 13%;
+}
+.pg .pg-overview :is(th, td):nth-child(3) {
+  width: 20%;
+}
+.pg .pg-overview :is(th, td):nth-child(4) {
+  width: 27%;
+}
+.pg .pg-resources :is(td, th):nth-child(2) {
+  width: 21%;
+}
+.pg .pg-resources :is(td, th):nth-child(3) {
+  width: 28%;
+}
+.pg .pg-inventory :is(td, th):nth-child(3) {
+  width: 36%;
+}
+.pg .pg-resources strong,
+.pg .pg-inventory strong {
+  font-weight: 500;
+  font-size: 15px;
+}
+.pg-resources {
+  min-height: min(720px, calc(100vh - 280px));
+}
+.pg .pg-back {
+  margin-top: -10px;
+}
+.pg .pg-pad {
+  padding: 12px 6px;
 }
