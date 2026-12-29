@@ -10,7 +10,7 @@ import {
   clients,
   type Instructions,
 } from '../services/plugins'
-import { McpServer, ServerType } from '../services/mcp'
+import { AuthType, McpServer, ServerType } from '../services/mcp'
 const catalog = new Catalog()
 const drafts = new Map<string, Draft>()
 let serial = 0
@@ -37,6 +37,7 @@ function resource(v: Draft, origin = 'custom') {
     origin,
     name,
     selected: v.selected,
+    oauthState: v.server?.authType === AuthType.AuthTypeOAuth ? 'needs_auth' : undefined,
     files: v.server ? [] : ['SKILL.md', ...Object.keys(v.assets || {})],
   })
   drafts.set(r.id, clone({ ...v, resourceId: r.id }))
@@ -77,7 +78,8 @@ for (const [name, repo, server, skill] of [
           server: new McpServer({
             name: server,
             type: ServerType.ServerTypeHTTP,
-            url: 'https://example.org/mcp',
+            url: repo ? 'https://mcp.' + server + '.com/mcp' : 'https://example.org/mcp',
+            authType: repo ? AuthType.AuthTypeOAuth : AuthType.AuthTypeNone,
           }),
           selected,
         }),
@@ -96,8 +98,30 @@ for (const [name, repo, server, skill] of [
       ),
     )
 }
+const officialExamples = catalog.plugins.filter((p) => p.kind === 'official').map(clone)
 let pending: Preview
+const demoLogin = 'https://example.com/oauth/authorize?demo=1'
+const grants = new Map<string, string>()
 export const pluginHandlers = {
+  2430703267: (token: string, rid: string) => {
+    if (token !== pending.token) throw Error('stale')
+    const server = pending.plugin.resources.find((r) => r.id === rid)
+    if (!server || server.kind !== 'mcp') return false
+    server.oauthState = 'needs_auth'
+    return true
+  },
+  419403486: (token: string, rid: string) => {
+    if (token !== pending.token) throw Error('stale')
+    const ref = id()
+    grants.set(ref, rid)
+    return { ref, url: demoLogin }
+  },
+  732720717: (ref: string) => (grants.has(ref) ? 'authorized' : 'failed'),
+  2586173386: (ref: string) => grants.delete(ref),
+  86949361: (key: string, rid: string) => {
+    find(key).resources.find((r) => r.id === rid)!.oauthState = 'authorized'
+    return demoLogin
+  },
   1249668281: (_: string, rid: string) => drafts.get(rid)?.source || drafts.get(rid)?.server?.url || '',
   2371824869: () => [],
   3765945112: () => ({}),
@@ -173,6 +197,18 @@ export const pluginHandlers = {
                 ),
               ],
         })
+    if (!v.updateId && v.source.kind === 'github') {
+      const repo = v.source.location.replace(/\.git$/, '').replace(/^https:\/\/github.com\//, '')
+      const sample = officialExamples.find((item) => item.source.location === 'https://github.com/' + repo)
+      if (sample) {
+        p.kind = 'official'
+        p.name = sample.name + ' Demo'
+        p.resources = sample.resources.map((r) =>
+          new Resource({ ...r, id: id(), selected: false, oauthState: r.kind === 'mcp' ? 'auto' : undefined }),
+        )
+      }
+    }
+    grants.clear()
     for (const r of p.resources) r.change = v.updateId ? 'same' : 'add'
     pending = new Preview({ plugin: p, token: id(), update: !!v.updateId })
     return clone(pending)
@@ -181,7 +217,12 @@ export const pluginHandlers = {
     const p = pending.plugin
     if (!pending.update) {
       p.name = nameFor(name)
-      for (const r of p.resources) r.selected = choices[r.id]
+      for (const r of p.resources) {
+        r.selected = choices[r.id]
+        if (r.oauthState === 'auto') delete r.oauthState
+        if (r.selected && [...grants.values()].includes(r.id)) r.oauthState = 'authorized'
+      }
+      grants.clear()
       p.enabled = p.resources.some((r) => r.selected)
       catalog.plugins.push(p)
     }

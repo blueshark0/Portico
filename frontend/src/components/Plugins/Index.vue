@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Plus, ChevronRight, RefreshCw } from 'lucide-vue-next'
@@ -24,6 +24,7 @@ import { getErrorMessage } from '../../utils/errors'
 import { showToast } from '../../utils/toast'
 import BaseModal from '../common/BaseModal.vue'
 import ResourceEditor from './ResourceEditor.vue'
+import { useDraftAuthorization } from './useDraftAuthorization'
 import './plugins.css'
 
 const { t, te } = useI18n(),
@@ -75,9 +76,18 @@ const independent = computed(() => {
   }
   return Array.from(byName, ([name, configured]) => ({ name, configured }))
 })
+function refreshAfterLogin() {
+  void refresh()
+}
+onUnmounted(() => window.removeEventListener('focus', refreshAfterLogin))
 function authorizeSaved(p: Plugin, r: Resource) {
   void run(async () => {
-    await openExternal(await api.AuthorizeSaved(p.id, r.id))
+    try {
+      await openExternal(await api.AuthorizeSaved(p.id, r.id))
+    } catch {
+      throw Error('authFailed')
+    }
+    window.addEventListener('focus', refreshAfterLogin, { once: true })
     notes.value = [tr('authorizing')]
   })
 }
@@ -232,6 +242,7 @@ function back() {
     error.value = ''
     return
   }
+  if (screen.value === 'preview') resetAuthorization()
   if (screen.value === 'preview' && !review.value?.update) {
     screen.value = 'import'
     error.value = ''
@@ -336,13 +347,66 @@ const actionable = computed(
     review.value.plugin.resources.some((r) => ['add', 'update'].includes(r.change)) ||
     previousSource.value?.source.branch !== review.value.plugin.source.branch,
 )
+const { pending, start, cancel } = useDraftAuthorization()
+const grants = ref<Record<string, string>>({})
+const detecting = ref(new Set<string>())
+async function changeSelection(r: Resource) {
+  if (!targets.value[r.id]) {
+    releaseGrant(r.id)
+    return
+  }
+  const v = review.value
+  if (!v || r.oauthState !== 'auto' || detecting.value.has(r.id)) return
+  detecting.value.add(r.id)
+  try {
+    const required = await api.DetectPreviewOAuth(v.token, r.id)
+    if (review.value === v && required) r.oauthState = 'needs_auth'
+  } catch (e) {
+    if (review.value === v && getErrorMessage(e, '') === 'stale') {
+      outdated.value = true
+      error.value = tr('stale')
+    }
+  } finally {
+    if (review.value === v) detecting.value.delete(r.id)
+  }
+}
+const checking = computed(() => [...detecting.value].some((rid) => targets.value[rid]))
+function releaseGrant(rid: string) {
+  if (pending.value === rid) cancel()
+  if (grants.value[rid]) void api.CancelAuthorization(grants.value[rid])
+  delete grants.value[rid]
+}
+function resetAuthorization() {
+  cancel()
+  for (const rid of Object.keys(grants.value)) releaseGrant(rid)
+}
+onUnmounted(resetAuthorization)
+function authorizePreview(r: Resource) {
+  const token = review.value?.token
+  if (!token) return
+  error.value = ''
+  void start(
+    r.id,
+    () => api.AuthorizePreview(token, r.id),
+    (ref) => {
+      grants.value[r.id] = ref
+    },
+    (e) => {
+      if (getErrorMessage(e, '') === 'stale') outdated.value = true
+      error.value = tr(outdated.value ? 'stale' : 'authFailed')
+    },
+  )
+}
 function applyPreview() {
   void run(async () => {
-    if (!review.value || outdated.value || !actionable.value) return
+    if (!review.value || checking.value || pending.value || outdated.value || !actionable.value) return
     try {
       accept(await api.Apply(review.value.token, review.value.plugin.name, targets.value), true)
+      grants.value = {}
     } catch (e) {
-      if (getErrorMessage(e, '') === 'stale') outdated.value = true
+      const key = getErrorMessage(e, '')
+      if (key === 'stale') outdated.value = true
+      if (outdated.value || key === 'needs_auth') resetAuthorization()
       throw e
     }
   })
@@ -352,6 +416,7 @@ function preview(p?: Plugin) {
     const v = await api.Preview(p ? new Import({ updateId: p.id }) : input.value)
     outdated.value = false
     previewName.value = false
+    detecting.value.clear()
     review.value = v
     targets.value = Object.fromEntries(v.plugin.resources.map((r) => [r.id, r.selected]))
     if (p) current.value = p.id
@@ -363,7 +428,12 @@ function act(key: string) {
   else navigate(key)
 }
 const issues = ['failed', 'conflict', 'retry', 'needs_auth', 'gatewayConflict']
-const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includes(r.status[c] || ''))
+const hasIssue = (p: Plugin) =>
+  p.resources.some(
+    (r) =>
+      (p.enabled && r.selected && r.oauthState === 'needs_auth') ||
+      clients.some((c) => issues.includes(r.status[c] || '')),
+  )
 </script>
 
 <template>
@@ -488,7 +558,7 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
                 >
                   {{ tr('attention') }}
                 </button>
-                <small v-else-if="clients.some((c) => hasIssue(p, c))" class="pg-danger">{{
+                <small v-else-if="hasIssue(p)" class="pg-danger">{{
                   tr('attention')
                 }}</small>
               </td>
@@ -735,6 +805,7 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
               <strong>{{ r.title }}</strong> · {{ tr(r.kind + 'Tag') }}
               <small v-for="line in r.diff" :key="line">{{ line }}</small>
               <small>{{ tr(r.change + 'Reason') }}</small>
+              <small v-if="r.oauthState">OAuth · {{ tr(r.oauthState) }}</small>
             </div>
           </div>
         </div>
@@ -748,6 +819,24 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
                 <td>
                   <strong>{{ r.title }}</strong
                   ><small>{{ tr(r.kind + 'Tag') }} · {{ r.name }} {{ r.endpoint }}</small>
+                  <small v-if="r.oauthState === 'auto' && targets[r.id] && detecting.has(r.id)" role="status">
+                    {{ tr('detectingAuth') }}
+                  </small>
+                  <small v-else-if="r.oauthState === 'needs_auth'">
+                    OAuth · {{ tr(pending === r.id ? 'authorizing' : grants[r.id] ? 'authorized' : r.oauthState) }}
+                    <button v-if="pending === r.id" class="pg-link" @click="releaseGrant(r.id)">
+                      {{ tr('cancel') }}
+                    </button>
+                    <button
+                      v-else-if="targets[r.id] && !grants[r.id] && !outdated"
+                      class="pg-link"
+                      :disabled="!!pending"
+                      @click="authorizePreview(r)"
+                    >
+                      {{ tr('authorize') }}
+                    </button>
+                  </small>
+                  <small v-if="r.oauthState === 'needs_auth' && !targets[r.id]">{{ tr('oauthImportHint') }}</small>
                   <small v-for="diff in r.diff" :key="diff">{{ diff }}</small>
                   <details v-if="r.files?.length">
                     <summary>{{ tr('assets') }} ({{ r.files.length }})</summary>
@@ -756,7 +845,12 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
                 </td>
                 <td>
                   <label
-                    ><input :aria-label="r.name" type="checkbox" v-model="targets[r.id]" />
+                    ><input
+                      :aria-label="r.name"
+                      type="checkbox"
+                      v-model="targets[r.id]"
+                      @change="changeSelection(r)"
+                    />
                     {{ tr(r.kind === 'mcp' ? 'enableService' : 'enableSkill') }}</label
                   >
                   <small>{{ tr(r.kind + 'Scope') }}</small>
@@ -783,7 +877,12 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
           >
             {{ tr('recheck') }}
           </button>
-          <button v-else class="cs-btn cs-btn--primary" :disabled="busy || !actionable" @click="applyPreview">
+          <button
+            v-else
+            class="cs-btn cs-btn--primary"
+            :disabled="busy || !!pending || checking || !actionable"
+            @click="applyPreview"
+          >
             {{ review.update ? t('plugins.applyCount', { count: changing }) : tr('import') }}
           </button>
         </div>
@@ -833,6 +932,16 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
                 <small v-if="screen === 'detail'"
                   >{{ r.endpoint || r.name }} {{ r.origin === 'personal' ? tr('personal') : '' }}</small
                 >
+                <small v-if="r.oauthState">
+                  OAuth · {{ tr(r.oauthState) }}
+                  <button
+                    v-if="!p.removing && r.oauthState === 'needs_auth'"
+                    class="pg-link"
+                    @click="authorizeSaved(p, r)"
+                  >
+                    {{ tr('authorize') }}
+                  </button>
+                </small>
               </td>
               <td v-if="screen !== 'detail'">
                 <button class="pg-link" @click="navigate('detail', p.id)">{{ p.name }}</button>
@@ -859,7 +968,10 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
                   </button>
                 </small>
                 <template v-else v-for="c in clients" :key="c">
-                  <small v-if="issues.includes(r.status[c] || '')" class="pg-danger">
+                  <small
+                    v-if="issues.includes(r.status[c] || '') && !(r.oauthState && r.status[c] === 'needs_auth')"
+                    class="pg-danger"
+                  >
                     {{ label[c] }} ·
                     {{ tr(skillConflict(r, c) ? 'skillConflict' : r.issues?.[c] || r.status[c] || 'failed') }}
                     <span v-if="r.written?.[c]"> · {{ tr('previous') }}</span>
@@ -886,6 +998,7 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
                       (screen === 'detail' &&
                         r.status[c] &&
                         r.status[c] !== 'off' &&
+                        r.status[c] !== 'needs_auth' &&
                         (c === 'claude' || r.status.claude !== r.status.codex))
                     "
                   >

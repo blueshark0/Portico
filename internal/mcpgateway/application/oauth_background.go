@@ -20,14 +20,16 @@ import (
 
 // ---- 后台连接：只用已保存的令牌 ----
 
-// handlerFor 返回后台连接使用的 OAuth handler；没有已保存的凭证时返回
-// ErrAuthorizationRequired，且不发任何网络请求。
+// 显式 OAuth 连接没有令牌时直接等待授权，自动模式则先匿名连接。
 func (m *OAuthManager) handlerFor(ctx context.Context, cfg domain.McpServer) (auth.OAuthHandler, error) {
 	src, err := m.tokenSource(ctx, cfg.ID)
 	if err != nil {
 		return nil, err
 	}
 	if src == nil {
+		if cfg.AuthType == domain.AuthTypeAuto {
+			return challengeHandler{m}, nil
+		}
 		return nil, ErrAuthorizationRequired
 	}
 	return backgroundOAuthHandler{src: src}, nil
@@ -165,6 +167,66 @@ func retrieveErrorSummary(err *oauth2.RetrieveError) string {
 		return err.Response.Status
 	}
 	return "unknown"
+}
+
+// 自动模式在实际 MCP 请求上观察质询。后台不注册客户端、不访问授权服务器。
+type challengeHandler struct{ manager *OAuthManager }
+
+func (challengeHandler) TokenSource(context.Context) (oauth2.TokenSource, error) {
+	return nil, nil
+}
+
+func (h challengeHandler) Authorize(ctx context.Context, req *http.Request, resp *http.Response) error {
+	resp.Body.Close()
+	if h.manager.oauthChallenge(ctx, req, resp) {
+		return ErrAuthorizationRequired
+	}
+	return fmt.Errorf("上游拒绝请求（HTTP %d）", resp.StatusCode)
+}
+
+func (m *OAuthManager) oauthChallenge(ctx context.Context, req *http.Request, resp *http.Response) bool {
+	if resp.StatusCode != http.StatusUnauthorized {
+		return false
+	}
+	// 重定向目标的登录要求不能用于判定原服务。
+	if resp.Request != nil && resp.Request.URL.String() != req.URL.String() {
+		return false
+	}
+	headers := resp.Header.Values("WWW-Authenticate")
+	if len(headers) == 0 {
+		return m.hasResourceMetadata(ctx, req)
+	}
+	challenges, err := oauthex.ParseWWWAuthenticate(headers)
+	if err != nil {
+		return false
+	}
+	for _, c := range challenges {
+		if c.Scheme == "bearer" {
+			return true
+		}
+	}
+	return false
+}
+
+// 对没有质询头的 401 按 MCP 规范检查路径和根目录的受保护资源元数据。
+// 只访问同源地址，不带配置请求头、查询参数或重定向，也不联系授权服务器。
+func (m *OAuthManager) hasResourceMetadata(ctx context.Context, req *http.Request) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	client := &http.Client{Transport: m.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	origin := req.URL.Scheme + "://" + req.URL.Host
+	base := origin + "/.well-known/oauth-protected-resource"
+	path := req.URL.EscapedPath()
+	for _, suffix := range []string{path, ""} {
+		meta, err := oauthex.GetProtectedResourceMetadata(ctx, base+suffix, origin+suffix, client)
+		if err == nil && meta != nil {
+			return len(meta.AuthorizationServers) > 0
+		}
+		if path == "" || ctx.Err() != nil {
+			break
+		}
+	}
+	return false
 }
 
 // backgroundOAuthHandler 后台连接使用的 auth.OAuthHandler：从不弹浏览器。

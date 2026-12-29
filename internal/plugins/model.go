@@ -21,22 +21,23 @@ import (
 var clients = []string{"claude", "codex"}
 
 type Resource struct {
-	Aliases  map[string]string `json:"aliases"`
-	Issues   map[string]string `json:"issues"`
-	Written  d.Clients         `json:"written"`
-	ID       string            `json:"id"`
-	Kind     string            `json:"kind"`
-	Name     string            `json:"name"`
-	Title    string            `json:"title"`
-	Origin   string            `json:"origin"`
-	LegacyID int64             `json:"legacyId,omitempty"`
-	Pending  *d.Clients        `json:"pending,omitempty"`
-	Selected bool              `json:"selected"`
-	Files    []string          `json:"files"`
-	Status   map[string]string `json:"status"`
-	Diff     []string          `json:"diff"`
-	Endpoint string            `json:"endpoint"`
-	Change   string            `json:"change"`
+	OAuthState string            `json:"oauthState,omitempty"`
+	Aliases    map[string]string `json:"aliases"`
+	Issues     map[string]string `json:"issues"`
+	Written    d.Clients         `json:"written"`
+	ID         string            `json:"id"`
+	Kind       string            `json:"kind"`
+	Name       string            `json:"name"`
+	Title      string            `json:"title"`
+	Origin     string            `json:"origin"`
+	LegacyID   int64             `json:"legacyId,omitempty"`
+	Pending    *d.Clients        `json:"pending,omitempty"`
+	Selected   bool              `json:"selected"`
+	Files      []string          `json:"files"`
+	Status     map[string]string `json:"status"`
+	Diff       []string          `json:"diff"`
+	Endpoint   string            `json:"endpoint"`
+	Change     string            `json:"change"`
 }
 type Removal struct {
 	ResourceID string   `json:"resourceId"`
@@ -79,6 +80,7 @@ type Draft struct {
 	Executable []string          `json:"executable"`
 }
 type payload struct {
+	OAuthDetected bool `json:",omitempty"` // 已在预览收到质询，不参与来源指纹
 	LegacyEnabled bool `json:",omitempty"`
 	LegacySyncing bool `json:",omitempty"`
 	Files         map[string]string

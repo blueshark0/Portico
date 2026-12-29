@@ -20,6 +20,8 @@
     "authorize": "Authorize",
     "authorized": "Authorized",
     "authorizing": "Waiting for authorization",
+    "detectingAuth": "Checking whether the server requires authorization…",
+    "oauthImportHint": "Select this server to authorize now, or sign in later from the plugin details.",
     "oauthName": "Client name",
     "authFailed": "Authorization did not complete. Try again.",
     "tab": "Plugins",

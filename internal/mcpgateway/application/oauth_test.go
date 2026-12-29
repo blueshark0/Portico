@@ -840,3 +840,97 @@ func TestDraftOAuth(t *testing.T) {
 		t.Fatal("grant unavailable after restart")
 	}
 }
+
+func TestAutoOAuthConnect(t *testing.T) {
+	f := newOAuthFixture(t, func(cfg *domain.McpServer) { cfg.AuthType = domain.AuthTypeAuto })
+	f.sync()
+	waitForState(t, f.agg, f.serverID, StateNeedsAuth)
+	if calls, _, _, _ := f.upstream.snapshot(); calls != 0 {
+		t.Fatal("automatic detection registered a client")
+	}
+	if _, retry := f.agg.nextRetryDelay(); retry {
+		t.Fatal("must wait for explicit authorization")
+	}
+	f.authorize()
+	waitForState(t, f.agg, f.serverID, StateConnected)
+	f.boot()
+	waitForState(t, f.agg, f.serverID, StateConnected)
+	if calls, _, _, _ := f.upstream.snapshot(); calls != 1 {
+		t.Fatal("restart should use the stored credential")
+	}
+}
+
+func TestAutoOAuthChallenge(t *testing.T) {
+	manager := NewOAuthManager(newMemCredentialStore(), OAuthManagerOptions{})
+	for _, tc := range []struct {
+		name   string
+		status int
+		header string
+		want   bool
+	}{
+		{"mixed", 401, `Basic realm="private", bEaReR resource_metadata="https://auth.example/meta"`, true},
+		{"bearer", 401, "Bearer", true},
+		{"basic", 401, `Basic realm="Bearer"`, false},
+		{"bare", 401, "", false},
+		{"malformed", 401, `Bearer realm="unclosed`, false},
+		{"forbidden", 403, "Bearer", false},
+		{"public", 200, "Bearer", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					http.NotFound(w, r)
+					return
+				}
+				if r.Header.Get("Authorization") != "" || r.Header.Get("X-Bundle") != "demo" {
+					t.Error("unexpected headers")
+				}
+				if tc.header != "" {
+					w.Header().Set("WWW-Authenticate", tc.header)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer srv.Close()
+			cfg := domain.McpServer{Name: "example", Type: domain.ServerTypeHTTP, URL: srv.URL, AuthType: domain.AuthTypeAuto, Headers: map[string]string{"X-Bundle": "demo"}}
+			if got := manager.DetectOAuth(t.Context(), cfg); got != tc.want {
+				t.Errorf("preview detection = %v", got)
+			}
+			if tc.status != 200 {
+				_, err := defaultConnector("test", nil, manager)(t.Context(), cfg)
+				if err == nil || errors.Is(err, ErrAuthorizationRequired) != tc.want {
+					t.Errorf("connector error = %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestAutoOAuthMetadataWithoutChallengeHeader(t *testing.T) {
+	manager := NewOAuthManager(newMemCredentialStore(), OAuthManagerOptions{})
+	for _, valid := range []bool{true, false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/mcp" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			if r.URL.RawQuery != "" || r.Header.Get("X-Private") != "" {
+				t.Error("metadata lookup leaked configuration")
+			}
+			if r.URL.Path != "/.well-known/oauth-protected-resource/mcp" {
+				http.NotFound(w, r)
+				return
+			}
+			resource := "http://" + r.Host + "/mcp"
+			if !valid {
+				resource += "/other"
+			}
+			writeJSON(w, 200, map[string]any{"resource": resource, "authorization_servers": []string{"https://login.example"}})
+		}))
+		cfg := domain.McpServer{Name: "test", Type: domain.ServerTypeHTTP, AuthType: domain.AuthTypeAuto, URL: srv.URL + "/mcp", Headers: map[string]string{"X-Private": "secret"}}
+		detected := manager.DetectOAuth(t.Context(), cfg)
+		srv.Close()
+		if detected != valid {
+			t.Fatalf("metadata valid=%v, detection=%v", valid, detected)
+		}
+	}
+}

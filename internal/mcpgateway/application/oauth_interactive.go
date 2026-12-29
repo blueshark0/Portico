@@ -42,7 +42,7 @@ func (m *OAuthManager) Begin(ctx context.Context, cfg domain.McpServer) (string,
 	if cfg.ID == 0 {
 		return "", errors.New("请先保存服务配置再授权")
 	}
-	if cfg.Type != domain.ServerTypeHTTP || cfg.AuthType != domain.AuthTypeOAuth {
+	if cfg.Type != domain.ServerTypeHTTP || (cfg.AuthType != domain.AuthTypeOAuth && cfg.AuthType != domain.AuthTypeAuto) {
 		return "", errors.New("该服务未启用 OAuth 认证")
 	}
 	if m.redirectURL == "" {
@@ -98,6 +98,21 @@ func (m *OAuthManager) Begin(ctx context.Context, cfg domain.McpServer) (string,
 	}
 }
 
+// DetectOAuth 只探测用户选中的 MCP 端点，不发起发现、注册或浏览器登录。
+func (m *OAuthManager) DetectOAuth(ctx context.Context, cfg domain.McpServer) bool {
+	if cfg.Type != domain.ServerTypeHTTP || cfg.AuthType != domain.AuthTypeAuto || cfg.Validate() != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, resp, err := m.probe(ctx, cfg)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return true
+}
+
 // probe 发一次不带凭证的 initialize，取得上游的 401 质询（其中指向资源元数据）。
 func (m *OAuthManager) probe(ctx context.Context, cfg domain.McpServer) (*http.Request, *http.Response, error) {
 	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"portico","version":%q}}}`, m.appVersion)
@@ -112,12 +127,15 @@ func (m *OAuthManager) probe(ctx context.Context, cfg domain.McpServer) (*http.R
 		Transport: newStaticHeaderRoundTripper(m.transport, cfg.URL, cfg.Headers),
 		Timeout:   oauthHTTPTimeout,
 	}
+	if cfg.AuthType == domain.AuthTypeAuto {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, nil, fmt.Errorf("连接上游失败: %w", err)
 	}
 	switch {
-	case resp.StatusCode == http.StatusUnauthorized:
+	case resp.StatusCode == http.StatusUnauthorized && (cfg.AuthType != domain.AuthTypeAuto || m.oauthChallenge(ctx, req, resp)):
 		return req, resp, nil
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		resp.Body.Close()

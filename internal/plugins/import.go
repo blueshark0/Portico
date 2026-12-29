@@ -15,6 +15,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 	"github.com/google/uuid"
+	gateway "portico/internal/mcpgateway/application"
 	m "portico/internal/mcpgateway/domain"
 	d "portico/internal/skills/domain"
 	skills "portico/internal/skills/infrastructure"
@@ -39,6 +40,7 @@ type publication struct {
 	Titles              map[string]string
 }
 type plan struct {
+	oauth               map[string]Draft
 	input               Import
 	preview             Preview
 	hash, base, targets string
@@ -122,20 +124,29 @@ func (pub *publication) servers(raw []byte) error {
 		if json.Unmarshal(b, &server) != nil {
 			return errors.New("invalid_server")
 		}
-		var codex struct {
-			Headers map[string]string `json:"http_headers"`
+		var options struct {
+			AuthType *m.AuthType       `json:"authType"`
+			Headers  map[string]string `json:"http_headers"`
 		}
-		if json.Unmarshal(b, &codex) != nil {
+		if json.Unmarshal(b, &options) != nil {
 			return errors.New("invalid_server")
 		}
 		if server.Headers == nil {
-			server.Headers = codex.Headers
+			server.Headers = options.Headers
 		}
 		server.Name = name
 		if server.Type == "" {
 			server.Type = m.ServerTypeStdio
 			if server.URL != "" {
 				server.Type = m.ServerTypeHTTP
+			}
+		}
+		// 未声明认证时先尝试匿名连接。保留显式无认证、静态 Authorization
+		// 和不符合 OAuth 传输安全要求的普通 HTTP 配置。
+		if options.AuthType == nil && server.Type == m.ServerTypeHTTP {
+			server.AuthType = m.AuthTypeAuto
+			if server.Validate() != nil {
+				server.AuthType = m.AuthTypeNone
 			}
 		}
 		r, v, err := draftValue(Draft{Server: &server})
@@ -212,10 +223,23 @@ func read(ctx context.Context, in Import) (publication, error) {
 	return pub, nil
 }
 
+// 预览过期或被替换时，释放未提交的授权。手填表单仍持有自己的草稿。
+func (s *Service) discardPreview() {
+	if s.pending != nil {
+		for _, draft := range s.pending.oauth {
+			if draft.AuthRef != "" {
+				s.OAuth.CancelDraft(draft.AuthRef)
+			}
+		}
+		s.pending = nil
+	}
+}
+
 func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 	s.mu.Lock()
 	// 新的读取即使失败也作废上次确认，较慢的旧读取不能覆盖新预览。
 	request := &plan{}
+	s.discardPreview()
 	s.pending = request
 	st, err := s.load()
 	s.mu.Unlock()
@@ -239,6 +263,7 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 		return Preview{}, errors.New("stale")
 	}
 	out := Preview{Token: uuid.NewString(), Plugin: Plugin{Name: pub.Name, Kind: pub.Kind, Source: pub.Source, Version: pub.Version}}
+	oauth := map[string]Draft{}
 	old := map[string]Resource{}
 	if pub.Kind != "custom" {
 		for _, q := range st.Plugins {
@@ -284,6 +309,20 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 				r.Diff = fileDiff(saved.Bundle, data.Bundle)
 			}
 		}
+		if srv := data.Server; srv != nil && srv.AuthType != m.AuthTypeNone &&
+			in.Source.Kind != "manual" && r.Change != "skip" && r.Change != "keep" {
+			if srv.AuthType == m.AuthTypeOAuth {
+				r.OAuthState = "needs_auth"
+			}
+			if !out.Update {
+				if srv.AuthType == m.AuthTypeAuto {
+					r.OAuthState = "auto"
+				}
+				oauth[r.ID] = Draft{Server: srv}
+			} else if prev := st.Data[r.ID]; prev.Server != nil && prev.Server.OAuthIdentityEquals(*srv) {
+				r.OAuthState = s.oauthState(prev)
+			}
+		}
 		for _, c := range clients {
 			if kind == "mcp" && st.nameInUse(name, r.ID) {
 				r.Status[c] = "gatewayConflict"
@@ -314,7 +353,7 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 	if err = json.Unmarshal(frozen, &saved); err != nil {
 		return Preview{}, err
 	}
-	s.pending = &plan{input: saved.Input, preview: saved.Preview, hash: hash(pub), base: hash(st), targets: s.snapshot(out.Plugin)}
+	s.pending = &plan{oauth: oauth, input: saved.Input, preview: saved.Preview, hash: hash(pub), base: hash(st), targets: s.snapshot(out.Plugin)}
 	return out, nil
 }
 
@@ -329,7 +368,7 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 	if err != nil || hash(pub) != plan.hash {
 		s.mu.Lock()
 		if s.pending == plan {
-			s.pending = nil
+			s.discardPreview()
 		}
 		s.mu.Unlock()
 		return Catalog{}, errors.New("stale")
@@ -342,7 +381,7 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 	}
 	if plan != s.pending || plan.base != hash(st) || plan.targets != s.snapshot(plan.preview.Plugin) {
 		if s.pending == plan {
-			s.pending = nil
+			s.discardPreview()
 		}
 		return Catalog{}, errors.New("stale")
 	}
@@ -362,6 +401,7 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 	p.Version, p.Source, p.Kind = pub.Version, pub.Source, pub.Kind
 	changed := map[string]bool{}
 	var notes []string
+	var retired []int64
 	type partialUpdate struct {
 		digest  string
 		changes d.Bundle
@@ -379,6 +419,10 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 		}
 		r.Diff = nil
 		r.Change = ""
+		if data.Server != nil && data.Server.AuthType == m.AuthTypeAuto && choices[r.ID] && r.OAuthState == "needs_auth" {
+			data.OAuthDetected = true
+		}
+		r.OAuthState = ""
 		r.Status = nil
 		switch action {
 		case "add":
@@ -401,8 +445,13 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 				old := st.Data[r.ID].Server
 				data.Server.ID = old.ID
 				if !old.OAuthIdentityEquals(*data.Server) {
+					if old.AuthType != m.AuthTypeNone {
+						retired = append(retired, old.ID)
+					}
 					st.Next--
 					data.Server.ID = st.Next
+				} else if data.Server.AuthType == m.AuthTypeAuto {
+					data.OAuthDetected = st.Data[r.ID].OAuthDetected
 				}
 			} else {
 				old := st.Data[r.ID]
@@ -430,10 +479,27 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			notes = append(notes, r.Name+" · "+action)
 		}
 	}
-	if err = s.persistImport(st, p, plan.input); err != nil {
+	var drafts []Draft
+	if plan.input.Source.Kind == "manual" {
+		drafts = plan.input.Items
+	} else {
+		for rid, draft := range plan.oauth {
+			if draft.AuthRef != "" && choices[rid] {
+				drafts = append(drafts, draft)
+			}
+		}
+	}
+	if err = s.persistImport(st, p, drafts); err != nil {
 		return Catalog{}, err
 	}
-	s.pending = nil
+	s.discardPreview()
+	if s.OAuth != nil {
+		for _, sid := range retired {
+			if err = s.OAuth.Clear(context.Background(), sid); err != nil {
+				notes = append(notes, "OAuth · failed")
+			}
+		}
+	}
 	for _, r := range p.Resources {
 		if !changed[r.ID] {
 			continue
@@ -475,6 +541,7 @@ func sameRoot(a, b d.Input) bool {
 	}
 	return a.Kind == b.Kind && a.Location == b.Location && a.Subdir == b.Subdir
 }
+
 func trusted(in d.Input, publisher string) bool {
 	if in.Kind != "github" || in.Subdir != "" || publisher == "" {
 		return false
@@ -487,11 +554,78 @@ func trusted(in d.Input, publisher string) bool {
 	return known[repository(in.Location)] == publisher
 }
 
-// 手填表单的 OAuth 引用随预览保留，最终确认后才绑定到新建服务。
-func (s *Service) persistImport(st *library, p *Plugin, in Import) error {
-	if in.Source.Kind != "manual" {
-		return s.persist(st)
+// 只有用户在预览中勾选了服务，才对该次预览冻结的地址发起探测。
+func (s *Service) DetectPreviewOAuth(ctx context.Context, token, rid string) (bool, error) {
+	s.mu.Lock()
+	current := s.pending
+	if token == "" || current == nil || current.preview.Token != token {
+		s.mu.Unlock()
+		return false, errors.New("stale")
 	}
+	srv := current.oauth[rid].Server
+	s.mu.Unlock()
+	if srv == nil || srv.AuthType != m.AuthTypeAuto || s.OAuth == nil {
+		return false, errors.New("invalid_target")
+	}
+	required := s.OAuth.DetectOAuth(ctx, *srv)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if current != s.pending {
+		return false, errors.New("stale")
+	}
+	if required {
+		current.preview.Plugin.item(rid).OAuthState = "needs_auth"
+	}
+	return required, nil
+}
+
+// 只允许对当前预览中的新服务授权，不向前端暴露原始 URL、请求头或客户端密钥。
+func (s *Service) AuthorizePreview(ctx context.Context, token, rid string) (gateway.Authorization, error) {
+	s.mu.Lock()
+	current := s.pending
+	if token == "" || current == nil || current.preview.Token != token {
+		s.mu.Unlock()
+		return gateway.Authorization{}, errors.New("stale")
+	}
+	draft := current.oauth[rid]
+	s.mu.Unlock()
+	if draft.Server == nil || s.OAuth == nil {
+		return gateway.Authorization{}, errors.New("invalid_target")
+	}
+	auth, err := s.OAuth.BeginDraft(ctx, *draft.Server)
+	if err != nil {
+		return gateway.Authorization{}, errors.New("authFailed")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if current != s.pending {
+		s.OAuth.CancelDraft(auth.Ref)
+		return gateway.Authorization{}, errors.New("stale")
+	}
+	if old := current.oauth[rid].AuthRef; old != "" {
+		s.OAuth.CancelDraft(old)
+	}
+	draft.AuthRef = auth.Ref
+	current.oauth[rid] = draft
+	return auth, nil
+}
+
+func (s *Service) CancelAuthorization(ref string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pending != nil {
+		for rid, draft := range s.pending.oauth {
+			if draft.AuthRef == ref {
+				draft.AuthRef = ""
+				s.pending.oauth[rid] = draft
+			}
+		}
+	}
+	s.OAuth.CancelDraft(ref)
+}
+
+// 手填和预览的临时授权均在确认时绑定到新建服务。
+func (s *Service) persistImport(st *library, p *Plugin, drafts []Draft) error {
 	grants := map[int64]string{}
 	saved := false
 	defer func() {
@@ -503,7 +637,7 @@ func (s *Service) persistImport(st *library, p *Plugin, in Import) error {
 			}
 		}
 	}()
-	for _, item := range in.Items {
+	for _, item := range drafts {
 		if item.AuthRef == "" || item.Server == nil {
 			continue
 		}

@@ -1,6 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { it, describe, expect, vi, beforeEach } from 'vitest'
+import { openExternal } from '../src/utils/openExternal'
 import Index from '../src/components/Plugins/Index.vue'
 import { Catalog, Plugin, Resource, Clients, Preview } from '../src/services/plugins'
 import zh from '../src/locales/zh.json'
@@ -19,6 +20,9 @@ const api = vi.hoisted(() => ({
   Convert: vi.fn(),
   CheckDraft: vi.fn(),
   Authorize: vi.fn(),
+  DetectPreviewOAuth: vi.fn(),
+  AuthorizePreview: vi.fn(),
+  AuthorizeSaved: vi.fn(),
   AuthorizationState: vi.fn(),
   CancelAuthorization: vi.fn(),
 }))
@@ -476,5 +480,107 @@ it('retries a shared gateway name once without a client option', async () => {
   await click('重试')
   expect(api.Switch).toHaveBeenCalledWith('p', 'r', true)
   expect(api.Retry).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+async function oauthPreview(auto = false) {
+  const { wrapper, click } = await render()
+  const plugin = new Plugin({
+    name: 'Figma',
+    kind: 'official',
+    resources: [
+      new Resource({
+        id: 'mcp/figma',
+        name: 'figma',
+        kind: 'mcp',
+        title: 'Figma',
+        endpoint: 'https://mcp.figma.com',
+        oauthState: auto ? 'auto' : 'needs_auth',
+      }),
+    ],
+  })
+  api.Preview.mockResolvedValue(new Preview({ token: 'reviewed', plugin }))
+  await click('添加')
+  await click('导入插件')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  if (auto) expect(wrapper.text()).not.toContain('OAuth · 需要授权')
+  else expect(wrapper.text()).toContain('OAuth · 需要授权')
+  expect(api.DetectPreviewOAuth).not.toHaveBeenCalled()
+  expect(api.AuthorizePreview).not.toHaveBeenCalled()
+  const checkbox = wrapper.get('input[aria-label="figma"]')
+  await checkbox.setValue(true)
+  api.AuthorizePreview.mockResolvedValue({ ref: 'temporary', url: 'https://example.org/login' })
+  return { wrapper, click, checkbox }
+}
+
+it('authorizes only the reviewed MCP and waits for explicit import', async () => {
+  const { wrapper, click } = await oauthPreview()
+  api.AuthorizationState.mockResolvedValue('authorized')
+  await click('发起授权')
+  expect(api.AuthorizePreview).toHaveBeenCalledWith('reviewed', 'mcp/figma')
+  expect(openExternal).toHaveBeenCalledWith('https://example.org/login')
+  expect(wrapper.text()).toContain('OAuth · 已授权')
+  expect(api.Apply).not.toHaveBeenCalled()
+  api.Apply.mockResolvedValue(new Catalog())
+  await click('导入插件')
+  expect(api.Apply).toHaveBeenCalledWith('reviewed', 'Figma', { 'mcp/figma': true })
+  wrapper.unmount()
+  expect(api.CancelAuthorization).not.toHaveBeenCalled()
+})
+
+it('releases failed, deselected and abandoned preview grants', async () => {
+  const { wrapper, click, checkbox } = await oauthPreview()
+  api.AuthorizationState
+    .mockResolvedValueOnce('failed')
+    .mockResolvedValueOnce('pending')
+    .mockResolvedValue('authorized')
+  await click('发起授权')
+  expect(wrapper.text()).toContain(zh.plugins.authFailed)
+  expect(api.CancelAuthorization).toHaveBeenCalledWith('temporary')
+  await click('发起授权')
+  expect(wrapper.text()).toContain(zh.plugins.authorizing)
+  expect(wrapper.get('.pg-actions .cs-btn--primary').attributes('disabled')).toBeDefined()
+  await checkbox.setValue(false)
+  expect(api.CancelAuthorization).toHaveBeenCalledTimes(2)
+  await checkbox.setValue(true)
+  await click('发起授权')
+  await click('取消')
+  expect(api.CancelAuthorization).toHaveBeenCalledTimes(3)
+  expect(api.Apply).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it('offers one saved authorization even without connected clients and refreshes on return', async () => {
+  const p = fixture()
+  p.kind = 'official'
+  const r = p.resources[0]
+  r.origin = 'source'
+  r.kind = 'mcp'
+  r.oauthState = 'needs_auth'
+  r.status = { claude: 'disconnected', codex: 'disconnected' }
+  const { wrapper, click } = await render(p)
+  await click('详情')
+  api.AuthorizeSaved.mockResolvedValue('https://example.org/login')
+  expect(wrapper.findAll('button').filter((b) => b.text() === '发起授权')).toHaveLength(1)
+  await click('发起授权')
+  expect(api.AuthorizeSaved).toHaveBeenCalledWith(p.id, r.id)
+  const saved = new Resource({ ...r, oauthState: 'authorized' })
+  api.List.mockResolvedValue(new Catalog({ plugins: [new Plugin({ ...p, resources: [saved] })] }))
+  window.dispatchEvent(new Event('focus'))
+  await flushPromises()
+  expect(wrapper.text()).toContain('OAuth · 已授权')
+  wrapper.unmount()
+})
+
+
+it.each([true, false])('detects OAuth on selection without launching a browser (challenge %s)', async (required) => {
+  api.DetectPreviewOAuth.mockResolvedValue(required)
+  const { wrapper } = await oauthPreview(true)
+  await flushPromises()
+  expect(api.DetectPreviewOAuth).toHaveBeenCalledWith('reviewed', 'mcp/figma')
+  expect(wrapper.text().includes(zh.plugins.authorize)).toBe(required)
+  expect(openExternal).not.toHaveBeenCalled()
+  expect(wrapper.get('.pg-actions .cs-btn--primary').attributes('disabled')).toBeUndefined()
   wrapper.unmount()
 })

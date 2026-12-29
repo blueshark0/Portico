@@ -20,6 +20,8 @@
     "authorize": "发起授权",
     "authorized": "已授权",
     "authorizing": "等待浏览器授权",
+    "detectingAuth": "正在检查服务是否需要授权…",
+    "oauthImportHint": "勾选此服务后即可授权，也可以在导入后前往插件详情授权。",
     "oauthName": "客户端名称",
     "authFailed": "授权未完成，请重试。",
     "tab": "插件",
