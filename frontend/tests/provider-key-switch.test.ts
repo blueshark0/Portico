@@ -45,7 +45,6 @@ describe('provider immediate key switching', () => {
     expect(directory.profiles.claude).toEqual(saved)
     expect(directory.switchingKey.value).toBe('')
     expect(useQuickSwitch().profileRevision.value).toBe(revision + 1)
-    // 与原型「反馈 / 已切换至…」一致：成功提示带「已应用」标签。
     expect(toast.showToast).toHaveBeenLastCalledWith('providersPage.messages.keyApplied', 'success', {
       tag: 'common.toast.applied',
     })

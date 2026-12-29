@@ -26,15 +26,12 @@ import {
   type ModelPriceForm,
 } from './modelPriceForm'
 
-// 设置模型价格：从日志标记、用量总览或设置页打开。保存后只影响之后的新请求。
 const props = withDefaults(
   defineProps<{
     open: boolean
-    // 打开时预填的模型名；editableModel 为 false 时只读。
     model?: string
-    // 已有的自定义价格，编辑时传入。
     price?: CustomPrice | null
-    // 模型名旁边显示的状态：none（未定价）/ estimated（估算）/ custom（自定义）。
+    // 已有自定义价格时优先显示自定义标记。
     status?: string
     editableModel?: boolean
   }>(),
@@ -155,7 +152,6 @@ const save = async () => {
   }
 }
 
-// 删除要点两次：第一次只把按钮变成「确认删除」。
 const remove = async () => {
   if (!props.price || deleting.value) return
   if (!confirmingDelete.value) {

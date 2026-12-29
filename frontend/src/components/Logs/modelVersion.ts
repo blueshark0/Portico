@@ -4,7 +4,7 @@ const MODEL_DATE_SUFFIX = /-(?:\d{8}|\d{4}-\d{2}-\d{2})$/
 const withoutAlias = (model: string) => model.replace(MODEL_ALIAS_SUFFIX, '')
 const withoutDate = (model: string) => model.replace(MODEL_DATE_SUFFIX, '')
 
-// 同一模型的别名与带日期快照不算不一致；两个不同的显式日期版本仍需标注。
+// 同一模型只有一端带日期时视作匹配，两端都有日期时必须相同。
 export const isModelMismatch = (targetModel: string, responseModel: string): boolean => {
   const target = targetModel.trim()
   const response = responseModel.trim()

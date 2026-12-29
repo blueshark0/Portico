@@ -16,8 +16,7 @@ export const activeSchemeOf = (provider?: ProviderRecord | null): ModelMappingSc
 export const activeMappingOf = (provider?: ProviderRecord | null): Record<string, string> =>
   schemeMapping(activeSchemeOf(provider))
 
-// 方案来源按标识取来源供应商的当前名称：来源改名后这里随之更新；来源已删除
-// （或旧数据没有标识）时回退到复制时记录的名称快照。
+// 按 ID 显示来源供应商的当前名称，来源已删除或旧数据缺少 ID 时用复制时的快照。
 export const copiedFromProviderLabel = (
   profile: RouteProfile | null | undefined,
   scheme: ModelMappingScheme | null | undefined,

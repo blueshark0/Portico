@@ -9,12 +9,11 @@ import RequestModelCell from './RequestModelCell.vue'
 import { getCostValueClass } from './costTier'
 import { pricingBadgeKind, pricingBadgeTitle } from './pricingBadge'
 
-// 请求日志表格：表头与数据行。表头行和数据行共用同一套列定义，必须放在一起。
-// 空态提示在滚动容器之外，由父组件渲染。
+// 表头和数据行共用列宽，空态提示由父组件放在滚动区域外。
 const props = withDefaults(defineProps<{
   logs: RequestLog[]
   loading: boolean
-  // 已设置自定义价格的模型（小写），用于提示旧的未定价记录「对之后的新请求生效」。
+  // 模型名统一转成小写后匹配。
   customPriceModels?: ReadonlySet<string>
 }>(), { customPriceModels: () => new Set<string>() })
 const emit = defineEmits<{
@@ -43,7 +42,6 @@ const badgeTitle = (log: RequestLog) => {
   return kind ? pricingBadgeTitle(t, kind, log, props.customPriceModels.has(log.model.trim().toLowerCase())) : ''
 }
 
-// 跳转由父组件负责，这里只上报被点击的请求。
 const traceSession = (log: RequestLog) => emit('trace', log)
 </script>
 
@@ -394,7 +392,7 @@ const traceSession = (log: RequestLog) => emit('trace', log)
   white-space: nowrap;
 }
 
-/* 金额右对齐，计价标记跟在金额右侧；金额过长时省略，标记不被挤掉。 */
+/* 空间不足时优先保留可点击的计价标记。 */
 .logs-cost-cell {
   display: flex;
   align-items: center;

@@ -111,7 +111,7 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
               page: requestedPage,
               pageSize: requestedPageSize,
             }),
-            // 汇总失败时保留请求列表，避免统计数据不可用拖垮整个页面。
+            // 汇总失败时仍显示请求列表。
             fetchLogStats(filterQuery).catch((error) => {
               console.error('failed to load filtered log summary', error)
               return null
@@ -229,7 +229,7 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
     return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
   }
 
-  // 导出属于用户发起的一次性任务：离开页面也继续完成下载，不随页面卸载取消。
+  // 用户离开页面后，已发起的导出仍需完成。
   const exportCsv = async () => {
     if (exporting.value) return
     exporting.value = true

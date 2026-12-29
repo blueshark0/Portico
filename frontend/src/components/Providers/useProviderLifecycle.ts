@@ -4,7 +4,6 @@ import type { TranslateFn } from '../../types/i18n'
 import { entryKey, type DirectoryEntry } from './directoryEntry'
 import type { ProviderProfilesStore } from './useProviderProfiles'
 
-// 删除、归档与恢复。
 export const useProviderLifecycle = (t: TranslateFn, store: ProviderProfilesStore) => {
   const { findEntry, isDefault, withPlatformMutation } = store
 

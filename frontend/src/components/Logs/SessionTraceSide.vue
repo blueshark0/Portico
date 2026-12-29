@@ -5,7 +5,6 @@ import { formatUsdPrecise } from '../../utils/currency'
 import type { RequestLog } from '../../services/logs'
 import type { SessionTraceMetrics, SessionTraceRange } from './useSessionTrace'
 
-// 右侧栏：当前范围的用量汇总，以及选中请求的概要。
 const props = defineProps<{
   range: SessionTraceRange
   metrics: SessionTraceMetrics

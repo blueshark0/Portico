@@ -51,8 +51,7 @@ const subtitle = computed(() =>
   isStdio.value ? t('components.mcp.form.subtitleStdio') : t('components.mcp.form.subtitleHttp'),
 )
 
-// 打开弹窗时反推认证方式：表单标记了 OAuth → oauth；否则看 headersText：
-// 仅含一条 Authorization=Bearer xxx → bearer；其它非空 → custom；空 → none。
+// Bearer 模式会重写全部请求头，另有静态请求头时须保留自定义模式。
 watch(
   () => props.state.open,
   (open) => {
@@ -80,7 +79,6 @@ watch(
   },
 )
 
-// 提交前把认证方式写回 headersText（请求头行格式 KEY=VALUE）。
 const syncAuthToForm = () => {
   // OAuth 的令牌由网关代持，不与手填的静态凭证混用。
   props.state.form.oauth = !isStdio.value && authMode.value === 'oauth'

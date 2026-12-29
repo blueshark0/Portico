@@ -1,6 +1,3 @@
-/* Portico 组件层：按 Figma 稿封装的通用类（页面骨架、卡片、按钮、状态丸、表单、弹窗、菜单、Toast） */
-
-/* ========== 页面骨架 ========== */
 .cs-page {
   padding: 31px 35px 40px;
   display: flex;
@@ -59,7 +56,6 @@
   color: var(--cs-text);
 }
 
-/* ========== 卡片 ========== */
 .cs-card {
   background: var(--cs-surface);
   border: 1px solid var(--cs-border);
@@ -70,7 +66,6 @@
   padding: 18px 19px;
 }
 
-/* ========== 按钮 ========== */
 .cs-btn {
   display: inline-flex;
   align-items: center;
@@ -130,7 +125,6 @@
   background: color-mix(in srgb, var(--cs-brand-tint) 80%, var(--cs-brand) 6%);
 }
 
-/* ========== 状态丸 ========== */
 .cs-pill {
   display: inline-flex;
   align-items: center;
@@ -168,7 +162,6 @@
   color: var(--cs-text-secondary);
 }
 
-/* ========== 表单 ========== */
 .cs-label {
   display: block;
   font-size: 11px;
@@ -241,7 +234,6 @@
   margin: 6px 0 0;
 }
 
-/* 开关 */
 .cs-switch {
   position: relative;
   display: inline-block;
@@ -293,7 +285,6 @@
   cursor: not-allowed;
 }
 
-/* ========== 弹窗 ========== */
 .cs-modal-mask {
   position: fixed;
   inset: 0;
@@ -370,7 +361,6 @@
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-/* ========== 分隔线 / 行 ========== */
 .cs-divider {
   height: 1px;
   background: var(--cs-border);
@@ -378,7 +368,6 @@
   margin: 0;
 }
 
-/* ========== 下拉菜单 ========== */
 .cs-menu-anchor {
   position: relative;
 }
@@ -421,7 +410,6 @@
   color: var(--cs-danger);
 }
 
-/* ========== 分段切换（上游/下游工具视角） ========== */
 .cs-seg {
   display: inline-flex;
   align-items: center;
@@ -452,7 +440,6 @@
   font-weight: 500;
 }
 
-/* ========== 过滤条 ========== */
 .cs-filterbar {
   display: flex;
   align-items: center;
@@ -502,7 +489,6 @@
   white-space: nowrap;
 }
 
-/* ========== 代码/技术值 ========== */
 .cs-mono {
   font-family: var(--cs-font-mono);
   font-variant-numeric: tabular-nums;
@@ -522,7 +508,6 @@
   overflow-y: auto;
 }
 
-/* ========== kbd ========== */
 .cs-kbd {
   display: inline-flex;
   align-items: center;
@@ -535,9 +520,6 @@
   font-family: var(--cs-font-mono);
 }
 
-/* ========== Toast ========== */
-/* 反馈 toast：窗口右下角的卡片，左侧状态标签复用 cs-pill（见 Figma「反馈 · Toast」方案 A）。
-   新提示追加在底部，旧提示上移；容器不拦截点击。 */
 .cs-toast-container {
   position: fixed;
   right: 38px;
@@ -577,7 +559,6 @@
   padding: 0 8px;
 }
 
-/* 长文本最多两行，超出省略。 */
 .cs-toast-message {
   min-width: 0;
   display: -webkit-box;
@@ -597,7 +578,6 @@
   transform: translateY(6px);
 }
 
-/* ========== 空态 ========== */
 .cs-empty {
   display: flex;
   flex-direction: column;
@@ -608,7 +588,6 @@
   font-size: 12px;
 }
 
-/* ========== 滚动条 ========== */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

@@ -1,5 +1,4 @@
-/* 诊断页三个视图共用的指标卡、双栏网格与键值表。
-   各视图用 <style scoped src> 引入，规则仍然带各自组件的作用域。 */
+/* 各诊断视图通过 scoped 引入共享样式，保留各自的作用域。 */
 .diag-metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

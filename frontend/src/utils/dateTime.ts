@@ -23,7 +23,7 @@ export const parseDateTime = (
   }
 
   const normalized = raw.replace(' ', 'T')
-  // Request timestamps without an offset are stored as UTC; chart buckets are local.
+  // 无时区的请求时间戳按 UTC 存储，图表已按本地时间分组。
   if (assumeUTC && UNZONED_TIMESTAMP_PATTERN.test(raw)) {
     const parsed = new Date(`${normalized}Z`)
     return Number.isNaN(parsed.getTime()) ? null : parsed

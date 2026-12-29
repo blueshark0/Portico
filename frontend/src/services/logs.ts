@@ -39,7 +39,7 @@ export type LogHttpStatus = (typeof LOG_HTTP_STATUS_OPTIONS)[number]
 export type LogPageSize = (typeof LOG_PAGE_SIZE_OPTIONS)[number]
 
 export const DEFAULT_LOG_RANGE: LogRangeKey = 'today'
-// 请求日志默认展示今天的成功请求；总览统计仍显式使用 all。
+// 用量总览需要计入失败请求，不能沿用列表的默认筛选。
 export const DEFAULT_LOG_HTTP_STATUS: LogHttpStatus = 'success'
 
 export const normalizeLogRangeKey = (value?: string): LogRangeKey => {
@@ -78,7 +78,7 @@ export const normalizeLogPageSize = (value?: number): LogPageSize => {
     : DEFAULT_LOG_PAGE_SIZE
 }
 
-// 供应商一律按稳定标识筛选；日志里的名称只是展示快照。
+// 同名供应商可能来自不同平台，筛选只用稳定 ID。
 type RequestLogQuery = {
   platform?: string
   providerId?: ProviderID
@@ -100,7 +100,7 @@ export const fetchRequestLogs = async (query: RequestLogQuery = {}): Promise<Req
   return ListRequestLogs(platform, providerId, rangeKey, costTier, httpStatus, page, pageSize)
 }
 
-// 导出当前筛选条件下的日志：后端一次查询取回，行数上限也由后端决定。
+// 后端限制导出行数并一次取回，避免并发写入导致跨页重复。
 export const fetchRequestLogsForExport = async (query: RequestLogQuery = {}): Promise<RequestLog[]> => {
   return ExportRequestLogs(
     query.platform ?? '',

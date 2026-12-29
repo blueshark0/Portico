@@ -28,7 +28,6 @@ const alpha: ProviderRecord = {
   position: 1,
 } as ProviderRecord
 
-// 只保留编辑器用到的部分：落库时记录被提交的供应商列表。
 const fakeStore = () => {
   const profiles = reactive<Record<string, RouteProfile | null>>({
     claude: { platform: 'claude', defaultProviderId: 'p-alpha', providers: [clone(alpha)] } as RouteProfile,
@@ -57,7 +56,6 @@ beforeEach(() => {
 })
 
 describe('provider identity in the editor', () => {
-  // 名称只是展示属性：编辑时可以改名，提交的仍是原标识。
   it('submits a renamed provider under its existing id', async () => {
     const { store, submitted } = fakeStore()
     const editor = useProviderEditor(t, store)
@@ -70,7 +68,6 @@ describe('provider identity in the editor', () => {
     expect(submitted[0][0]).toMatchObject({ id: 'p-alpha', name: 'Alpha Renamed' })
   })
 
-  // 标识只由后端分配：新建时提交空标识，删除后同名重建也不会复用旧标识。
   it('creates providers with an empty id for the backend to assign', async () => {
     const { store, submitted } = fakeStore()
     const editor = useProviderEditor(t, store)
@@ -105,7 +102,6 @@ describe('official site in the editor', () => {
     return { editor, submitted }
   }
 
-  // 没写协议时按 https:// 补全后保存。
   it('saves a scheme-less official site with https://', async () => {
     const { editor, submitted } = editAlpha()
     editor.editorState.form.officialSite = '  console.anthropic.com  '
@@ -137,7 +133,6 @@ describe('official site in the editor', () => {
 })
 
 describe('app settings', () => {
-  // 默认供应商属于路由配置、按标识修改；保存偏好不能再按名称反查并改写它。
   it('saves preferences without reading or writing route profiles', async () => {
     const preferences = { show_heatmap: false, show_home_title: true, proxy_enabled: true, proxy_url: 'http://127.0.0.1:7890' }
     routing.saveAppPreferences.mockResolvedValue(preferences)

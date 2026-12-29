@@ -69,7 +69,6 @@ export const useDashboard = () => {
   const loading = ref(true)
   const proxyBusy = ref<Record<string, boolean>>({})
 
-  // 切换客户端接入状态：写入该 CLI 的本地配置指向本机 relay（幂等）。
   const toggleClientProxy = async (platform: ProviderTab, enabled: boolean, failMessage: string) => {
     if (proxyBusy.value[platform]) return
     proxyBusy.value = { ...proxyBusy.value, [platform]: true }
@@ -95,7 +94,7 @@ export const useDashboard = () => {
   const totalToolCount = computed(() =>
     mcpStatuses.value.reduce((sum, status) => sum + (status.toolCount || 0), 0),
   )
-  // 网关健康：存在启用服务时，全部已连接为正常；任一失败为异常；无启用服务为未启用
+  // 健康检查只统计已上报状态的启用服务。
   const mcpHealth = computed<'ok' | 'error' | 'idle'>(() => {
     if (enabledServerCount.value === 0) return 'idle'
     const enabledIds = new Set(
@@ -133,7 +132,7 @@ export const useDashboard = () => {
     }))
   }
 
-  // 用返回值而非 push，保证 clients 顺序恒为 providerTabs 声明顺序。
+  // 客户端按标签顺序显示，与请求完成顺序无关。
   const loadClients = async () => {
     clients.value = await Promise.all(
       providerTabs.map(async (tab) => {
@@ -153,7 +152,7 @@ export const useDashboard = () => {
     )
   }
 
-  // 三块数据互相独立：并行请求缩短首屏，一块失败也不影响其余两块显示。
+  // 各区块独立加载，单个请求失败时其余区块仍可用。
   const load = async () => {
     loading.value = true
     const results = await Promise.allSettled([loadMcpOverview(), loadRecentSessions(), loadClients()])
@@ -163,7 +162,7 @@ export const useDashboard = () => {
     loading.value = false
   }
 
-  // 快捷切换面板改完默认供应商后，就地刷新卡片的当前供应商/模型（不触发整页 loading）。
+  // 配置变更后局部刷新卡片，保留代理开关状态。
   const refreshClients = async () => {
     const latestProfiles = await Promise.all(providerTabs.map((tab) => fetchRouteProfile(tab.id)))
     const fieldsByPlatform = new Map(

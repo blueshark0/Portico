@@ -9,14 +9,13 @@ import { useProviderLifecycle } from './useProviderLifecycle'
 import { useProviderProfiles } from './useProviderProfiles'
 import { useProviderSwitching } from './useProviderSwitching'
 
-// 类型与纯函数已拆到独立模块；这里保留 re-export，调用方的导入路径不变。
+// 保留原有导入路径，兼容现有调用方。
 export { entrySubtitle, formatArchivedAt, hostOf, modelOf } from './directoryEntry'
 export type { DirectoryEntry, ProviderDirectoryView } from './directoryEntry'
 export { emptyProviderForm, formToProviderPatch, providerToForm } from './providerForm'
 export type { ProviderForm } from './providerForm'
 
-// 供应商目录页的状态入口：组合各子 composable，对外的返回形状保持不变。
-// 返回的 ref / reactive 就是子 composable 里的同一个实例，不要在这里重新包装。
+// 目录页和各编辑器共享响应式状态，直接返回原引用。
 export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView = 'active') => {
   const store = useProviderProfiles(t, view)
   const {
@@ -47,7 +46,7 @@ export const useProviderDirectory = (t: TranslateFn, view: ProviderDirectoryView
     if (!providerTabIds.includes(platform)) return
     profiles[platform] = saved
 
-    // 高级配置的其他字段可能仍在编辑，只同步映射相关字段。
+    // 高级配置会保存整个草稿。只同步映射字段，保留其他未保存的改动。
     const entry = findEntry(advancedState.entryKey)
     if (!advancedState.open || !entry || entry.platform !== platform) return
     const savedProvider = saved.providers.find((provider) => provider.id === entry.provider.id)

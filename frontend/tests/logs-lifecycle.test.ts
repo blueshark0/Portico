@@ -102,7 +102,7 @@ describe('request-log CSV export', () => {
 })
 
 describe('request-log CSV pricing columns', () => {
-  // 费用随行冻结：导出带上写入时的计价状态与来源，便于核对未定价 / 估算的请求。
+  // 核对历史费用需要请求写入时的计价状态和来源。
   it('appends has_pricing, pricing_kind and pricing_key', async () => {
     let blob: Blob | undefined
     vi.stubGlobal('URL', Object.assign(URL, {
@@ -137,7 +137,7 @@ describe('request-log provider filter', () => {
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ providerId: 'p-1' }))
     expect(api.stats).toHaveBeenLastCalledWith(expect.objectContaining({ providerId: 'p-1' }))
 
-    // 切换客户端后选项里已没有该标识：筛选复位，而不是按名称去匹配别的供应商。
+    // 换平台后即使供应商同名，也不能沿用旧筛选。
     api.providers.mockResolvedValue([{ provider_id: 'p-2', platform: 'codex', name: 'Alpha', removed: false }])
     state.filters.platform = 'codex'
     await flushPromises()

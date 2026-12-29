@@ -13,7 +13,6 @@ const emptyProviderErrors = () => ({ name: '', apiUrl: '', officialSite: '', pro
 
 const PROXY_PREFIXES = ['http://', 'https://', 'socks5://', 'socks5h://']
 
-// 新建、编辑与跨平台复制。复制只是预填表单后以创建模式打开编辑器，所以归在这里。
 export const useProviderEditor = (t: TranslateFn, store: ProviderProfilesStore) => {
   const { profiles, filter, findEntry, withPlatformMutation } = store
 
@@ -80,7 +79,6 @@ export const useProviderEditor = (t: TranslateFn, store: ProviderProfilesStore) 
       ok = false
     }
 
-    // 官网可选；按保存时的补全规则（缺协议补 https://）校验。
     const officialSite = normalizeWebUrl(form.officialSite)
     if (officialSite && !isWebUrl(officialSite)) {
       editorState.errors.officialSite = t('providersPage.form.errors.invalidUrl')
@@ -117,12 +115,11 @@ export const useProviderEditor = (t: TranslateFn, store: ProviderProfilesStore) 
           if (editorState.editing) {
             const index = providers.findIndex((p) => p.id === editorState.providerId)
             if (index < 0) return false
-            // 名称只是展示属性，可以修改：会话绑定、默认供应商与历史用量都只认标识。
+            // 会话绑定、默认供应商和历史用量都按标识关联，改名时须保留原标识。
             providers.splice(index, 1, { ...providers[index], ...patch, name: editorState.form.name.trim() })
             return true
           }
-          // 标识由后端在保存时分配（UUID，永不复用）；前端不生成标识，
-          // 否则删除后重建会复用旧标识，让旧会话绑定与历史用量串到新供应商上。
+          // 同名重建也须留空标识，由后端分配新 UUID。后端会拒绝未知或已删除的标识。
           providers.unshift({
             id: '',
             name: editorState.form.name.trim(),
@@ -147,15 +144,11 @@ export const useProviderEditor = (t: TranslateFn, store: ProviderProfilesStore) 
     }
   }
 
-  // ---- 跨 CLI 快速复制 ----
-
   const requestCopy = (entry: DirectoryEntry) => {
     copyState.open = true
     copyState.entryKey = entryKey(entry)
   }
 
-  // 生成目标平台草稿：预填编辑器（创建模式），名称冲突时追加后缀；
-  // 请求体改写仅 claude 平台支持，复制到其他平台时清空。
   const confirmCopy = (targetPlatform: ProviderTab) => {
     const source = findEntry(copyState.entryKey)
     if (!source) return
@@ -166,6 +159,7 @@ export const useProviderEditor = (t: TranslateFn, store: ProviderProfilesStore) 
       name = `${name} (${providerTabs.find((tab) => tab.id === targetPlatform)?.label})`
     }
     form.name = name
+    // 中继仅对 Claude 请求应用请求体改写规则。
     if (targetPlatform !== 'claude') {
       form.requestBodyReplacements = []
     }

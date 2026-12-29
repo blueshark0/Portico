@@ -17,7 +17,6 @@ vi.mock('../src/components/Logs/useLogsDashboard', () => ({
   useLogsDashboard: mocks.useLogsDashboard,
 }))
 
-// 面板挂载时加载自定义价格（用于计价标记的提示）；测试里不走真实 binding。
 const pricing = vi.hoisted(() => ({ fetchCustomPrices: vi.fn() }))
 vi.mock('../src/services/pricing', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/services/pricing')>()),
@@ -114,7 +113,6 @@ beforeEach(() => {
 })
 
 describe('provider filter', () => {
-  // 选项按标识区分：不同平台的同名供应商分成两项，值是标识而不是名称。
   it('lists providers by id with their platform and marks removed ones', async () => {
     dashboard.providerOptions.value = [
       { provider_id: 'p-claude', platform: 'claude', name: 'Alpha', removed: false },
@@ -261,9 +259,9 @@ describe('pricing badges', () => {
       makeLog({ id: 2, model: 'claude-sonnet-4-5-20251001', pricing_kind: 'estimated', pricing_key: 'claude-sonnet-4-5' }),
       makeLog({ id: 3, model: 'glm-5.1', pricing_kind: 'custom', pricing_key: 'glm-5.1' }),
       makeLog({ id: 4, model: 'kimi-for-coding', ...unpriced }),
-      // 没有 token 的失败请求没有费用，不显示标记。
+      // 无用量的失败请求不显示未定价标记。
       makeLog({ id: 5, model: 'kimi-for-coding', ...unpriced, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_create_tokens: 0, http_code: 500 }),
-      // 加列之前的旧记录：已定价但没有计价来源，不显示标记。
+      // 旧记录可能已定价但缺少计价来源。
       makeLog({ id: 6, pricing_kind: '', pricing_key: '' }),
     ]
     const { wrapper } = await mountPanel()

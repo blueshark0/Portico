@@ -56,7 +56,7 @@ const successRate = computed(() => {
   if (total <= 0) return null
   return ((total - (stats.value?.failed_requests ?? 0)) / total) * 100
 })
-// 未定价请求不计入金额：在金额卡片里提示次数，并引导去设置页补价（只影响之后的新请求）。
+// 有用量但未定价的请求单独计数，不计入总金额。
 const unpricedRequests = computed(() => stats.value?.unpriced_requests ?? 0)
 const metrics = computed(() => [
   {
@@ -179,7 +179,7 @@ const tokenItems = computed(() => {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 20px;
-  /* 金额卡片可能多一行未定价提示：整行随之加高，四张卡片保持等高。 */
+  /* 未定价提示可能换行，同排卡片需随内容一起增高。 */
   min-height: 119px;
   margin-top: 16px;
   transition: opacity 0.15s ease;

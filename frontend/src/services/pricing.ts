@@ -25,10 +25,10 @@ export type {
   PricingTableInfo,
 }
 
-// 计价种类：写入时冻结在每条请求日志上（pricing_kind）。空串是加列之前的旧记录。
+// 计价来源随日志写入后固定，旧记录缺少此列时返回空串。
 export type PricingKind = 'exact' | 'estimated' | 'custom' | 'none' | ''
 
-// 设置页列出近 30 天写入时未定价或估算的模型。
+// 设置页按写入时的计价来源查找未定价或估算的模型。
 export const PRICING_ATTENTION_DAYS = 30
 
 export const fetchPricingInfo = (): Promise<PricingTableInfo> => GetPricingInfo()
@@ -49,7 +49,7 @@ export const searchPricingModels = async (query: string, limit = 8): Promise<Pri
 
 export const refreshPricingTable = (): Promise<PricingRefreshResult> => RefreshPricingTable()
 
-// 自定义价格按模型名不区分大小写匹配，与后端一致。
+// 与后端一样，匹配模型名时忽略大小写。
 export const findCustomPrice = (prices: readonly CustomPrice[], model: string): CustomPrice | undefined => {
   const key = model.trim().toLowerCase()
   return prices.find((price) => price.model.trim().toLowerCase() === key)

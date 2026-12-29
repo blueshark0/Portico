@@ -4,7 +4,6 @@ import { useI18n } from 'vue-i18n'
 import { formatUsdPrecise } from '../../utils/currency'
 import type { LogStats } from '../../services/logs'
 
-// 当前筛选条件下的八项汇总。
 const props = defineProps<{
   stats: LogStats | null
   loading: boolean

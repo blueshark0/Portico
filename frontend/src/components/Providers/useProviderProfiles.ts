@@ -7,8 +7,6 @@ import { showToast } from '../../utils/toast'
 import type { TranslateFn } from '../../types/i18n'
 import { entryKey, type DirectoryEntry, type ProviderDirectoryView } from './directoryEntry'
 
-// 供应商目录的数据源：持有三个平台的 profile、筛选与选中状态，负责加载与落库。
-// 其余子 composable 只依赖这里的返回值，彼此之间不互相引用。
 export const useProviderProfiles = (t: TranslateFn, view: ProviderDirectoryView) => {
   const profiles = reactive<Record<ProviderTab, RouteProfile | null>>({
     claude: null,
@@ -66,7 +64,7 @@ export const useProviderProfiles = (t: TranslateFn, view: ProviderDirectoryView)
     }
   }
 
-  // 单平台落库：position 统一重排，保持与旧实现一致。
+  // 后端按位置排序，保存前按当前列表顺序重新编号。
   const persistPlatform = async (platform: ProviderTab) => {
     const profile = profiles[platform]
     if (!profile) return

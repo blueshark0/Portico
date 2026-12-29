@@ -2,8 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { i18n } from '../src/utils/i18n'
 import { showToast } from '../src/utils/toast'
 
-// jsdom/happy-dom 不加载 cs.css，这里只能断言类名与节点生命周期；
-// 可见性（opacity）需在真实浏览器中核对。
+// 测试未加载样式表，提示的实际可见性需在浏览器中核对。
 const toasts = () => Array.from(document.querySelectorAll<HTMLElement>('.cs-toast'))
 const container = () => document.querySelector('.cs-toast-container')
 

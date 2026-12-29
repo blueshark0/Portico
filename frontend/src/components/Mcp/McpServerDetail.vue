@@ -11,8 +11,6 @@ import {
 import { getErrorMessage } from '../../utils/errors'
 import { showToast } from '../../utils/toast'
 
-// 选中服务的详情卡：传输方式、命令或地址、OAuth 授权、最近错误与工具预览。
-// 所有动作都通过事件交回页面；这里不注册全局监听，也不直接操作路由。
 const props = defineProps<{
   server: McpServerRecord
   status?: UpstreamStatus
@@ -30,8 +28,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-// OAuth 服务的授权情况只能从连接状态推断：连上即已授权，needs_auth 即未授权，
-// 其余（连接中、失败、未启用）不下结论。
+// 连接中、连接失败或服务未启用时，无法从连接状态判断 OAuth 授权情况。
 const oauthSummary = (server: McpServerRecord) => {
   const state = server.enabled ? props.status?.state : undefined
   if (state === 'needs_auth') return t('mcpPage.detail.oauthNeeded')

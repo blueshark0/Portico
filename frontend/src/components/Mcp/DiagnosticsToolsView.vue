@@ -4,7 +4,6 @@ import { useI18n } from 'vue-i18n'
 import { Search } from 'lucide-vue-next'
 import type { ToolInfo } from '../../services/mcp'
 
-// 工具视图：按上游或下游视角浏览工具目录与单个工具的详情。
 const props = defineProps<{
   tools: ToolInfo[]
   perspective: 'upstream' | 'downstream'
@@ -21,7 +20,6 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-// 筛选条件与选中项由页面持有：切到别的视图再回来时要保留，这里只通过 v-model 回写。
 const toolKeyword = computed({
   get: () => props.keyword,
   set: (value: string) => emit('update:keyword', value),
@@ -283,7 +281,7 @@ const formatSchema = (raw: string) => {
   margin: 0;
 }
 
-/* 必须排在上面的 .diag-tools-grid 基础规则之后，窄屏下的单列才不会被它覆盖。 */
+/* 窄屏规则需放在基础布局之后，否则双栏会覆盖单栏。 */
 @media (max-width: 1100px) {
   .diag-tools-grid {
     grid-template-columns: 1fr;

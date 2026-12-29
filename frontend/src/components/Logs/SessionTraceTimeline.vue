@@ -7,7 +7,6 @@ import { formatUsdPrecise } from '../../utils/currency'
 import type { RequestLog } from '../../services/logs'
 import type { SessionTraceStatus } from './useSessionTrace'
 
-// 请求时间线：状态筛选与逐请求列表。选中项和筛选值由页面持有，这里通过 v-model 回写。
 const props = defineProps<{
   logs: RequestLog[]
   scopedCount: number

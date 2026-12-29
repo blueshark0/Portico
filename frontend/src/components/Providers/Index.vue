@@ -75,7 +75,6 @@ const statusOf = (entry: DirectoryEntry): ProviderStatus | null => {
   return null
 }
 
-// ---- 行内菜单 ----
 const menuFor = ref('')
 const menuStyle = ref<Record<string, string>>({})
 const toggleMenu = (key: string, event: MouseEvent) => {
@@ -340,7 +339,7 @@ const manageMapping = (entry: DirectoryEntry | null) => {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  /* 列表在卡片内部滚动，不撑高整页；高度为视口减去顶栏/页头/筛选条 */
+  /* 为顶栏、页头和筛选条留出空间，让长列表在卡片内滚动。 */
   max-height: calc(100vh - 220px);
 }
 

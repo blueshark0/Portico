@@ -32,7 +32,6 @@ const emit = defineEmits<{
   (e: 'update:open', value: boolean): void
 }>()
 
-// expandable 模式下图标变为展开/收起开关；否则保持原有的纯展示行为。
 const toggle = () => {
   if (props.expandable) {
     emit('update:open', !props.open)

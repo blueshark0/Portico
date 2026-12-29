@@ -11,8 +11,7 @@ type PricedLog = Pick<
 const hasUsageTokens = (log: PricedLog) =>
   log.input_tokens + log.output_tokens + log.cache_read_tokens + log.cache_create_tokens > 0
 
-// 计价标记按写入时冻结的计价来源显示：没有 token 的请求（多为失败请求）没有费用，不显示标记；
-// 精确命中与加列之前的旧记录（pricing_kind 为空）也不显示。
+// 有用量的未定价请求仍需标记。已计价的旧记录可能没有计价来源。
 export const pricingBadgeKind = (log: PricedLog): PricingBadgeKind | null => {
   if (!hasUsageTokens(log)) return null
   if (!log.has_pricing) return 'none'
@@ -21,7 +20,7 @@ export const pricingBadgeKind = (log: PricedLog): PricingBadgeKind | null => {
   return null
 }
 
-// modelHasPrice：该模型现在已有自定义价格，旧的未定价记录提示「对之后的新请求生效」。
+// 后补的自定义价格只影响提示，历史费用按写入时的价格保留。
 export const pricingBadgeTitle = (t: TranslateFn, kind: PricingBadgeKind, log: PricedLog, modelHasPrice: boolean) => {
   switch (kind) {
     case 'none':

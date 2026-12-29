@@ -55,7 +55,6 @@ describe('form conversions', () => {
     })).toEqual({ model: 'glm-5.1', input: '1.4', output: '4.4', cacheRead: '0.26', cacheWrite: '' })
   })
 
-  // 参照只预填数值；与推算结果相同的缓存价留空，保持「留空即推算」。
   it('prefills from a candidate and leaves derived cache prices empty', () => {
     const form = applyCandidate(emptyModelPriceForm('MiniMax-M2.7-highspeed'), {
       key: 'minimax/MiniMax-M2.7',

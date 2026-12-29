@@ -1,13 +1,13 @@
 import type { CustomPrice, PricingCandidate } from '../../services/pricing'
 import type { TranslateFn } from '../../types/i18n'
 
-// 与后端 MaxPricePerMTok 一致：挡住多打几个零的误输入。
+// 与后端保持相同的价格上限，防止误输过多位数。
 export const MAX_PRICE_PER_MTOK = 10000
-// 缓存价留空时按输入价推算，与后端一致。
+// 缓存价留空时，预览与后端按相同比例推算。
 export const CACHE_READ_FACTOR = 0.1
 export const CACHE_WRITE_FACTOR = 1.25
 
-// 表单里的价格都是美元 / 百万 token 的字符串，空串表示留空。
+// 单价单位为美元/百万 token。空白和零的含义不同。
 export type ModelPriceForm = {
   model: string
   input: string
@@ -42,7 +42,7 @@ export const customPriceToForm = (price: CustomPrice): ModelPriceForm => ({
 const sameAsDerived = (value: number, input: number, factor: number) =>
   Math.abs(value - input * factor) <= Math.max(1e-9, Math.abs(input * factor) * 1e-6)
 
-// 参照价格表条目只预填数值。缓存价与按输入价推算的结果相同时留空，保持「留空即推算」。
+// 与推算值相同的缓存价留空，以便跟随输入价调整。
 export const applyCandidate = (form: ModelPriceForm, candidate: PricingCandidate): ModelPriceForm => ({
   ...form,
   input: formatPrice(candidate.input_per_mtok),
@@ -55,7 +55,7 @@ export const applyCandidate = (form: ModelPriceForm, candidate: PricingCandidate
     : formatPrice(candidate.cache_write_per_mtok),
 })
 
-// 订阅套餐内的模型计为 $0：四项都显式填 0。
+// 套餐内的免费用量需要显式零价。
 export const zeroModelPriceForm = (form: ModelPriceForm): ModelPriceForm => ({
   ...form,
   input: '0',
@@ -74,7 +74,6 @@ const parsePrice = (raw: string): ParsedPrice => {
   return { value, invalid: false }
 }
 
-// 输入、输出必填；缓存价可留空（按输入价推算）。全部合法时返回待保存的价格。
 export const validateModelPriceForm = (form: ModelPriceForm, t: TranslateFn): { errors: ModelPriceErrors; price: CustomPrice | null } => {
   const errors: ModelPriceErrors = {}
   const model = form.model.trim()
@@ -107,7 +106,6 @@ export const validateModelPriceForm = (form: ModelPriceForm, t: TranslateFn): { 
   }
 }
 
-// 缓存价输入框的占位符：显示推算规则，输入价有效时附上推算结果。
 export const derivedCachePlaceholder = (form: ModelPriceForm, factor: number, t: TranslateFn) => {
   const input = parsePrice(form.input)
   if (input.invalid || input.value === null) return t('modelPricing.dialog.derivedPlaceholder', { factor })

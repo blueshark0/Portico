@@ -3,13 +3,13 @@ import { i18n } from './i18n'
 type ToastType = 'success' | 'error'
 
 type ToastOptions = {
-  /** 状态标签文案（已翻译）。省略时按类型显示「成功 / 失败」。 */
+  /** 自定义标签需预先翻译，省略时按提示类型选择译文。 */
   tag?: string
 }
 
 // 失败提示停留更久，便于读完错误原因。
 const TOAST_DURATION: Record<ToastType, number> = { success: 2400, error: 4000 }
-// 与 cs.css 中 .cs-toast 的 transition 时长一致；兜底移除在此基础上留一点余量。
+// 兜底计时须长于提示卡片的 CSS 过渡，避免动画结束前移除节点。
 const TOAST_TRANSITION_MS = 180
 const TOAST_REMOVE_FALLBACK_MS = TOAST_TRANSITION_MS + 120
 const MAX_VISIBLE_TOASTS = 3
@@ -45,7 +45,7 @@ function dismissToast(toast: HTMLElement) {
     }
   }
   toast.addEventListener('transitionend', remove, { once: true })
-  // 没有发生过渡（节点不可见、动画被关闭等）时 transitionend 不会触发，定时兜底移除。
+  // 没有发生过渡时不会触发 transitionend。
   setTimeout(remove, TOAST_REMOVE_FALLBACK_MS)
 }
 
@@ -68,7 +68,6 @@ export function showToast(message: string, type: ToastType = 'success', options:
   toast.append(tag, text)
   container.appendChild(toast)
 
-  // 新提示追加在底部；超出上限时先收起最早的提示。
   const active = Array.from(container.children).filter((el) => !isLeaving(el)) as HTMLElement[]
   for (const stale of active.slice(0, Math.max(0, active.length - MAX_VISIBLE_TOASTS))) {
     dismissToast(stale)

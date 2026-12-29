@@ -16,13 +16,11 @@ import { showToast } from '../../utils/toast'
 
 const REFRESH_ERROR_CODES = new Set(['in_progress', 'network', 'timeout', 'http_status', 'too_large', 'invalid', 'proxy', 'write_failed'])
 
-// 更新失败按原因代码给出提示；detail 是后端附带的技术细节（HTTP 状态、代理错误等）。
 export const refreshErrorMessage = (t: TranslateFn, result: Pick<PricingRefreshResult, 'code' | 'message'>) => {
   const code = REFRESH_ERROR_CODES.has(result.code) ? result.code : 'unknown'
   return t(`modelPricing.refreshErrors.${code}`, { detail: result.message || '—' })
 }
 
-// 设置页「模型价格」分组的状态：价格表来源、自定义价格、近 30 天待补价的模型。
 export const useModelPricing = (t: TranslateFn) => {
   const info = ref<PricingTableInfo | null>(null)
   const customPrices = ref<CustomPrice[]>([])
@@ -70,7 +68,6 @@ export const useModelPricing = (t: TranslateFn) => {
     }
   }
 
-  // 删除要点两次：第一次只把「删除」变成「确认删除？」。
   const removeCustomPrice = async (model: string) => {
     if (deleting.value) return
     if (confirmingDelete.value !== model) {

@@ -97,7 +97,7 @@ export const formToProviderPatch = (form: ProviderForm) => {
     apiKey: active?.value ?? '',
     apiKeys: keys,
     activeApiKeyId: active?.id ?? '',
-    // 没写协议时补全 https://；合法性由编辑器保存前校验。
+    // 保存高级配置也会提交官网地址，且不会触发供应商编辑器的地址校验。
     officialSite: normalizeWebUrl(form.officialSite),
     supportedModels: { ...(form.supportedModels ?? {}) },
     modelMapping: { ...(form.modelMapping ?? {}) },

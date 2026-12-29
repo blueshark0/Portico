@@ -94,7 +94,7 @@ const activate = async (name: string) => {
   try {
     const saved = await setActiveModelMappingScheme(platform.value, providerID.value, name)
     applyProfile(saved)
-    // 页脚的 actionNotice 已说明结果和影响，不再重复弹 toast。
+    // 页脚已说明启用结果和生效范围，避免重复提示。
     actionNotice.value = t('modelMapping.activatedNotice', { name })
   } catch (error) {
     showToast(getErrorMessage(error, t('modelMapping.switchFailedHint')), 'error')

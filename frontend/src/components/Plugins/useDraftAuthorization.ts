@@ -2,7 +2,7 @@ import { onUnmounted, ref } from 'vue'
 import { api } from '../../services/plugins'
 import { openExternal } from '../../utils/openExternal'
 
-// 手填和导入预览共用浏览器流程。已完成的引用由调用方在保存或放弃时释放。
+// 授权成功后，调用方负责将临时授权交给后端保存或取消。
 export function useDraftAuthorization() {
   const pending = ref('')
   let active: { ref?: string } | undefined
