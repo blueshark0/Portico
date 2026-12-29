@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { api, Catalog, clients, Clients, Instructions, label, type Client } from '../../services/plugins'
 import { fetchInjectionStatus, injectMcp, removeMcpInjection } from '../../services/mcp'
 import './plugins.css'
 
 const { t } = useI18n()
+const route = useRoute()
 const tr = (key: string) => t('plugins.' + key)
 const catalog = ref(new Catalog())
 const saved = ref(new Clients())
@@ -40,12 +42,12 @@ function reset(mode: boolean) {
   rules.value = Instructions.createFrom(JSON.stringify(catalog.value.instructions))
   error.value = ''
 }
-async function load() {
+async function load(mode = false) {
   busy.value = true
   try {
     catalog.value = await api.List()
     for (const c of clients) saved.value[c] = await fetchInjectionStatus(c)
-    reset(false)
+    reset(mode)
     ready.value = true
   } catch {
     error.value = tr('failed')
@@ -80,7 +82,7 @@ async function commit() {
     busy.value = false
   }
 }
-onMounted(load)
+onMounted(() => load(route.query.view === 'instructions'))
 </script>
 <template>
   <section class="cs-page pg" :inert="busy">

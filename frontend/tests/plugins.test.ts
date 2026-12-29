@@ -21,7 +21,10 @@ const api = vi.hoisted(() => ({
   CancelAuthorization: vi.fn(),
 }))
 vi.mock('../bindings/portico/internal/interfaces/wails/pluginsfacade', () => api)
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ push: vi.fn() }) }))
+const ui = vi.hoisted(() => ({ push: vi.fn(), toast: vi.fn(), listServers: vi.fn() }))
+vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ push: ui.push }) }))
+vi.mock('../src/utils/toast', () => ({ showToast: ui.toast }))
+vi.mock('../bindings/portico/internal/interfaces/wails/mcpgatewayfacade', () => ({ List: ui.listServers }))
 const fixture = () => {
   const r = new Resource({
     id: 'r',
@@ -40,8 +43,8 @@ const fixture = () => {
     resources: [r],
   })
 }
-async function render(plugin = fixture()) {
-  api.List.mockResolvedValue(new Catalog({ plugins: [plugin] }))
+async function render(plugin = fixture(), existing: Catalog['existing'] = []) {
+  api.List.mockResolvedValue(new Catalog({ plugins: [plugin], existing }))
   const wrapper = mount(Index, {
     global: {
       plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })],
@@ -59,6 +62,78 @@ async function render(plugin = fixture()) {
 }
 beforeEach(() => vi.resetAllMocks())
 describe('plugin management', () => {
+  it('groups local entries by exact name within a view and keeps gateway diagnostics separate', async () => {
+    ui.listServers.mockResolvedValue([{ id: 42, name: 'context7' }])
+    const { wrapper, click } = await render(fixture(), [
+      { name: 'context7', kind: 'mcp', client: 'claude' },
+      { name: 'context7', kind: 'mcp', client: 'codex' },
+      { name: 'Context7', kind: 'mcp', client: 'codex' },
+      { name: 'context7', kind: 'skill', client: 'codex' },
+      { name: 'changes', kind: 'skill', client: 'claude' },
+      { name: 'changes', kind: 'skill', client: 'codex' },
+    ])
+    const cells = () => wrapper.findAll('tbody tr').map((row) => row.findAll('td').map((td) => td.text()))
+    await click('MCP')
+    expect(cells()).toEqual([
+      ['context7', '本地已有', '已配置', '已配置', '—'],
+      ['Context7', '本地已有', '—', '已配置', '—'],
+      ['context7', '独立网关', '—', '—', '服务诊断'],
+    ])
+    expect(wrapper.find('tbody [role=switch]').exists()).toBe(false)
+    await wrapper.get('tbody button').trigger('click')
+    expect(ui.push).toHaveBeenCalledWith('/mcp/diagnostics?view=upstream&server=42')
+    await click('技能')
+    expect(cells().slice(1)).toEqual([
+      ['context7', '本地已有', '—', '已配置', '—'],
+      ['changes', '本地已有', '已配置', '已配置', '—'],
+    ])
+    expect(wrapper.findAll('tbody [role=switch]')).toHaveLength(2)
+    expect(api.Switch).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it('shows a transient conflict notice and keeps the affected skill accessible', async () => {
+    const initial = fixture()
+    initial.enabled.claude = false
+    initial.resources[0].status.claude = 'off'
+    const { wrapper, click } = await render(initial)
+    const p = fixture()
+    p.resources[0].status.claude = 'conflict'
+    p.resources[0].issues.claude = 'conflict'
+    api.Switch.mockResolvedValue(
+      new Catalog({ plugins: [p], focus: p.id, notices: ['claude/changes · conflict'] }),
+    )
+    await wrapper.get('[role=switch]').trigger('click')
+    await flushPromises()
+    expect(ui.toast).toHaveBeenCalledWith('Claude Code 中已有同名技能 changes，已保留本地配置。', 'error', {
+      tag: '未写入',
+    })
+    expect(wrapper.find('.pg-hint').exists()).toBe(false)
+    expect(wrapper.text()).toContain('需处理')
+    await click('查看技能')
+    expect(wrapper.text()).toContain('同名技能未写入')
+    expect(wrapper.text()).toContain(zh.plugins.retryAction)
+    expect(api.Switch).toHaveBeenCalledTimes(1)
+    expect(api.Switch).toHaveBeenCalledWith('p', '', 'claude', true)
+    wrapper.unmount()
+  })
+  it('distinguishes local edits to a previously written skill from a name collision', async () => {
+    const { wrapper } = await render()
+    const p = fixture()
+    p.enabled.claude = false
+    p.resources[0].written.claude = true
+    p.resources[0].status.claude = 'conflict'
+    api.Switch.mockResolvedValue(
+      new Catalog({ plugins: [p], focus: p.id, notices: ['claude/changes · conflict'] }),
+    )
+    await wrapper.get('[role=switch]').trigger('click')
+    await flushPromises()
+    expect(ui.toast).toHaveBeenCalledWith('Claude Code 中的 changes 存在冲突，已保留本地配置。', 'error', {
+      tag: '未写入',
+    })
+    expect(wrapper.text()).toContain('详情')
+    expect(wrapper.text()).not.toContain('查看技能')
+    wrapper.unmount()
+  })
   it('keeps locale keys symmetric', () =>
     expect(Object.keys(en.plugins).sort()).toEqual(Object.keys(zh.plugins).sort()))
   it('renames with Enter, keeps resource identity and cancels deletion without a write', async () => {

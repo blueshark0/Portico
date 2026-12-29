@@ -21,6 +21,7 @@ import { McpServer, ServerType, fetchMcpServers } from '../../services/mcp'
 import { skills } from '../../services/skills'
 import { openExternal } from '../../utils/openExternal'
 import { getErrorMessage } from '../../utils/errors'
+import { showToast } from '../../utils/toast'
 import BaseModal from '../common/BaseModal.vue'
 import ResourceEditor from './ResourceEditor.vue'
 import './plugins.css'
@@ -61,7 +62,17 @@ const plugin = computed(() => cat.value.plugins.find((p) => p.id === current.val
 const shown = computed(() =>
   cat.value.plugins.filter((p) => filter.value === 'all' || filter.value === p.kind),
 )
-const independent = computed(() => cat.value.existing?.filter((item) => item.kind === screen.value) || [])
+// 仅汇总本地记录的展示，插件资源和网关服务各自保留独立行。
+const independent = computed(() => {
+  const byName = new Map<string, Set<string>>()
+  for (const item of cat.value.existing || []) {
+    if (item.kind !== screen.value) continue
+    const configured = byName.get(item.name) ?? new Set<string>()
+    configured.add(item.client)
+    byName.set(item.name, configured)
+  }
+  return Array.from(byName, ([name, configured]) => ({ name, configured }))
+})
 function authorizeSaved(p: Plugin, r: Resource) {
   void run(async () => {
     await openExternal(await api.AuthorizeSaved(p.id, r.id))
@@ -133,6 +144,25 @@ function explain(note: string) {
   const [item, code] = note.split(' · ')
   return code && te('plugins.' + code) ? item + ' · ' + tr(code) : note
 }
+function skillConflict(r: Resource, c: Client) {
+  return r.kind === 'skill' && r.status[c] === 'conflict' && !r.written?.[c]
+}
+function showSkillLink(p: Plugin) {
+  return (
+    p.resources.every((r) => r.kind === 'skill') &&
+    p.resources.some((r) => clients.some((c) => skillConflict(r, c)))
+  )
+}
+function notifyConflict(note: string, p?: Plugin) {
+  const match = /^(claude|codex)\/(.+) · conflict$/.exec(note)
+  if (!match) return false
+  const c = match[1] as Client
+  const name = match[2]
+  const skill = p?.resources.some((r) => r.name === name && skillConflict(r, c))
+  const key = skill ? 'plugins.localSkillKept' : 'plugins.localConfigKept'
+  showToast(t(key, { client: label[c], name }), 'error', { tag: tr('unwritten') })
+  return true
+}
 async function run(fn: () => Promise<void>) {
   if (busy.value) return
   busy.value = true
@@ -167,7 +197,13 @@ function accept(result: Catalog, focus = false) {
   if (focus) {
     navigate(result.focus ? 'detail' : originView.value, result.focus)
   }
-  notes.value = result.notices || []
+  // 保留导入、更新和卸载的明细。启停和重试时，冲突提示不占据页头。
+  notes.value = []
+  const owner = result.plugins.find((p) => p.id === result.focus)
+  for (const note of result.notices || []) {
+    if (!focus && notifyConflict(note, owner)) continue
+    notes.value.push(note)
+  }
 }
 function refresh() {
   return run(async () => accept(await api.List()))
@@ -404,10 +440,20 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
                   @click="toggle(p, c)"
                 />
                 <button v-else class="pg-link" @click="toggle(p, c)">{{ tr('choose') }}</button>
-                <small v-if="hasIssue(p, c)" class="pg-danger">{{ tr('attention') }}</small>
+                <button
+                  v-if="p.resources.some((r) => skillConflict(r, c))"
+                  class="pg-link pg-danger pg-attention"
+                  @click="tab('skill')"
+                >
+                  {{ tr('attention') }}
+                </button>
+                <small v-else-if="hasIssue(p, c)" class="pg-danger">{{ tr('attention') }}</small>
               </td>
               <td>
-                <button class="pg-link" @click="navigate('detail', p.id)">
+                <button v-if="showSkillLink(p)" class="pg-link" @click="tab('skill')">
+                  {{ tr('viewSkills') }} <ChevronRight :size="13" />
+                </button>
+                <button v-else class="pg-link" @click="navigate('detail', p.id)">
                   {{ tr('detail') }} <ChevronRight :size="13" />
                 </button>
               </td>
@@ -668,7 +714,7 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
     <section
       v-if="['detail', 'mcp', 'skill'].includes(screen)"
       class="cs-card pg-table"
-      :class="{ 'pg-inventory': screen === 'detail' }"
+      :class="screen === 'detail' ? 'pg-inventory' : 'pg-resources'"
     >
       <div v-if="screen === 'detail'" class="pg-between pg-pad">
         <h2 class="cs-section-title">{{ tr('contents') }}</h2>
@@ -704,7 +750,14 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
             <td v-if="screen !== 'detail'">
               <button class="pg-link" @click="navigate('detail', p.id)">{{ p.name }}</button>
             </td>
-            <td v-for="c in clients" :key="c" :class="{ highlight: choice === c }">
+            <td
+              v-for="c in clients"
+              :key="c"
+              :class="{
+                highlight: choice === c,
+                'pg-skill-conflict': screen === 'skill' && skillConflict(r, c),
+              }"
+            >
               <small v-if="selected(p, c) && !p.enabled[c]">{{
                 tr(r.selected[c] ? 'pausedYes' : 'pausedNo')
               }}</small>
@@ -717,8 +770,11 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
                 :aria-label="r.name + ' ' + label[c]"
                 @click="toggle(p, c, r)"
               />
+              <small v-if="screen === 'skill' && skillConflict(r, c)" class="pg-danger">
+                {{ tr('skillConflict') }}
+              </small>
               <small
-                v-if="r.status[c] !== 'off'"
+                v-else-if="r.status[c] !== 'off'"
                 :class="{ 'pg-danger': issues.includes(r.status[c] || '') }"
                 >{{ tr(r.issues?.[c] || r.status[c] || 'off') }}</small
               >
@@ -730,7 +786,7 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
                 {{ tr('alias') }}
               </button>
               <small v-if="r.aliases?.[c]">{{ r.aliases[c] }}</small>
-              <small v-if="r.issues?.[c]"
+              <small v-if="r.issues?.[c] && !(screen === 'skill' && skillConflict(r, c))"
                 >{{ r.aliases?.[c] || r.name }} · {{ tr(r.written?.[c] ? 'previous' : 'unwritten') }}</small
               >
               <button
@@ -750,7 +806,7 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
             </td>
             <td>
               <button v-if="screen !== 'detail'" class="pg-link" @click="navigate('detail', p.id)">
-                {{ tr('viewOwner') }}
+                {{ tr('viewOwner') }} <ChevronRight :size="13" />
               </button>
               <div v-else-if="r.origin !== 'source'" class="pg-row">
                 <button class="pg-link" @click="actOn(p, r, true)">
@@ -763,23 +819,30 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
               <button class="pg-link" v-else @click="showResource(p, r)">{{ tr('view') }}</button>
             </td>
           </tr>
-          <tr v-for="item in independent" :key="item.client + '/' + item.name">
+          <tr v-for="item in independent" :key="'existing-' + item.name">
             <td>{{ item.name }}</td>
-            <td>{{ tr('existing') }}</td>
-            <td v-for="c in clients" :key="c">{{ c === item.client ? tr('existing') : '—' }}</td>
-            <td>—</td>
+            <td>
+              <span class="pg-badge">{{ tr('localResource') }}</span>
+            </td>
+            <td v-for="c in clients" :key="c">
+              <span v-if="item.configured.has(c)">{{ tr('configured') }}</span>
+              <span v-else class="pg-dash">—</span>
+            </td>
+            <td class="pg-dash">—</td>
           </tr>
           <template v-if="screen === 'mcp'">
             <tr v-for="srv in local" :key="'local-' + srv.id">
               <td>{{ srv.name }}</td>
-              <td>{{ tr('existing') }}</td>
-              <td colspan="2">—</td>
+              <td>
+                <span class="pg-badge">{{ tr('independentGateway') }}</span>
+              </td>
+              <td v-for="c in clients" :key="c" class="pg-dash">—</td>
               <td>
                 <button
                   class="pg-link"
                   @click="router.push('/mcp/diagnostics?view=upstream&server=' + srv.id)"
                 >
-                  {{ tr('upstream') }}
+                  {{ tr('upstream') }} <ChevronRight :size="13" />
                 </button>
               </td>
             </tr>

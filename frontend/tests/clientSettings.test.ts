@@ -10,8 +10,29 @@ const m = vi.hoisted(() => ({
   removeMcpInjection: vi.fn(),
 }))
 const api = vi.hoisted(() => ({ List: vi.fn(), Instructions: vi.fn() }))
+const route = vi.hoisted(() => ({ query: {} as Record<string, string> }))
+vi.mock('vue-router', () => ({ useRoute: () => route }))
 vi.mock('../src/services/mcp', () => m)
 vi.mock('../bindings/portico/internal/interfaces/wails/pluginsfacade', () => api)
+it('opens instructions directly from settings without writing either configuration', async () => {
+  vi.clearAllMocks()
+  route.query.view = 'instructions'
+  api.List.mockResolvedValue(new Catalog())
+  const w = mount(ClientSettings, {
+    global: {
+      plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })],
+      stubs: { RouterLink: true },
+    },
+  })
+  await flushPromises()
+  delete route.query.view
+  expect(w.get('textarea').exists()).toBe(true)
+  expect(w.find('[role=switch]').exists()).toBe(false)
+  expect(api.Instructions).not.toHaveBeenCalled()
+  expect(m.injectMcp).not.toHaveBeenCalled()
+  expect(m.removeMcpInjection).not.toHaveBeenCalled()
+  w.unmount()
+})
 it('previews one changed client, keeps drafts on back, and never mixes instructions and injection', async () => {
   api.List.mockResolvedValue(new Catalog())
   const w = mount(ClientSettings, {

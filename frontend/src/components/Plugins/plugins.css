@@ -192,6 +192,52 @@
   width: 10%;
   white-space: nowrap;
 }
+.pg .pg-attention {
+  display: block;
+  margin: 4px auto 0;
+  font-size: 12px;
+  color: var(--cs-danger);
+}
+.pg-resources table {
+  table-layout: fixed;
+  min-width: 730px;
+}
+.pg-resources th:first-child {
+  width: 29%;
+}
+.pg-resources :is(th, td):last-child {
+  width: 16%;
+}
+.pg-resources .pg-badge {
+  min-width: 78px;
+  padding-block: 3px;
+  margin: 0;
+}
+.pg-resources .pg-dash {
+  color: var(--cs-text-secondary);
+  opacity: 0.65;
+}
+.pg-resources td.pg-skill-conflict {
+  padding-block: 6px;
+}
+.pg-skill-conflict .pg-switch {
+  display: block;
+  margin: 0 auto 4px;
+}
+.pg-skill-conflict small {
+  display: inline;
+}
+.pg-skill-conflict .pg-link {
+  margin-left: 6px;
+  font-size: 12px;
+}
+.pg-resources td:last-child .pg-link {
+  max-width: 100%;
+  white-space: normal;
+}
+.pg-resources td:last-child svg {
+  flex-shrink: 0;
+}
 .pg .pg-ident {
   gap: 18px;
   font-size: 16px;

@@ -68,8 +68,11 @@ onMounted(() => {
     <div class="cs-page-head">
       <div>
         <h1 class="cs-page-title">{{ t('settingsPage.title') }}</h1>
-        <RouterLink class="cs-btn" to="/settings/clients">{{ t('plugins.clientSettings') }}</RouterLink>
         <p class="cs-page-sub">{{ t('settingsPage.subtitle') }}</p>
+      </div>
+      <div class="cs-page-actions">
+        <RouterLink class="cs-btn" to="/settings/clients?view=instructions">{{ t('plugins.instructions') }}</RouterLink>
+        <RouterLink class="cs-btn" to="/settings/clients">{{ t('plugins.clientSettings') }}</RouterLink>
       </div>
     </div>
 
@@ -123,6 +126,23 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.cs-page-head {
+  flex-wrap: wrap;
+}
+
+.cs-page-actions {
+  gap: 12px;
+  padding-top: 0;
+  flex-wrap: wrap;
+  flex-shrink: 1;
+}
+
+.cs-page-actions .cs-btn {
+  height: 40px;
+  padding-inline: 27px;
+  font-size: 14px;
+}
+
 .settings-wrap {
   display: flex;
   flex-direction: column;
