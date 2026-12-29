@@ -69,7 +69,7 @@ const plugin = computed(() => cat.value.plugins.find((p) => p.id === current.val
 const shown = computed(() =>
   cat.value.plugins.filter((p) => filter.value === 'all' || filter.value === p.kind),
 )
-// 仅汇总本地记录的展示，插件资源和网关服务各自保留独立行。
+// 同名的插件资源和网关服务各有操作入口，不能并入本地记录。
 const independent = computed(() => {
   const byName = new Map<string, Set<string>>()
   for (const item of cat.value.existing || []) {
@@ -204,7 +204,7 @@ function accept(result: Catalog, focus = false) {
   if (focus) {
     navigate(result.focus ? 'detail' : originView.value, result.focus)
   }
-  // 保留导入、更新和卸载的明细。启停和重试时，冲突提示不占据页头。
+  // 页面跳转后仍需在页头保留冲突明细。
   notes.value = []
   const owner = result.plugins.find((p) => p.id === result.focus)
   for (const note of result.notices || []) {

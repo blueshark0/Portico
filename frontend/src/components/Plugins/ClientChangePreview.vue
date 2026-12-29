@@ -32,7 +32,6 @@ const summary = computed(() =>
       ],
 )
 
-// 两端原文相同才合并展示，差异区保留前后各一行上下文。
 const diffs = computed(() => {
   if (!props.instructions || !props.changed.length) return []
   const before = (c: Client) => props.sections?.[c] ?? ''

@@ -35,7 +35,7 @@ func parseDoc(raw string) (Document, error) {
 		return Document{}, errors.New("invalid_skill · SKILL.md:1")
 	}
 	if e := yaml.Unmarshal([]byte(head), &doc); e != nil {
-		// YAML 错误通常包含整段输入，界面只接收行列。
+		// YAML 解析错误可能包含原文，只向界面返回错误位置。
 		if pos := regexp.MustCompile(`\[(\d+):(\d+)\]`).FindStringSubmatch(e.Error()); pos != nil {
 			line, _ := strconv.Atoi(pos[1])
 			return Document{}, fmt.Errorf("invalid_skill · SKILL.md:%d:%s", line+1, pos[2])
@@ -53,7 +53,7 @@ func parseDoc(raw string) (Document, error) {
 	return doc, nil
 }
 
-// 只在表单字段真正变化时改动对应片段，未知 YAML 和正文原样保留。
+// Convert 局部更新 YAML，避免重新序列化时丢失表单未识别的字段。
 func Convert(v Document, fromRaw bool) (Document, error) {
 	if fromRaw {
 		return parseDoc(v.Raw)
@@ -291,7 +291,6 @@ func (s *Service) Rename(id, name string) (Catalog, error) {
 	return s.view(st, id, nil), nil
 }
 
-// Inspect 仅供来源内容查看，不返回 MCP 参数、请求头和环境变量。
 func (s *Service) Inspect(id, rid string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -25,7 +25,7 @@ type emptyRepo struct{ gateway.Repository }
 
 func (emptyRepo) List(context.Context) ([]m.McpServer, error) { return nil, nil }
 
-// 显式选择本机 CLI。进程只接收测试环境变量，模型和 MCP 服务均为回环测试替身。
+// CLI 使用临时主目录，本地测试服务器模拟 MCP 上游和 Claude 模型响应。
 func TestLocalCLIs(t *testing.T) {
 	if os.Getenv("PORTICO_TEST_CLI") == "" {
 		t.Skip("opt in with PORTICO_TEST_CLI")
@@ -218,7 +218,6 @@ func codexProbe(t *testing.T, cmd *exec.Cmd, enabled bool) {
 	t.Log("skill listed")
 }
 
-// 固定的本地流式响应只请求测试工具，不使用真实模型或账号。
 func claudeReply(w http.ResponseWriter, r *http.Request, skillSeen *atomic.Bool) {
 	data, _ := io.ReadAll(r.Body)
 	if strings.Contains(string(data), "sample-skill") {

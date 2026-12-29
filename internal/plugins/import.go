@@ -56,7 +56,7 @@ func (pub *publication) put(kind, name, title string, v payload) error {
 	return nil
 }
 
-// 预览不携带参数、用户信息、路径查询参数或请求头。
+// 命令参数、请求头和 URL 中的用户信息、路径或查询参数都可能包含凭据。
 func endpointHint(data payload) string {
 	v := data.Server
 	if v == nil {

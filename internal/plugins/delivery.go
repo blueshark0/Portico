@@ -53,7 +53,7 @@ func (s *Service) bind(st *library) {
 		return
 	}
 	entries := map[string]m.McpServer{}
-	// 确认客户端文件仍然属于此项。即使用户修改过文件，关闭也要立即吊销旧绑定。
+	// 即使用户改过客户端配置，停用时也必须撤销旧绑定。
 	for _, p := range st.Plugins {
 		for _, r := range p.Resources {
 			if r.Kind != "mcp" {
@@ -114,7 +114,7 @@ func (s *Service) List() (Catalog, error) {
 	return s.view(st, "", nil), nil
 }
 
-// 每次只提交一个端的一项资源。目标文件成功后保存回执，失败时还原旧回执。
+// 按客户端和资源分别保存回执，便于单独重试失败项。
 func (s *Service) deliver(st *library, r Resource, c string, want bool) error {
 	k := key(r.ID, c)
 	prev, ok := st.Written[k]
@@ -308,7 +308,7 @@ func (s *Service) Instructions(v d.Instructions) error {
 	if !v.Clients.Any() {
 		return errors.New("invalid_target")
 	}
-	// 每端有各自的受管段落。未选中的端不参加替换、删除或回退。
+	// 未选中的客户端保留原有的受管段落，也不参与回滚。
 	var write func(int) error
 	write = func(i int) error {
 		if i == len(clients) {
@@ -329,7 +329,7 @@ func (s *Service) Instructions(v d.Instructions) error {
 	return write(0)
 }
 
-// 独立网关继续使用 portico 条目，不把旧的、无法证实归属的条目视为自己创建的。
+// 独立网关不能接管缺少匹配回执的同名条目。
 func (s *Service) IndependentGateway(client string, enable bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -36,7 +36,6 @@ function expectNoWrites() {
 }
 
 async function render(path: string) {
-  // 复用实际路由与编辑页，隔离写入后跳转到的工作台和插件列表。
   const router = createRouter({
     history: createMemoryHistory(),
     routes: appRouter.options.routes.map((route) =>

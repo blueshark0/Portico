@@ -21,7 +21,7 @@ func fingerprints(b d.Bundle) map[string]string {
 	return result
 }
 
-// 源端删除不代表允许清理本地。没有历史摘要的同名项也按外部文件保留。
+// 上游删除文件或同名文件缺少历史摘要时，保留本地副本。
 func mergeFiles(local, incoming d.Bundle, base map[string]string) (d.Bundle, []string) {
 	out := maps.Clone(local)
 	var skipped []string
@@ -54,7 +54,7 @@ func (s *Service) snapshot(p Plugin) string {
 	return hash(states)
 }
 
-// 预览和确认共用比较规则。只带回路径，不向 UI 返回源文件或凭据。
+// 预览与确认共用合并规则，差异列表只展示路径和变更标记。
 func (s *Service) compareSkill(st *library, p *Plugin, r *Resource, in payload) payload {
 	old := st.Data[r.ID]
 	base := old.Files
@@ -114,8 +114,6 @@ func (s *Service) compareSkill(st *library, p *Plugin, r *Resource, in payload) 
 	return in
 }
 
-// 仅在已确认的更新中对有本地修改的副本逐文件合并。回执仍记录期望内容，
-// 不能将用户修改冒认为 Portico 写入，否则卸载会误删用户文件。
 func (s *Service) partial(st *library, r Resource, c string, rec receipt, expected string) error {
 	store := skills.Store{Home: s.home}
 	local, e := store.InstalledBundle(rec.Key)
@@ -140,6 +138,7 @@ func (s *Service) partial(st *library, r Resource, c string, rec receipt, expect
 				rec.Files[path] = hash(file)
 			}
 		}
+		// 合并后仍记录期望版本的摘要，避免卸载时误删用户改过的文件。
 		rec.Digest = next.Digest()
 		k := key(r.ID, c)
 		previous := st.Written[k]

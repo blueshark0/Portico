@@ -279,7 +279,7 @@ func TestPinnedPublications(t *testing.T) {
 func TestPartialDeliveryAndRetry(t *testing.T) {
 	home := t.TempDir()
 	s := New(home, endpoint, nil)
-	// 非目录模拟一端无法访问，测试即使以 root 运行也不依赖文件模式。
+	// 用普通文件占用目录路径，确保以 root 运行时也能复现失败。
 	blocked := filepath.Join(home, ".codex")
 	put(t, blocked, "external")
 	cat, err := s.Save("", "", skill("only"))
@@ -372,7 +372,6 @@ func TestMixedSelectionAndIgnoredLegacyFields(t *testing.T) {
 		_, err = s.Switch(id, r.ID, client, false)
 		check(t, err)
 	}
-	// 未知旧字段只作为回归输入。重启后开关不能隐式拉起服务。
 	raw := readFile(t, s.path())
 	put(t, s.path(), strings.Replace(raw, `"name":"report"`, `"name":"report","requires":["tapd","bitbucket"]`, 1))
 	s = New(home, endpoint, nil)

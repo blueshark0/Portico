@@ -17,7 +17,7 @@ import (
 
 var ErrEntryConflict = errors.New("conflict")
 
-// PluginEntry 的名称已经通过 McpServer.Validate。目标只包含该服务的网关绑定。
+// PluginEntry 的自定义服务名由调用方校验，独立网关无需插件绑定。
 type PluginEntry struct {
 	Home, Client, Name, Endpoint, Binding string
 }
@@ -126,7 +126,7 @@ func (e PluginEntry) edit(data []byte, enable bool) ([]byte, error) {
 	return data, nil
 }
 
-// 比对单条回执，提交前复核整个文件，避免覆盖同一时间其他工具的写入。
+// Commit 写入前复核整个文件，因为单条回执无法发现其他配置项的变动。
 func (e PluginEntry) Commit(owned string, enable bool, save func(string) error) error {
 	path, before, err := e.read()
 	if err != nil {

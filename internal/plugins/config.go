@@ -56,7 +56,7 @@ func (pub *publication) config(in Import) ([]Draft, error) {
 	if json.Unmarshal(raw, &cfg) != nil {
 		return nil, errors.New("invalid_config · name/version/mcpServers/skills")
 	}
-	// 保留旧入口粘贴纯 mcpServers 片段时的默认命名。
+	// 兼容旧版粘贴导入，省略名称时沿用表单名称或资源标题。
 	if cfg.Name != nil {
 		pub.Name = strings.TrimSpace(*cfg.Name)
 	}

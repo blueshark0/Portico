@@ -182,8 +182,7 @@ func (p *Plugin) selectItem(r *Resource, c string, on bool) {
 }
 func key(id, c string) string { return id + "/" + c }
 
-// 只在新目录不存在时迁移。旧库留作恢复依据，临时文件不会参与下次启动。
-// 兼容 v1。仅补齐内存中的新增字段，直到用户提交才写回。
+// 只在内存中补齐旧版插件库的缺失字段，避免读取时改写文件。
 func (st *library) defaults() {
 	if st.Failures == nil {
 		st.Failures = map[string]string{}
@@ -210,6 +209,7 @@ func (s *Service) load() (*library, error) {
 	if !os.IsNotExist(err) {
 		return nil, err
 	}
+	// 仅在插件库文件缺失时迁移，忽略临时文件并保留旧技能库以便恢复。
 	old, err := (skills.Store{Home: s.home}).Load()
 	if err != nil {
 		return nil, err

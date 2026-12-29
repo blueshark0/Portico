@@ -138,7 +138,7 @@ async function commit() {
   }
 }
 onMounted(async () => {
-  // 草稿只存在于当前编辑页，刷新预览链接不能拿上一次的配置当作待确认内容。
+  // 刷新后草稿已丢失，不能用已保存的配置代替。
   if (reviewing.value)
     await router.replace({ path: route.path, query: { ...route.query, review: undefined } })
   await load()

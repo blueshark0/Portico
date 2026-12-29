@@ -14,7 +14,7 @@ import (
 	d "portico/internal/skills/domain"
 )
 
-// Publication 只包含清单指定的资源，不访问其中的远程 marketplace 条目。
+// Publication 汇集清单和默认路径中的资源，不拉取远程 marketplace 条目。
 type Publication struct {
 	Input                              d.Input
 	Name, Version, Revision, Publisher string
@@ -219,7 +219,7 @@ func pathsOf(raw json.RawMessage, out *[]string) error {
 	return json.Unmarshal(raw, out)
 }
 
-// ReadDeclaredSkill 仅读取配置声明的单个目录，不递归发现旁边的插件。
+// ReadDeclaredSkill 将声明的目录视为单个技能，子目录只作为附件读取。
 func ReadDeclaredSkill(root, rel string) (string, d.Bundle, error) {
 	dir, err := safePath(root, rel)
 	if err != nil || rel == "" {

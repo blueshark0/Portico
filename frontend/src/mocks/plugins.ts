@@ -1,4 +1,3 @@
-// 仅供 Vite 单独预览。示例数据留在内存中，不读取仓库或客户端文件。
 import {
   Catalog,
   Clients,

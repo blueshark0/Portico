@@ -15,7 +15,7 @@ func (r Resource) target(c string) string {
 	return r.Name
 }
 
-// 已写入且仍有所有权的连接不能直接改键，避免孤立条目。
+// 回执仍匹配时直接改名会在客户端留下旧条目。
 func (s *Service) setAlias(st *library, r *Resource, c, name string) error {
 	if r == nil || r.Kind != "mcp" || c != "claude" && c != "codex" {
 		return errors.New("invalid_target")

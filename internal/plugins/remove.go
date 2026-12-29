@@ -9,7 +9,7 @@ import (
 	proxy "portico/internal/platformproxy/infrastructure"
 )
 
-// 空资源 ID 表示卸载。先校验个人扩展的去向，再逐项撤回；失败项保留供重试。
+// Remove 在资源 ID 为空时卸载插件并迁出个人扩展。撤回时跳过冲突项，其他失败可重试。
 func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
