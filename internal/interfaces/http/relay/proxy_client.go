@@ -49,8 +49,9 @@ func (s *Server) upstreamClientFor(opts upstreamClientOptions) (*http.Client, er
 	return client, nil
 }
 
-// resetUpstreamClients 在代理配置变更后丢弃缓存的 client，关闭其空闲连接。
-func (s *Server) resetUpstreamClients() {
+// ResetUpstreamConnections 在切换网络或更改代理后丢弃所有上游连接池。
+// 只关闭空闲连接，正在进行的请求继续使用原连接。
+func (s *Server) ResetUpstreamConnections() {
 	s.upstreamMu.Lock()
 	clients := s.upstreamClients
 	s.upstreamClients = nil

@@ -160,6 +160,7 @@ const handlers: Record<number, (...args: any[]) => any> = {
 
   // routingfacade
   3055782468: () => clone(mockPreferences),
+  2279184234: () => null, // ResetUpstreamConnections
   2684023907: (preferences: any) => {
     Object.assign(mockPreferences, preferences)
     return clone(mockPreferences)

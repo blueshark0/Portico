@@ -155,7 +155,7 @@ func Initialize(appVersion string) (*Container, error) {
 		logFile:            logFile,
 		relayServer:        relayServer,
 		cleanupRunner:      sessionapp.NewCleanupRunner(sessionService, defaultSessionCleanupInterval),
-		routingFacade:      facades.NewRoutingFacade(routingService),
+		routingFacade:      facades.NewRoutingFacade(routingService, relayServer.ResetUpstreamConnections),
 		accountUsageFacade: facades.NewAccountUsageFacade(accountUsageService),
 		syncFacade:         facades.NewConfigSyncFacade(configSyncService),
 		sessionFacade:      facades.NewSessionFacade(sessionService, obsQueries, sessionMetadata, routingService),

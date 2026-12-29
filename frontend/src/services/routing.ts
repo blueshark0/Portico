@@ -3,6 +3,7 @@ import {
   DeleteModelMappingScheme,
   GetAppPreferences,
   GetProfile,
+  ResetUpstreamConnections,
   SaveAppPreferences,
   SaveModelMappingScheme,
   SaveProfile,
@@ -77,4 +78,8 @@ export const fetchAppPreferences = async (): Promise<AppPreferences> => {
 
 export const saveAppPreferences = async (preferences: AppPreferences): Promise<AppPreferences> => {
   return SaveAppPreferences(preferences)
+}
+
+export const resetUpstreamConnections = async (): Promise<void> => {
+  return ResetUpstreamConnections()
 }

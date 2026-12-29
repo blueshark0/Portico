@@ -8,7 +8,9 @@ import ThemeSetting from '../Setting/ThemeSetting.vue'
 import WebDavSyncSection from './WebDavSyncSection.vue'
 import ModelPricingSection from './ModelPricingSection.vue'
 import { useAppSettingsStore } from '../../composables/useAppSettingsStore'
+import { resetUpstreamConnections } from '../../services/routing'
 import { runWithToast } from '../../utils/runWithToast'
+import { showToast } from '../../utils/toast'
 
 const { t } = useI18n()
 const {
@@ -22,6 +24,7 @@ const {
 
 const proxyInput = ref('')
 const proxyError = ref('')
+const resettingConnections = ref(false)
 
 watch(proxyUrlValue, (val) => {
   proxyInput.value = val
@@ -54,6 +57,16 @@ const onProxySave = async () => {
   await runWithToast(() => updateSettings({ proxy_url: raw }), {
     fallback: t('components.general.messages.saveFailed'),
   })
+}
+
+const onResetConnections = async () => {
+  if (resettingConnections.value) return
+  resettingConnections.value = true
+  await runWithToast(async () => {
+    await resetUpstreamConnections()
+    showToast(t('settingsPage.connectionsReset'))
+  }, { fallback: t('settingsPage.resetConnectionsFailed') })
+  resettingConnections.value = false
 }
 
 onMounted(() => {
@@ -112,6 +125,17 @@ onMounted(() => {
             </button>
           </div>
           <p v-if="proxyError" class="cs-field-error">{{ proxyError }}</p>
+          <ListItem :label="t('settingsPage.upstreamConnections')" :sub-label="t('settingsPage.resetConnectionsHint')">
+            <button
+              type="button"
+              class="cs-btn"
+              :disabled="resettingConnections"
+              :aria-busy="resettingConnections"
+              @click="onResetConnections"
+            >
+              {{ t('settingsPage.resetConnections') }}
+            </button>
+          </ListItem>
         </div>
       </section>
 

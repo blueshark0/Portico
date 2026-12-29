@@ -1629,6 +1629,11 @@
     "theme": "Theme",
     "proxy": "HTTP proxy",
     "proxyHint": "All provider requests go through this proxy by default (providers can override).",
+    "upstreamConnections": "Upstream connections",
+    "resetConnectionsHint": "If a request stalls after switching networks, reset connections, then cancel and retry the request in the same session.",
+    "resetConnections": "Reset connections",
+    "connectionsReset": "Upstream connections reset. New requests will use fresh connections.",
+    "resetConnectionsFailed": "Failed to reset upstream connections",
     "sync": {
       "encrypted": "Locally encrypted",
       "viewVersions": "View cloud versions",

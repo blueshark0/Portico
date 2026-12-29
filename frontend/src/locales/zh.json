@@ -1629,6 +1629,11 @@
     "theme": "主题模式",
     "proxy": "HTTP 代理",
     "proxyHint": "所有供应商请求默认经由此代理（供应商可单独覆盖）。",
+    "upstreamConnections": "上游连接",
+    "resetConnectionsHint": "切换网络后若请求卡住，请先重置，再回原会话中断并重试。",
+    "resetConnections": "重置连接",
+    "connectionsReset": "已重置上游连接，后续请求将使用新连接。",
+    "resetConnectionsFailed": "重置上游连接失败",
     "sync": {
       "encrypted": "本地加密",
       "viewVersions": "查看云端版本",

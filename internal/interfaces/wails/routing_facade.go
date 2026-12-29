@@ -9,11 +9,12 @@ import (
 )
 
 type RoutingFacade struct {
-	service *routingapp.Service
+	service                  *routingapp.Service
+	resetUpstreamConnections func()
 }
 
-func NewRoutingFacade(service *routingapp.Service) *RoutingFacade {
-	return &RoutingFacade{service: service}
+func NewRoutingFacade(service *routingapp.Service, resetUpstreamConnections func()) *RoutingFacade {
+	return &RoutingFacade{service: service, resetUpstreamConnections: resetUpstreamConnections}
 }
 
 func (f *RoutingFacade) GetProfile(platform string) (routingdomain.RouteProfile, error) {
@@ -60,4 +61,8 @@ func (f *RoutingFacade) GetAppPreferences() (routingdomain.AppPreferences, error
 
 func (f *RoutingFacade) SaveAppPreferences(preferences routingdomain.AppPreferences) (routingdomain.AppPreferences, error) {
 	return f.service.SaveAppPreferences(context.Background(), preferences)
+}
+
+func (f *RoutingFacade) ResetUpstreamConnections() {
+	f.resetUpstreamConnections()
 }

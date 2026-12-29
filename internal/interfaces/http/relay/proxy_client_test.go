@@ -1,8 +1,12 @@
 package relay
 
 import (
+	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestUpstreamClientKeepsTLSVerificationByDefault(t *testing.T) {
@@ -57,6 +61,94 @@ func TestUpstreamClientIsReusedForSameOptions(t *testing.T) {
 	}
 	if other == first {
 		t.Fatal("expected a distinct client for different proxy options")
+	}
+}
+
+func TestResetUpstreamConnectionsReplacesAllPools(t *testing.T) {
+	server := &Server{}
+	clientFor := func(opts upstreamClientOptions) *http.Client {
+		t.Helper()
+		client, err := server.upstreamClientFor(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client
+	}
+	direct := upstreamClientOptions{}
+	proxied := upstreamClientOptions{proxyURL: "socks5://127.0.0.1:7890"}
+	before := map[upstreamClientOptions]*http.Client{
+		direct:  clientFor(direct),
+		proxied: clientFor(proxied),
+	}
+
+	server.ResetUpstreamConnections()
+
+	for opts, old := range before {
+		fresh := clientFor(opts)
+		if fresh.Transport == old.Transport {
+			t.Fatalf("still using the old connection pool for %+v", opts)
+		}
+		if clientFor(opts) != fresh {
+			t.Fatalf("replacement client not reused for %+v", opts)
+		}
+	}
+}
+
+func TestResetUpstreamConnectionsPreservesActiveHTTP2Stream(t *testing.T) {
+	resume := make(chan struct{})
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Client-Addr", r.RemoteAddr)
+		if r.URL.Path == "/stream" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			select {
+			case <-resume:
+				_, _ = io.WriteString(w, "data: done\n\n")
+			case <-r.Context().Done():
+			}
+		}
+	}))
+	upstream.EnableHTTP2 = true
+	upstream.StartTLS()
+	defer upstream.Close()
+
+	server := &Server{}
+	defer server.ResetUpstreamConnections()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	get := func(path string) *http.Response {
+		t.Helper()
+		client, err := server.upstreamClientFor(upstreamClientOptions{insecureSkipVerify: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, upstream.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	stream := get("/stream")
+	defer stream.Body.Close()
+	server.ResetUpstreamConnections()
+	next := get("/next")
+	defer next.Body.Close()
+	if stream.ProtoMajor != 2 || next.ProtoMajor != 2 {
+		t.Fatal("expected HTTP/2 for both requests")
+	}
+	if stream.Header.Get("X-Client-Addr") == next.Header.Get("X-Client-Addr") {
+		t.Fatal("new request multiplexed on the old connection")
+	}
+
+	close(resume)
+	body, err := io.ReadAll(stream.Body)
+	if err != nil || string(body) != "data: done\n\n" {
+		t.Fatalf("active stream interrupted: body=%q err=%v", body, err)
 	}
 }
 
