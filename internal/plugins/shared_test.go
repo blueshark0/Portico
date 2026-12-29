@@ -251,13 +251,13 @@ func TestInitialAndAppend(t *testing.T) {
 	}
 }
 
-// 在测试进程内把固定的虚构仓库 URL 映射到临时 Git 仓库，走完整 clone 和 ref 校验。
-func TestMovingGitReferenceAndSwitches(t *testing.T) {
+// 在测试进程内把仓库 URL 映射到临时 Git 仓库，走完整 clone 和 ref 校验。
+func localGitSource(t *testing.T, remote string) (string, func(...string)) {
 	root := t.TempDir()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_COUNT", "1")
 	t.Setenv("GIT_CONFIG_KEY_0", "url.file://"+filepath.ToSlash(root)+".insteadOf")
-	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/example/changes.git")
+	t.Setenv("GIT_CONFIG_VALUE_0", remote)
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 	git := func(args ...string) {
 		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.email=test@example.org", "-c", "user.name=test", "-c", "core.hooksPath=" + os.DevNull}, args...)...)
@@ -266,6 +266,11 @@ func TestMovingGitReferenceAndSwitches(t *testing.T) {
 		}
 	}
 	git("init", "-b", "main")
+	return root, git
+}
+
+func TestMovingGitReferenceAndSwitches(t *testing.T) {
+	root, git := localGitSource(t, "https://github.com/example/changes.git")
 	update := func(version string) {
 		put(t, filepath.Join(root, "skills", "notes", "SKILL.md"), skill("notes").Source+version)
 		put(t, filepath.Join(root, ".mcp.json"), `{"mcpServers":{"docs":{"url":"https://example.org/`+version+`"}}}`)

@@ -2,9 +2,9 @@
 import { ref, computed, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, Document, Draft, clients, label, type Plugin } from '../../services/plugins'
-import { McpServer, ServerType, testMcpConnection } from '../../services/mcp'
+import { AuthType, McpServer, ServerType, testMcpConnection } from '../../services/mcp'
 import { formToRecord, recordToForm } from '../Mcp/useMcpServers'
-import { openExternal } from '../../utils/openExternal'
+import { useDraftAuthorization } from './useDraftAuthorization'
 import { getErrorMessage } from '../../utils/errors'
 
 const props = defineProps<{ draft: Draft; parent?: Plugin; manual: boolean; busy: boolean }>()
@@ -19,6 +19,8 @@ const v = ref(
 )
 const isMcp = !!v.value.server
 const form = ref(recordToForm(v.value.server || new McpServer({ type: ServerType.ServerTypeHTTP })))
+const autoAuth = v.value.server?.authType === AuthType.AuthTypeAuto
+if (autoAuth && v.value.authorized) form.value.oauth = true
 const args = ref(JSON.stringify(v.value.server?.args || []))
 const doc = ref(new Document({ raw: v.value.source }))
 const raw = ref(!!v.value.source)
@@ -35,10 +37,8 @@ const preview = ref(false),
 const code = (key: string) => t('plugins.' + key)
 const advanced = ref(false)
 const backup = ref({ ...form.value })
-const pending = ref('')
+const { pending, start, cancel: cancelGrant } = useDraftAuthorization()
 const grant = ref('')
-let timer: ReturnType<typeof setTimeout>
-let disposed = false
 let submitted = false
 const savedGrant = computed(
   () =>
@@ -48,48 +48,22 @@ const savedGrant = computed(
     form.value.oauthClientSecret.trim() === (props.draft.server?.oauthClientSecret || '') &&
     form.value.oauthClientName.trim() === (props.draft.server?.oauthClientName || ''),
 )
-function cancelGrant() {
-  clearTimeout(timer)
-  if (pending.value) void api.CancelAuthorization(pending.value)
-  pending.value = ''
-}
 onUnmounted(() => {
-  disposed = true
-  cancelGrant()
   if (grant.value && !(props.manual && submitted)) void api.CancelAuthorization(grant.value)
 })
-async function authorize() {
+function authorize() {
   error.value = ''
-  testing.value = true
-  try {
-    const auth = await api.Authorize(build())
-    if (disposed || !advanced.value) {
-      await api.CancelAuthorization(auth.ref)
-      return
-    }
-    pending.value = auth.ref
-    await openExternal(auth.url)
-    const poll = async () => {
-      if (pending.value !== auth.ref) return
-      const state = await api.AuthorizationState(auth.ref).catch(() => 'failed')
-      if (pending.value !== auth.ref) return
-      if (state === 'pending') {
-        timer = setTimeout(poll, 1000)
-        return
-      }
-      pending.value = ''
-      if (state === 'authorized') {
-        if (grant.value && grant.value !== v.value.authRef) void api.CancelAuthorization(grant.value)
-        grant.value = auth.ref
-      } else error.value = code('authFailed')
-    }
-    await poll()
-  } catch {
-    cancelGrant()
-    error.value = code('authFailed')
-  } finally {
-    testing.value = false
-  }
+  void start(
+    'editor',
+    () => api.Authorize(build()),
+    (ref) => {
+      if (grant.value && grant.value !== v.value.authRef) void api.CancelAuthorization(grant.value)
+      grant.value = ref
+    },
+    () => {
+      error.value = code('authFailed')
+    },
+  )
 }
 function openOptions() {
   backup.value = { ...form.value }
@@ -126,6 +100,12 @@ function build() {
     seen.add(k)
   }
   const srv = formToRecord(form.value, 0)
+  if (
+    autoAuth && !v.value.authorized && !form.value.oauth && srv.type === ServerType.ServerTypeHTTP &&
+    srv.url === props.draft.server?.url && !seen.has('authorization')
+  ) {
+    srv.authType = AuthType.AuthTypeAuto
+  }
   if (srv.type === ServerType.ServerTypeStdio) {
     const list = JSON.parse(args.value)
     if (!Array.isArray(list) || list.some((k) => typeof k !== 'string')) throw new Error('invalid_server')

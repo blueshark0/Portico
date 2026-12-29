@@ -235,12 +235,15 @@ func (draftTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	w.Header().Set("Content-Type", "application/json")
 	switch req.URL.Path {
 	case "/mcp":
-		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="https://auth.test/.well-known/oauth-protected-resource"`)
+		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="https://`+req.URL.Host+`/.well-known/oauth-protected-resource"`)
 		w.WriteHeader(http.StatusUnauthorized)
 	case "/.well-known/oauth-protected-resource":
-		_, _ = io.WriteString(w, `{"resource":"https://auth.test/mcp","authorization_servers":["https://auth.test"]}`)
+		_, _ = io.WriteString(w, `{"resource":"https://`+req.URL.Host+`/mcp","authorization_servers":["https://auth.test"]}`)
 	case "/.well-known/oauth-authorization-server":
-		_, _ = io.WriteString(w, `{"issuer":"https://auth.test","authorization_endpoint":"https://auth.test/authorize","token_endpoint":"https://auth.test/token","response_types_supported":["code"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"]}`)
+		_, _ = io.WriteString(w, `{"issuer":"https://auth.test","authorization_endpoint":"https://auth.test/authorize","registration_endpoint":"https://auth.test/register","token_endpoint":"https://auth.test/token","response_types_supported":["code"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"]}`)
+	case "/register":
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"client_id":"registered","token_endpoint_auth_method":"none"}`)
 	case "/token":
 		_, _ = io.WriteString(w, `{"access_token":"new","token_type":"Bearer"}`)
 	default:

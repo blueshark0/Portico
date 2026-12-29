@@ -44,8 +44,14 @@ func (f *PluginsFacade) Probe(ctx context.Context, id int64) (m.TestResult, erro
 func (f *PluginsFacade) Authorize(ctx context.Context, srv m.McpServer) (gateway.Authorization, error) {
 	return f.service.OAuth.BeginDraft(ctx, srv)
 }
+func (f *PluginsFacade) DetectPreviewOAuth(ctx context.Context, token, rid string) (bool, error) {
+	return f.service.DetectPreviewOAuth(ctx, token, rid)
+}
+func (f *PluginsFacade) AuthorizePreview(ctx context.Context, token, rid string) (gateway.Authorization, error) {
+	return f.service.AuthorizePreview(ctx, token, rid)
+}
 func (f *PluginsFacade) AuthorizationState(ref string) string { return f.service.OAuth.DraftState(ref) }
-func (f *PluginsFacade) CancelAuthorization(ref string)       { f.service.OAuth.CancelDraft(ref) }
+func (f *PluginsFacade) CancelAuthorization(ref string)       { f.service.CancelAuthorization(ref) }
 func (f *PluginsFacade) CheckDraft(id string, v p.Draft) (map[string]string, error) {
 	return f.service.CheckDraft(id, v)
 }

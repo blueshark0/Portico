@@ -24,6 +24,7 @@ const (
 type AuthType string
 
 const (
+	AuthTypeAuto  AuthType = "auto"  // 导入的 HTTP 服务：无凭据时先匿名连接，根据质询识别 OAuth
 	AuthTypeNone  AuthType = ""      // 无认证或仅静态请求头
 	AuthTypeOAuth AuthType = "oauth" // MCP 授权规范：OAuth 2.1 授权码 + PKCE
 )
@@ -140,9 +141,18 @@ func (s *McpServer) validateAuth(endpoint *url.URL) error {
 	switch s.AuthType {
 	case AuthTypeNone:
 		return nil
+	case AuthTypeAuto:
+		if endpoint.User != nil {
+			return fmt.Errorf("自动认证不能包含 URL 凭据")
+		}
+		for key := range s.Headers {
+			if strings.EqualFold(key, "Authorization") {
+				return fmt.Errorf("自动认证不能包含静态 Authorization")
+			}
+		}
 	case AuthTypeOAuth:
 	default:
-		return fmt.Errorf("未知认证方式：%q（支持留空 / oauth）", s.AuthType)
+		return fmt.Errorf("未知认证方式：%q（支持留空 / auto / oauth）", s.AuthType)
 	}
 	// 令牌只能走加密通道；回环地址例外，便于连接本机的开发服务。
 	if endpoint.Scheme != "https" && !isLoopbackHost(endpoint.Hostname()) {
@@ -176,7 +186,11 @@ func (s *McpServer) EffectiveOAuthClientName() string {
 // OAuthIdentityEquals 两份配置是否共用同一套 OAuth 凭证：端点或客户端身份
 // 任一变化，已保存的客户端注册与令牌都不再适用。
 func (s *McpServer) OAuthIdentityEquals(other McpServer) bool {
-	return s.AuthType == other.AuthType &&
+	// 自动检测和显式 OAuth 使用相同的身份。两者切换不应丢弃同一端点的令牌。
+	compatible := s.AuthType == other.AuthType ||
+		s.AuthType == AuthTypeAuto && other.AuthType == AuthTypeOAuth ||
+		s.AuthType == AuthTypeOAuth && other.AuthType == AuthTypeAuto
+	return compatible &&
 		s.URL == other.URL &&
 		s.OAuthClientName == other.OAuthClientName &&
 		s.OAuthClientID == other.OAuthClientID &&

@@ -42,12 +42,11 @@ func defaultConnector(appVersion string, onToolsChanged func(serverID int64), oa
 				Endpoint:   cfg.URL,
 				HTTPClient: &http.Client{Transport: newStaticHeaderRoundTripper(nil, cfg.URL, cfg.Headers)},
 			}
-			if cfg.AuthType == domain.AuthTypeOAuth {
+			if cfg.AuthType == domain.AuthTypeOAuth || cfg.AuthType == domain.AuthTypeAuto && oauth != nil {
 				if oauth == nil {
 					return nil, fmt.Errorf("未启用 OAuth 支持")
 				}
-				// 没有已保存的令牌时在这里直接返回 ErrAuthorizationRequired，
-				// 后台连接不会去打扰授权服务器或用户。
+				// 显式 OAuth 缺少令牌时直接等待用户，自动模式先尝试匿名请求。
 				handler, err := oauth.handlerFor(ctx, cfg)
 				if err != nil {
 					return nil, err
