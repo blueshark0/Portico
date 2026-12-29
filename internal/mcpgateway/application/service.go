@@ -23,7 +23,6 @@ func (s *Service) List(ctx context.Context) ([]domain.McpServer, error) {
 	return s.repo.List(ctx)
 }
 
-// Save 新建（ID==0）或更新；Normalize+Validate 后落库，成功后通知聚合器。
 func (s *Service) Save(ctx context.Context, server domain.McpServer) (domain.McpServer, error) {
 	server.Normalize()
 	if err := server.Validate(); err != nil {
@@ -38,8 +37,7 @@ func (s *Service) Save(ctx context.Context, server domain.McpServer) (domain.Mcp
 		if err != nil {
 			return server, err
 		}
-		// 端点或客户端身份变了，旧的注册与令牌属于另一个对象，不能带过去。
-		// 必须先清除再更新：反过来的话，清除一旦失败，旧令牌就会被发往新地址。
+		// 更换端点或客户端身份前必须先清除旧凭证，避免清除失败后把旧令牌发往新地址。
 		if s.oauth != nil && found && !previous.OAuthIdentityEquals(server) {
 			if err := s.oauth.Clear(ctx, server.ID); err != nil {
 				return server, fmt.Errorf("清除旧的 OAuth 凭证失败: %w", err)
@@ -96,7 +94,7 @@ func (s *Service) StartOAuth(ctx context.Context, id int64) (string, error) {
 	return s.oauth.Begin(ctx, server)
 }
 
-// ClearOAuth 删除一个服务已保存的 OAuth 凭证，使其回到待授权状态。
+// ClearOAuth 清除凭证后重新同步，自动模式可以再次匿名探测。
 func (s *Service) ClearOAuth(ctx context.Context, id int64) error {
 	if s.oauth == nil {
 		return errors.New("未启用 OAuth 支持")
@@ -128,7 +126,7 @@ func (s *Service) SetEnabled(ctx context.Context, id int64, enabled bool) error 
 	return nil
 }
 
-// TestConnection 探测一份（未落库的）配置是否可用。
+// TestConnection 可直接探测配置，无需先保存。
 func (s *Service) TestConnection(ctx context.Context, server domain.McpServer) (domain.TestResult, error) {
 	server.Normalize()
 	if err := server.Validate(); err != nil {
@@ -141,7 +139,6 @@ func (s *Service) Statuses() []UpstreamStatus {
 	return s.agg.Statuses()
 }
 
-// ToolCatalog 全部上游已发布工具的快照，供 UI 工具清单与诊断页使用。
 func (s *Service) ToolCatalog() []ToolInfo {
 	return s.agg.ToolCatalog()
 }

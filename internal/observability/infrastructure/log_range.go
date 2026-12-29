@@ -81,9 +81,7 @@ func (s logRangeSpec) startUTCString() string {
 }
 
 func (s logRangeSpec) endUTCString() string {
-	// request_log timestamps are stored at second precision, so move the
-	// exclusive upper bound forward one second to include records created
-	// during the current wall-clock second.
+	// 日志时间精确到秒，查询上界不含端点，顺延一秒才能包含当前秒的记录。
 	return s.queryEndLocal.UTC().Add(time.Second).Format(timeLayout)
 }
 

@@ -19,7 +19,7 @@ import (
 const maxBytes = 32 << 20
 const maxFiles = 3000
 
-// 来源只读取普通文件，不跟随清单、Skill 或附带文件中的符号链接。
+// 逐级检查相对路径，防止符号链接把清单或技能文件指向来源目录之外。
 func safePath(root, rel string) (string, error) {
 	if rel == "" {
 		rel = "."

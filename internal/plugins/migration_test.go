@@ -18,7 +18,7 @@ import (
 	skills "portico/internal/skills/infrastructure"
 )
 
-// 在真实写入边界截取磁盘状态，恢复时仅回放该时刻已落盘的数据。
+// 在写入 SQLite 前截取插件库，以便模拟写入前后重启。
 type captureLegacy struct {
 	LegacyStore
 	atWrite func()
@@ -227,7 +227,7 @@ func TestMigrationBindingReceipt(t *testing.T) {
 	}
 }
 
-// 仅模拟授权服务器响应。探测、授权回调、草稿及 SQLite 写入走生产路径。
+// 模拟 MCP 端点和授权服务器的响应，沿用真实的探测、回调、草稿和 SQLite 写入逻辑。
 type draftTransport struct{}
 
 func (draftTransport) RoundTrip(req *http.Request) (*http.Response, error) {

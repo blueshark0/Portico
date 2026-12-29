@@ -10,16 +10,12 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// mcpEntryName 注入到各 CLI 配置中的 MCP 条目名，CLI 内工具显示为
-// mcp__portico__<工具名>。
+// Claude Code 按 mcp__<服务名>__<工具名> 构造工具名。
 const mcpEntryName = "portico"
 
-// claudeConfigFileName 是 Claude Code 的用户级配置文件（home 根下，
-// 注意不是 ~/.claude/ 目录），顶层 mcpServers 即 user scope，全项目生效
-// 且无需逐项目批准。
+// Claude Code 从主目录下的用户配置读取顶层 MCP 服务，所有项目共享，无需逐个批准。
 const claudeConfigFileName = ".claude.json"
 
-// ~/.claude.json 里的 gjson 路径。
 const (
 	claudeMcpServersPath = "mcpServers"
 	claudeMcpEntryPath   = claudeMcpServersPath + "." + mcpEntryName
@@ -37,14 +33,13 @@ func (m *ClaudeManager) mcpEndpoint() string {
 	return m.baseURL() + "/mcp"
 }
 
-// claudeMcpEntry 是写入 mcpServers.portico 的条目；字段顺序即文件里的键顺序。
+// 字段顺序决定新条目中 JSON 键的顺序。
 type claudeMcpEntry struct {
 	Type    string            `json:"type"`
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers"`
 }
 
-// mcpEntryRaw 返回条目的 JSON 原文。
 func (m *ClaudeManager) mcpEntryRaw() (string, error) {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
@@ -60,7 +55,6 @@ func (m *ClaudeManager) mcpEntryRaw() (string, error) {
 	return string(bytes.TrimRight(buffer.Bytes(), "\n")), nil
 }
 
-// McpStatus 报告网关 MCP 条目是否已注入 ~/.claude.json。
 func (m *ClaudeManager) McpStatus() (bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -78,14 +72,8 @@ func (m *ClaudeManager) McpStatus() (bool, error) {
 	return claudeMcpEntryExists(data), nil
 }
 
-// InjectMcp 外科式注入 MCP 条目。
-//
-// ~/.claude.json 是 Claude Code 持续写入的活文件（会话状态等），这里绝不
-// 做整文件备份-恢复，也绝不把整份文件解析后重新序列化（那会重排所有键、
-// 改写转义，并把超出浮点精度的整数写坏）。只对 mcpServers.portico 这一处
-// 做原文字节级的编辑：解析失败拒绝覆盖、内容一致跳过写入、原子写避免半截
-// 文件。残余的并发写 last-writer-wins 窗口可接受（最坏情况是条目被 CLI
-// 覆写消失，用户在 UI 重新注入即可）。
+// InjectMcp 只改网关条目，保留其他键的顺序、转义和大整数精度，解析失败时拒绝覆盖。
+// Claude Code 也会写入会话状态。原子替换能保证文件完整，但并发写入仍可能互相覆盖。
 func (m *ClaudeManager) InjectMcp() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -104,8 +92,7 @@ func (m *ClaudeManager) InjectMcp() error {
 	if err != nil {
 		return err
 	}
-	// 条目与期望在语义上一致时 applyJSONFieldEdits 原样返回 data（幂等，不写盘，
-	// 缩小并发写冲突窗口）；否则整条替换，条目归网关所有。
+	// 网关管理整个条目，只有内容不等价时才整条替换。
 	updated, err := applyJSONFieldEdits(data, []jsonFieldEdit{{Path: claudeMcpEntryPath, Raw: entry, Present: true}})
 	if err != nil {
 		return err
@@ -113,9 +100,7 @@ func (m *ClaudeManager) InjectMcp() error {
 	return writeConfigFileIfChanged(path, data, updated)
 }
 
-// RemoveMcp 外科式移除 MCP 条目；条目不存在或文件不存在均为 no-op。
-// 移除后 mcpServers 若为空则一并删除：文件里原本没有这个键时，这样才能
-// 还原成注入前的样子。
+// RemoveMcp 在文件或条目缺失时跳过写入。移除后若没有其他服务，一并删除父键。
 func (m *ClaudeManager) RemoveMcp() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -144,7 +129,6 @@ func (m *ClaudeManager) RemoveMcp() error {
 	return writeConfigFileIfChanged(path, data, updated)
 }
 
-// validateClaudeConfig 确认文件是一个 JSON 对象；否则返回错误而不是覆盖损坏文件。
 func validateClaudeConfig(path string, data []byte) error {
 	if err := validateJSONObject(data); err != nil {
 		return fmt.Errorf("解析 %s 失败（文件可能损坏），拒绝覆盖: %w", path, err)

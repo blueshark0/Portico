@@ -5,10 +5,7 @@ import (
 	"portico/internal/shared/kernel"
 )
 
-// ObservabilityQueries 是 facade 对请求日志查询的窄依赖（由
-// observability/infrastructure.SQLiteQueries 满足）。读路径没有用例逻辑，
-// facade 直接依赖查询接口，不再经过逐字转发的 application 层。
-// 供应商一律按稳定标识筛选与分组；名称只是日志写入时的快照。
+// ObservabilityQueries 按稳定标识筛选和分组，日志中的供应商名称仅作历史快照。
 type ObservabilityQueries interface {
 	ListRequestLogs(platform string, providerID kernel.ProviderID, rangeKey string, costTier string, httpStatus string, page int, pageSize int) (observabilitydomain.RequestLogPage, error)
 	ExportRequestLogs(platform string, providerID kernel.ProviderID, rangeKey string, costTier string, httpStatus string) ([]observabilitydomain.RequestLog, error)
@@ -96,7 +93,6 @@ func (f *ObservabilityFacade) HeatmapStats(days int) ([]observabilitydomain.Heat
 	return f.queries.HeatmapStats(days)
 }
 
-// catalogFor 只读取需要的平台；platform 为空表示全部平台。
 func (f *ObservabilityFacade) catalogFor(platform string) providerCatalog {
 	if platform == "" {
 		return loadProviderCatalog(f.providers)

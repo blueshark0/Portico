@@ -33,8 +33,7 @@ type sessionUpdateRequest struct {
 	generation uint64
 }
 
-// SessionBinder 是 relay 对会话粘滞缓存的窄依赖（由 sessions/infrastructure.Cache
-// 实现、组合根装配注入）：relay 不再直接 import 其他上下文的 infrastructure。
+// SessionBinder 通过会话代次防止在途请求恢复已解除的绑定。
 type SessionBinder interface {
 	GetSessionProviderSnapshot(platform, sessionID string) (kernel.ProviderID, uint64, error)
 	SessionGeneration(platform, sessionID string) uint64
@@ -47,31 +46,28 @@ type SessionBinder interface {
 	RecordSessionBackground(platform, sessionID string, background bool, generation uint64) error
 }
 
-// TokenUsageParser 与 observability 解析器签名一致（消费端定义接口，
-// observability 的实现结构性满足）。
 type TokenUsageParser interface {
 	Parse(data string, usage *observabilitydomain.RequestLog)
 }
 
-// MCPGateway 聚合 MCP 端点（mcpgateway.Aggregator 结构性满足）；nil 时不挂 /mcp。
 type MCPGateway interface {
 	Handler() http.Handler
 	Close(ctx context.Context) error
 }
 
-// Options 汇集 relay 的出上下文依赖，由 app/bootstrap 组合根装配。
+// Options 中的依赖均可省略，未提供的功能单独停用。
 type Options struct {
-	// SessionCache 提供会话-供应商粘滞绑定。
+	// SessionCache 为空时跳过会话绑定。
 	SessionCache SessionBinder
-	// RequestLogSink 承接请求日志落盘（observability 写路径实现）；nil 时日志被丢弃。
+	// RequestLogSink 为空时不写请求日志。
 	RequestLogSink worker.BatchProcessor[*observabilitydomain.RequestLog]
-	// TokenParserFor 返回平台对应的 token 用量解析器；nil 时不统计用量。
+	// TokenParserFor 为空时不解析用量。
 	TokenParserFor func(platform kernel.Platform) TokenUsageParser
-	// RetentionCleanup 执行请求日志保留期清理；nil 时不启动定时任务。
+	// RetentionCleanup 为空时不启动定时清理。
 	RetentionCleanup func() error
-	// MCPGateway 聚合 MCP 网关；nil 时不暴露 /mcp。
+	// MCPGateway 为空时不挂载网关路由。
 	MCPGateway MCPGateway
-	// MCPOAuthCallback 处理上游 MCP 服务 OAuth 授权的浏览器回调；nil 时不注册该路由。
+	// MCPOAuthCallback 为空时不注册浏览器回调路由。
 	MCPOAuthCallback http.Handler
 }
 
@@ -149,8 +145,7 @@ func (s *Server) Start() error {
 		log.Println("========================================")
 	}
 	gin.SetMode(gin.ReleaseMode)
-	// The relay has its own request statistics and warning logs. Avoid Gin's
-	// per-request access log, which otherwise writes once for every proxied call.
+	// 代理已记录请求和警告，避免 Gin 重复写访问日志。
 	router := gin.New()
 	router.Use(gin.Recovery())
 	s.registerRoutes(router)
@@ -180,7 +175,7 @@ func (s *Server) Stop() error {
 		err = s.server.Shutdown(ctx)
 		s.listener = nil
 	}
-	// 先停收新请求，再关闭 MCP 上游会话/stdio 子进程
+	// 停止接收请求后再释放 MCP 会话和 stdio 子进程。
 	if s.mcpGateway != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

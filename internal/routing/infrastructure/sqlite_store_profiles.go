@@ -130,8 +130,6 @@ func (s *SQLiteStore) SaveProfile(ctx context.Context, profile domain.RouteProfi
 	return s.GetProfile(ctx, profile.Platform)
 }
 
-// ReplaceAll 在单个事务里替换应用偏好与全部平台 profile：云端快照恢复
-// 到一半失败时，不能留下 Claude 已是新配置、Codex 还是旧配置的混合状态。
 func (s *SQLiteStore) ReplaceAll(ctx context.Context, preferences domain.AppPreferences, profiles []domain.RouteProfile) error {
 	if err := domain.ValidateProxyURL(preferences.ProxyURL); err != nil {
 		return err
@@ -195,10 +193,8 @@ func saveProfileTx(ctx context.Context, tx *sql.Tx, profile domain.RouteProfile)
 			return err
 		}
 	}
-	// 名称可以修改，逐行 upsert 时互换名称（A↔B）或链式改名会在中途撞上
-	// UNIQUE(platform, name)。先把留存行的名称换成由标识拼出的占位值，随后的
-	// upsert 再写入最终名称。占位值以空格开头：最终名称都经 Normalize 去掉了首尾
-	// 空白，标识又唯一，所以占位值既不会互相冲突，也不会与任何最终名称冲突。
+	// 互换或链式修改名称时，逐行更新会触发平台内的名称唯一约束。
+	// 用唯一标识作临时名称，前置空格可避开已去掉首尾空白的正式名称。
 	if _, err := tx.ExecContext(ctx, `UPDATE providers SET name = ' ' || id WHERE platform = ?`, profile.Platform.String()); err != nil {
 		return err
 	}

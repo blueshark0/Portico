@@ -15,21 +15,16 @@ type Repository interface {
 	SaveProfile(ctx context.Context, profile domain.RouteProfile) (domain.RouteProfile, error)
 	GetAppPreferences(ctx context.Context) (domain.AppPreferences, error)
 	SaveAppPreferences(ctx context.Context, preferences domain.AppPreferences) (domain.AppPreferences, error)
-	// ReplaceAll 在单个事务里替换偏好与全部 profile（云端快照恢复用）。
+	// ReplaceAll 必须在同一事务中保存偏好和传入的各平台配置。
 	ReplaceAll(ctx context.Context, preferences domain.AppPreferences, profiles []domain.RouteProfile) error
 }
 
-// ProxyConfigSink 在偏好保存成功后接收最新代理配置（由 relay server 实现）。
-// 通知必须发生在 application 层："偏好持久化 ⇒ 中继立即生效"这一不变式
-// 对所有调用入口（UI facade、configsync 快照恢复）都要成立，不能只在
-// 某个 facade 里维护。
+// ProxyConfigSink 让中继在偏好保存后立即更新代理。界面保存和快照恢复都由应用层通知。
 type ProxyConfigSink interface {
 	SetProxyConfig(enabled bool, url string)
 }
 
-// ProviderLifecycleSink 在供应商退出路由（被删除或被归档）并已落库后接收通知，
-// 由组合根接到会话上下文，解除指向这些供应商的会话绑定。routing 不依赖 sessions；
-// 所有写入口（界面保存、模型映射变更、configsync 快照恢复）都经同一处通知。
+// 删除或归档供应商后，应用层须等事务提交再通知会话服务解绑。快照恢复也遵守此规则。
 type ProviderLifecycleSink interface {
 	ProvidersRetired(platform kernel.Platform, ids []kernel.ProviderID)
 }
@@ -40,8 +35,7 @@ type Service struct {
 	profileCacheMu sync.RWMutex
 	profileCache   map[kernel.Platform]domain.RouteProfile
 
-	// writeMu 串行化全部 profile 写入（整份保存、快照恢复、模型映射变更）：
-	// 分配标识、校验"标识必须已存在"以及保存前后求差，都必须基于同一个当前版本。
+	// 所有路由配置写入共用这把锁，确保供应商标识的分配、校验和退役判断基于同一版配置。
 	writeMu sync.Mutex
 
 	proxySinkMu sync.RWMutex
@@ -72,9 +66,7 @@ func (s *Service) SaveProfile(ctx context.Context, profile domain.RouteProfile) 
 	return s.saveProfileLocked(ctx, profile)
 }
 
-// SaveModelMappingScheme creates or updates one scheme without changing the
-// active scheme unless activate is true. Editing an active scheme updates the
-// compatibility ModelMapping mirror through RouteProfile.Normalize.
+// SaveModelMappingScheme 仅在显式启用时切换方案。编辑当前方案会同步更新兼容字段。
 func (s *Service) SaveModelMappingScheme(
 	ctx context.Context,
 	platform string,
@@ -113,8 +105,7 @@ func (s *Service) SaveModelMappingScheme(
 			}
 		}
 		if index < 0 {
-			// 普通新建/同供应商复制不携带来源信息；跨供应商复制必须走
-			// CopyModelMappingScheme，由后端从当前 profile 写入可信来源。
+			// 只有跨供应商复制时，后端才会从当前配置填入可信来源。
 			scheme.CopiedFromProviderID = ""
 			scheme.CopiedFromProviderName = ""
 			scheme.CopiedFromSchemeName = ""
@@ -136,9 +127,8 @@ func (s *Service) SaveModelMappingScheme(
 	})
 }
 
-// CopyModelMappingScheme 在同一客户端 profile 内跨供应商复制方案。
-// 来源与目标在一次 modelMappingMu 临界区内读取和保存，副本默认不启用，
-// 且只复制映射规则，不携带来源供应商的模型白名单、凭证或其他配置。
+// CopyModelMappingScheme 在同一平台内跨供应商复制方案，读写期间持有路由配置写锁。
+// 副本默认停用，只复制映射规则并记录来源，不带来源供应商的模型白名单或凭证。
 func (s *Service) CopyModelMappingScheme(
 	ctx context.Context,
 	platform string,
@@ -209,8 +199,7 @@ func (s *Service) DeleteModelMappingScheme(
 	})
 }
 
-// SetActiveModelMappingScheme activates one scheme; an empty name disables
-// mapping while preserving every saved scheme.
+// SetActiveModelMappingScheme 收到空名称时停用映射，保留已保存的方案。
 func (s *Service) SetActiveModelMappingScheme(
 	ctx context.Context,
 	platform string,
@@ -269,8 +258,7 @@ func (s *Service) mutateModelMappingProfile(
 	return s.saveProfileLocked(ctx, profile)
 }
 
-// assignProviderIDs 为新建供应商（标识为空）分配标识，并拒绝当前配置里不存在的
-// 非空标识：标识只能由后端产生，界面既不能自造，也不能把已删除的供应商复活。
+// 新标识只能由后端分配，防止界面伪造标识或用过期配置恢复已删除的供应商。
 func assignProviderIDs(profile *domain.RouteProfile, current domain.RouteProfile) error {
 	for idx := range profile.Providers {
 		provider := &profile.Providers[idx]
@@ -295,8 +283,7 @@ func findModelMappingScheme(schemes []domain.ModelMappingScheme, name string) in
 	return -1
 }
 
-// saveProfileLocked 要求调用方持有 writeMu。名称可以自由修改：一切关联都只认标识，
-// 改名不影响会话绑定、默认供应商、模型映射来源与历史用量。
+// saveProfileLocked 要求调用方持有 writeMu。供应商改名不影响按标识关联的会话和历史用量。
 func (s *Service) saveProfileLocked(ctx context.Context, profile domain.RouteProfile) (domain.RouteProfile, error) {
 	profile = profile.Normalize()
 	if _, err := kernel.ParsePlatform(profile.Platform.String()); err != nil {
@@ -334,11 +321,8 @@ func (s *Service) SaveAppPreferences(ctx context.Context, preferences domain.App
 	return saved, nil
 }
 
-// ReplaceAll 原子替换应用偏好与全部平台 profile（云端快照恢复入口）：
-// 全部校验通过后单事务落库，避免恢复到一半失败留下混合状态；
-// 成功后刷新缓存并推送代理配置到 relay。
-//
-// 快照里的标识原样采用（它们本就由某台设备的后端生成），但必须非空且跨平台唯一。
+// ReplaceAll 在同一事务中恢复偏好和快照中的平台配置，提交后再刷新缓存并发送通知。
+// 快照沿用原设备分配的供应商标识，要求非空且跨平台唯一。
 func (s *Service) ReplaceAll(ctx context.Context, preferences domain.AppPreferences, profiles ...domain.RouteProfile) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -377,24 +361,21 @@ func (s *Service) ReplaceAll(ctx context.Context, preferences domain.AppPreferen
 	return nil
 }
 
-// RegisterProxyConfigSink 由组合根在装配期调用（relay server 构造依赖本
-// Service，无法在构造函数里互相注入）。
+// 中继依赖路由服务，构造完成后才能注册代理配置通知。
 func (s *Service) RegisterProxyConfigSink(sink ProxyConfigSink) {
 	s.proxySinkMu.Lock()
 	s.proxySink = sink
 	s.proxySinkMu.Unlock()
 }
 
-// RegisterProviderLifecycleSink 由组合根在装配期调用。
 func (s *Service) RegisterProviderLifecycleSink(sink ProviderLifecycleSink) {
 	s.lifecycleSinkMu.Lock()
 	s.lifecycleSink = sink
 	s.lifecycleSinkMu.Unlock()
 }
 
-// notifyProvidersRetired 在新配置已落库、缓存已刷新之后调用：此后开始的请求已解析
-// 不到这些供应商。通知发出时仍在途、尚未落库的新绑定由 relay 的写后校验负责：
-// 它在写入后重读这里刷新过的配置缓存，发现供应商已退役就自行解除。
+// 必须先保存配置并刷新缓存，再通知会话服务。若在途请求晚于通知写入绑定，
+// 中继会在写入后重读配置，发现供应商已退役就解绑。
 func (s *Service) notifyProvidersRetired(before, after domain.RouteProfile) {
 	retired := retiredProviderIDs(before, after)
 	if len(retired) == 0 {
@@ -408,8 +389,6 @@ func (s *Service) notifyProvidersRetired(before, after domain.RouteProfile) {
 	}
 }
 
-// retiredProviderIDs 返回本次写入后退出路由的供应商：被删除的，以及本次被归档的。
-// 改名、改配置不算退役：会话绑定只认标识，改名后继续路由到同一个供应商。
 func retiredProviderIDs(before, after domain.RouteProfile) []kernel.ProviderID {
 	var retired []kernel.ProviderID
 	for _, previous := range before.Providers {

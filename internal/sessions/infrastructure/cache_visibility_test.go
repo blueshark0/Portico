@@ -7,7 +7,6 @@ import (
 	sessionapp "portico/internal/sessions/application"
 )
 
-// countingVisibilityRepo 包装真实 SQLite 仓储，统计可见性写库次数。
 type countingVisibilityRepo struct {
 	*SQLiteRepository
 	mu     sync.Mutex
@@ -102,8 +101,7 @@ func TestCacheRecordSessionBackgroundPromotesBackgroundSession(t *testing.T) {
 	}
 }
 
-// 解绑后重新绑定会以"未分类"插入新行；缓存不能沿用旧的"已可见"而跳过写库，
-// 否则重新绑定的会话会一直不出现在会话列表里。
+// 重新绑定的 Codex 会话尚未分类，若沿用旧缓存跳过写入，主会话就不会出现在列表中。
 func TestCacheRecordSessionBackgroundRewritesAfterRebind(t *testing.T) {
 	cache, service, repo := newVisibilityTestCache(t)
 	if err := cache.BindSessionToProviderGeneration("codex", "main", "alpha", 0); err != nil {

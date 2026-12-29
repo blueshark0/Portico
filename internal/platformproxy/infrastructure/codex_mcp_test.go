@@ -73,7 +73,6 @@ func TestCodexInjectPreservesExistingContent(t *testing.T) {
 	if err := m.InjectMcp(); err != nil {
 		t.Fatal(err)
 	}
-	// 结构性断言（go-toml 用单引号字面量输出，不做字符串样式假设）
 	var raw map[string]any
 	content, err := os.ReadFile(codexConfigPath(t))
 	if err != nil {
@@ -125,7 +124,6 @@ func TestCodexRemove(t *testing.T) {
 	if ok, _ := m.McpStatus(); ok {
 		t.Fatal("移除后 McpStatus 应为 false")
 	}
-	// 幂等：再次移除、文件不存在时移除都是 no-op
 	if err := m.RemoveMcp(); err != nil {
 		t.Fatal(err)
 	}
@@ -154,8 +152,6 @@ func TestCodexCorruptConfigRefusesOverwrite(t *testing.T) {
 	}
 }
 
-// 关键路径：Enable 代理 → 手动注入 MCP → Disable 代理。
-// 代理关闭只恢复自己的字段，不得回滚后来注入的 MCP 条目。
 func TestCodexDisableProxyKeepsMcpEntry(t *testing.T) {
 	m := newCodexManager(t)
 	if err := m.EnableProxy(); err != nil {
@@ -178,7 +174,6 @@ func TestCodexDisableProxyKeepsMcpEntry(t *testing.T) {
 	if !reflect.DeepEqual(servers[mcpEntryName], m.mcpEntryPayload()) {
 		t.Fatalf("Disable 不得改写 MCP 条目内容: %#v", servers[mcpEntryName])
 	}
-	// 模型代理字段已恢复为接入前的缺失状态，MCP 条目独立保留。
 	status, err := m.ProxyStatus()
 	if err != nil {
 		t.Fatal(err)
@@ -188,8 +183,6 @@ func TestCodexDisableProxyKeepsMcpEntry(t *testing.T) {
 	}
 }
 
-// 反向场景：注入 → Enable → 用户移除 → Disable。
-// 字段级恢复不得重新注入用户已经移除的 MCP 条目。
 func TestCodexDisableProxyRespectsMcpRemoval(t *testing.T) {
 	m := newCodexManager(t)
 	if err := m.InjectMcp(); err != nil {
@@ -207,7 +200,6 @@ func TestCodexDisableProxyRespectsMcpRemoval(t *testing.T) {
 	if ok, err := m.McpStatus(); err != nil || ok {
 		t.Fatalf("用户移除后 Disable 不得恢复条目: %v, %v", ok, err)
 	}
-	// 代理也确实被禁用
 	status, err := m.ProxyStatus()
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +209,7 @@ func TestCodexDisableProxyRespectsMcpRemoval(t *testing.T) {
 	}
 }
 
-// 网关条目的标准写法：追加在文件末尾，不带多余空行，这样移除后能逐字节还原。
+// 追加条目时不能插入空行，否则移除时会留下多余空白。
 const codexMcpEntryText = "[mcp_servers.portico]\n" +
 	"url = \"http://127.0.0.1:18100/mcp\"\n" +
 	"[mcp_servers.portico.http_headers]\n" +
@@ -253,7 +245,7 @@ func assertCodexMcpEntry(t *testing.T, m *CodexManager) {
 	}
 }
 
-// 冻结目录后任何写盘都会失败，用来证明某个操作确实没有改写文件。
+// 只读目录能阻止普通用户创建原子写入所需的临时文件。
 func freezeCodexDir(t *testing.T) {
 	t.Helper()
 	dir := filepath.Dir(codexConfigPath(t))
@@ -263,8 +255,6 @@ func freezeCodexDir(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 }
 
-// 回归：注入与移除曾把整份 config.toml 解析后重新序列化，注释、键顺序、
-// 引号风格和空行全部丢失。现在条目之外的内容必须逐字节不变。
 func TestCodexInjectAndRemoveKeepRestOfFileByteExact(t *testing.T) {
 	m := newCodexManager(t)
 	seed := "# 我的 Codex 配置\n" +
@@ -331,7 +321,6 @@ func TestCodexInjectRemoveRoundTripAcrossLayouts(t *testing.T) {
 	}
 }
 
-// 条目已存在、只是地址变了：原位改这一个值，位置、注释和其他字段的写法都不动。
 func TestCodexInjectUpdatesStaleValueInPlace(t *testing.T) {
 	m := newCodexManager(t)
 	seed := "model = \"gpt-5\"\n" +
@@ -354,7 +343,6 @@ func TestCodexInjectUpdatesStaleValueInPlace(t *testing.T) {
 	assertCodexMcpEntry(t, m)
 }
 
-// 条目归网关所有：里面混进了别的键时整条重置，但条目之外的内容不受影响。
 func TestCodexInjectResetsEntryWithForeignKeys(t *testing.T) {
 	m := newCodexManager(t)
 	seed := "model = \"gpt-5\" # 顶部注释保留\n" +
@@ -378,8 +366,7 @@ func TestCodexInjectResetsEntryWithForeignKeys(t *testing.T) {
 	if err := m.InjectMcp(); err != nil {
 		t.Fatalf("InjectMcp: %v", err)
 	}
-	// 只删掉定义旧条目的那些行（原来夹在中间的三个空行不属于条目，留着），
-	// 再把标准写法的条目追加到末尾。
+	// 表之间的空行不属于网关条目，重建条目时应留在原位。
 	want := "model = \"gpt-5\" # 顶部注释保留\n" +
 		"\n" +
 		"\n" +
@@ -407,8 +394,7 @@ func TestCodexRemoveKeepsOtherServersByteExact(t *testing.T) {
 	}
 }
 
-// 旧版本整份重写留下的格式（单引号、表之间有空行）要能被认出来：
-// 内容一致时不写盘，移除时也只删条目自己的行。
+// 旧版重写配置时使用单引号，并在表之间插入空行。
 func TestCodexLegacyRewrittenEntryIsRecognized(t *testing.T) {
 	m := newCodexManager(t)
 	legacy := "model = 'gpt-5'\n" +
@@ -455,7 +441,6 @@ func TestCodexRemoveWithoutEntryDoesNotWrite(t *testing.T) {
 	}
 }
 
-// mcp_servers 被写成了非表的值：无法安全放入条目，报错且不改写文件。
 func TestCodexInjectRefusesNonTableServers(t *testing.T) {
 	m := newCodexManager(t)
 	seed := "mcp_servers = 1 # 写错了\n"

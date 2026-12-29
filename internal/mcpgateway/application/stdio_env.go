@@ -5,9 +5,8 @@ import (
 	"strings"
 )
 
-// stdioEnvironment keeps the host environment, but removes AppImage's Python
-// paths: external Python processes must load their own standard library.
-// Explicit per-server overrides are applied after cleaning inherited values.
+// 外部 Python 进程需要自己的标准库。先移除从 AppImage 继承的 Python 路径，
+// 再应用各服务显式配置的环境变量。
 func stdioEnvironment(inherited []string, overrides map[string]string) []string {
 	var appDir string
 	for _, entry := range inherited {
@@ -28,7 +27,7 @@ func stdioEnvironment(inherited []string, overrides map[string]string) []string 
 		key, value, _ := strings.Cut(entry, "=")
 		switch key {
 		case "PYTHONHOME":
-			// Python also allows a prefix/exec_prefix pair.
+			// PYTHONHOME 可以同时指定 prefix 和 exec_prefix。
 			remove := false
 			for _, path := range filepath.SplitList(value) {
 				remove = remove || insideAppDir(path)

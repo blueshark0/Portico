@@ -84,8 +84,7 @@ func (i *Initializer) runMigrations() error {
 		return err
 	}
 	store := routinginfra.NewSQLiteStore()
-	// 早期版本的会话绑定存在 app.db 里，不再搬迁：绑定一小时即过期，那批数据早已失效；
-	// 按位置的 SELECT * 还会把旧名称写进新表的供应商标识列。
+	// 分库前的会话绑定早已过期，按列位置迁移还会把旧名称误作供应商标识。
 	errs := []error{
 		migrateLegacyTables(storage.CoreDBName, storage.RequestLogDBName, requestLogDBPath, "request_log"),
 	}
@@ -95,9 +94,7 @@ func (i *Initializer) runMigrations() error {
 	return errors.Join(errs...)
 }
 
-// startStartupMaintenance 在后台依次清理过期日志、回填尚未计算的费用与供应商标识。
-// 费用回填要用组合根构建的定价服务（已加载自定义价格），所以由 Initialize 在构建完
-// 服务后调用，而不是在建表时触发。
+// 费用回填依赖自定义价格，必须等定价服务初始化后才能启动维护。
 func startStartupMaintenance(pricing *modelpricing.Service) {
 	go func() {
 		if err := observabilityinfra.CleanupOldRequestLogs(observabilityinfra.RequestLogRetentionDays); err != nil {

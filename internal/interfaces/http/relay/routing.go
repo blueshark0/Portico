@@ -23,9 +23,7 @@ func ReplaceModelInRequestBody(bodyBytes []byte, newModel string) ([]byte, error
 	return modified, nil
 }
 
-// routeToManualProvider 编排一次请求的路由：会话绑定优先，其次默认供应商。
-// 供应商解析与模型改写的决策本身在 routing/domain（RouteProfile.ResolveProvider
-// 与 Provider.PlanModelRewrite），relay 只负责 HTTP 编排与转发。
+// 没有有效会话绑定时使用默认供应商。转发失败不会切换供应商。
 func (s *Server) routeToManualProvider(ctx *RelayContext) (bool, error) {
 	kind := ctx.Platform.String()
 	sessionID := ctx.RequestMeta.SessionID
@@ -76,8 +74,7 @@ func (s *Server) resolveBoundProvider(
 		return provider, true, generation, true
 	}
 
-	// 标识永不复用：解析失败只可能是供应商已删除、已归档、配置不完整或不支持该模型，
-	// 不会错配到别的上游。解除绑定后本次请求回退默认供应商。
+	// 即使只是当前模型不受支持，也要解除原绑定。
 	relayWarnf("检测到失效会话绑定，session=%s provider=%s error=%v", sessionID, boundProviderID, err)
 	s.clearInvalidSessionBinding(kind, sessionID)
 	return nil, false, generation, false
@@ -210,10 +207,8 @@ func (s *Server) handleSuccessfulSession(kind, sessionID string, providerID kern
 		relayWarnf("绑定会话失败: %v", err)
 		return
 	}
-	// 写后校验：供应商可能在本次请求转发期间被删除或归档。退役通知只能解除通知时
-	// 已经落库的绑定，所以在写入之后再读一次当前配置。routing 先刷新配置缓存再发通知，
-	// 因此两者必有其一生效：通知晚于写入，就会查到这条绑定；早于写入，这里就会
-	// 读到退役后的配置。
+	// 退役通知只能清理已落库的绑定。路由服务先刷新配置缓存再发通知，
+	// 因此通知早于本次写入时，写后重读配置也能发现已删除或已归档的供应商。
 	if !s.providerStillRoutable(kind, providerID) {
 		relayWarnf("供应商在请求期间已退出路由，解除刚建立的绑定，session=%s provider=%s", sessionID, providerID)
 		s.clearInvalidSessionBinding(kind, sessionID)
@@ -222,9 +217,7 @@ func (s *Server) handleSuccessfulSession(kind, sessionID string, providerID kern
 	s.recordCodexSessionVisibility(kind, sessionID, backgroundTask, generation)
 }
 
-// providerStillRoutable 判断供应商当前是否仍可被会话绑定（存在且未归档）。
-// 读不到配置时按可路由处理：宁可留下一条会在下次请求时被校验掉的绑定，
-// 也不因读取失败误删有效绑定。
+// 读配置失败时保留绑定，等下次请求再校验，以免误删有效绑定。
 func (s *Server) providerStillRoutable(kind string, providerID kernel.ProviderID) bool {
 	if s.routingService == nil {
 		return true
@@ -238,7 +231,7 @@ func (s *Server) providerStillRoutable(kind string, providerID kernel.ProviderID
 	return provider != nil && !provider.Archived
 }
 
-// recordSessionActivity 在已绑定请求转发前续期；即使上游随后失败，本次请求仍算会话活动。
+// 已绑定会话在转发前续期，即使上游随后失败也算一次会话活动。
 func (s *Server) recordSessionActivity(kind, sessionID string, providerID kernel.ProviderID, generation uint64) {
 	if sessionID == "" || s.sessionCache == nil {
 		return
@@ -256,8 +249,7 @@ func (s *Server) recordSessionActivity(kind, sessionID string, providerID kernel
 	}
 }
 
-// recordCodexSessionVisibility 经由会话缓存记录可见性：同一会话可见性不变时
-// 不再在请求 goroutine 里同步写 SQLite（只在首次分类或后台→主会话时写一次）。
+// 缓存能跳过可见性已知且不变的写入，条目被淘汰后需要重新确认。
 func (s *Server) recordCodexSessionVisibility(kind, sessionID string, backgroundTask bool, generation uint64) {
 	if kind != kernel.PlatformCodex.String() {
 		return

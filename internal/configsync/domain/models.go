@@ -8,15 +8,14 @@ const (
 	DefaultRemotePath    = "/Portico"
 	LocalRollbackDirName = "sync-backups"
 
-	// SchemaVersion 是当前快照格式：v2 的供应商标识是 kernel.ProviderID（UUID 文本）。
+	// 当前快照用 UUID 文本标识供应商。
 	SchemaVersion = 2
-	// RemoteSnapshotFile 是当前格式的云端文件，只有它会被写入。
+	// 推送只写当前格式的文件。
 	RemoteSnapshotFile = "portico.config.v2.enc.json"
 
-	// LegacySchemaVersionV1 是 v1.0.0 的快照格式：供应商标识为整数。
+	// v1 快照用整数标识供应商。
 	LegacySchemaVersionV1 = 1
-	// LegacyRemoteSnapshotFileV1 是 v1.0.0 写入的云端文件。新版本只读不写：
-	// 另起文件名，未升级的设备继续读写自己的 v1 文件，不会把 v2 误报成损坏。
+	// 未升级的设备仍读写旧文件，覆盖它会让旧版把新格式误报为文件损坏。
 	LegacyRemoteSnapshotFileV1 = "portico.config.v1.enc.json"
 )
 

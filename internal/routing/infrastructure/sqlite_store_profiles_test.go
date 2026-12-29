@@ -220,7 +220,7 @@ func TestSQLiteStoreAPIKeysRoundTripAndClear(t *testing.T) {
 		t.Fatalf("API key save round trip failed: %+v", provider)
 	}
 
-	// ReplaceAll 与 SaveProfile 共用事务写入，恢复快照时也必须同步兼容镜像。
+	// 恢复快照和单独保存一样，必须把当前选中的密钥同步到兼容字段。
 	provider.ActiveAPIKeyID = "first"
 	provider.APIKey = "stale-again"
 	saved.Providers[0] = provider

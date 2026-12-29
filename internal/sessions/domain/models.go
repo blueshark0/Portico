@@ -6,9 +6,7 @@ import (
 	"portico/internal/shared/kernel"
 )
 
-// SessionBinding stores the active provider selected for a platform session.
-// 只记供应商的稳定标识：名称可以修改，同名供应商也可能被删除后重建，
-// 拿名称做关联会让改名后的会话失去绑定、让旧会话走到新上游。
+// SessionBinding 只按稳定标识关联供应商，改名后绑定仍有效，同名重建也不会继承旧会话。
 type SessionBinding struct {
 	Platform      string            `json:"platform"`
 	SessionID     string            `json:"session_id"`

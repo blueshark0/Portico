@@ -20,11 +20,9 @@ type SQLiteQueries struct {
 	heatmapCache       *ttlCache[[]observabilitydomain.HeatmapStat]
 }
 
-// NewSQLiteQueries 使用应用的只读池。
 func NewSQLiteQueries() *SQLiteQueries {
 	return &SQLiteQueries{
-		// 统计缓存随 request_log 写入失效，TTL 只是兜底：旧的 30s TTL 与前端
-		// 30s 自动刷新同周期，几乎每次刷新都恰好过期、重新聚合。
+		// 日志写入会使区间统计缓存立即失效。TTL 长于界面刷新间隔，可避免无变化时反复聚合。
 		statsCache:         newVersionedTTLCache(statsCacheTTL, cloneLogStats, currentRequestLogDataVersion),
 		providerDailyCache: newTTLCache(5*time.Minute, cloneProviderDailyStats),
 		heatmapCache:       newTTLCache(5*time.Minute, cloneHeatmapStats),
@@ -38,8 +36,6 @@ func (q *SQLiteQueries) readDB() (*sql.DB, error) {
 	return requestLogReadDB()
 }
 
-// decorateRequestLogCost 在写入前按当前价格计算一条日志的费用与计价来源，结果随行落库后
-// 不再变化（价格表更新、自定义价格都只影响之后的新请求）。回填旧行时同样使用它。
 func decorateRequestLogCost(pricing *modelpricing.Service, logEntry *observabilitydomain.RequestLog) {
 	if pricing == nil || logEntry == nil {
 		return

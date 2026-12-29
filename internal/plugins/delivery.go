@@ -132,7 +132,7 @@ func (s *Service) Start() error {
 	defer s.mu.Unlock()
 	st, err := s.load()
 	if err == nil {
-		// 只有核对成功的旧分项连接可以撤回。未决项保持原件与隔离范围。
+		// 仅撤回与回执相符的旧连接。共享范围待确认时保留各端原有的连接。
 		for _, p := range st.Plugins {
 			for _, r := range p.Resources {
 				if r.Kind != "mcp" || r.Pending != nil || p.Pending != nil || p.Removing != nil {
@@ -310,7 +310,7 @@ func deliveryNotice(client, name string, err error) string {
 }
 
 func (s *Service) commit(st *library, p *Plugin, onlyID, client string) (Catalog, error) {
-	// 先把冲突与意图一起持久化，重启后也不能挤掉已发布的同名服务。
+	// 冲突与用户选择一起保存，避免重启后替换已发布的同名服务。
 	for _, r := range p.Resources {
 		if r.Kind != "mcp" || onlyID != "" && r.ID != onlyID || r.Pending != nil || p.Pending != nil {
 			continue
@@ -504,7 +504,7 @@ func (st *library) blocked(r Resource) bool {
 	return st.Failures[r.ID] == "gatewayConflict"
 }
 
-// 新启用的服务不能挤掉正在使用相同工具前缀的服务，即使前者创建得更早。
+// 已启用的服务保留工具前缀，与创建顺序无关。
 func (st *library) nameInUse(name, except string) bool {
 	for _, p := range st.Plugins {
 		if !p.Enabled || p.Pending != nil {
@@ -519,7 +519,8 @@ func (st *library) nameInUse(name, except string) bool {
 	return false
 }
 
-// 旧数据可能已有重名选择，优先保留原 SQLite 服务，其次为最早创建的服务。
+// 旧数据重名时优先保留已启用的 SQLite 服务，其余取当前 ID 最大的服务。
+// OAuth 身份变更会重新分配 ID，因此 ID 顺序可能与创建顺序不同。
 func (st *library) collides(r Resource) bool {
 	if st.blocked(r) {
 		return true

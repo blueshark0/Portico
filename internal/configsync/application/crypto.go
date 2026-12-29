@@ -51,8 +51,7 @@ func EncryptSnapshot(
 	return sealEnvelope(payload, configsyncdomain.SchemaVersion, passphrase, deviceName, appVersion, now)
 }
 
-// sealEnvelope 加密已序列化的快照并写出信封。schemaVersion 声明明文的格式版本，
-// 解密端据此选择解码器。
+// schemaVersion 标识明文格式，解密端据此选择解码器。
 func sealEnvelope(
 	payload []byte,
 	schemaVersion int,
@@ -113,7 +112,6 @@ func DecryptSnapshot(data []byte, passphrase string) (configsyncdomain.ConfigSna
 	if err != nil {
 		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, err
 	}
-	// 前向闸门：更高版本的格式本版本无法安全解读，直接拒绝，而不是按当前结构猜测着解码。
 	if envelope.SchemaVersion > configsyncdomain.SchemaVersion {
 		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, ErrSnapshotFromNewerVersion
 	}

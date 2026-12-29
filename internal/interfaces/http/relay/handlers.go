@@ -55,9 +55,8 @@ func codexSessionID(headers map[string]string) string {
 	return headerValue(headers, "session_id")
 }
 
-// isCodexBackgroundTask 识别 Codex 自动创建的非用户会话。子代理和记忆整理
-// 会带专用元数据；自动标题等 temporary structured 请求使用内部输出 schema。
-// 这些请求仍按原 session-id 路由和记录日志，只是不在会话管理中占一个用户会话。
+// 子代理、记忆整理和自动标题等后台请求照常路由和记账，但不单列为用户会话。
+// 自动标题使用 Codex 内部输出格式，用户自定义的结构化输出仍应可见。
 func isCodexBackgroundTask(bodyBytes []byte, headers map[string]string) bool {
 	if strings.TrimSpace(headerValue(headers, "x-openai-subagent")) != "" {
 		return true
@@ -114,8 +113,7 @@ func (h *GeminiHandler) createRouteOptions(forceBodyRewrite bool) *relayRouteOpt
 			if q == nil {
 				return nil
 			}
-			// 认证统一由 forwardRequest 注入 x-goog-api-key 头：清掉客户端
-			// 带来的 key 参数，避免占位符或密钥落入 URL 与上游访问日志。
+			// Gemini 改用请求头认证，避免密钥随 URL 写入上游访问日志。
 			delete(q, "key")
 			return q
 		},

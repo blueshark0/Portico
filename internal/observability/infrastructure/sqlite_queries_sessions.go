@@ -7,9 +7,8 @@ import (
 	observabilitydomain "portico/internal/observability/domain"
 )
 
-// SessionUsageForSessions aggregates only the active bindings requested by the
-// session page. Empty input never opens the database; IDs are batched to stay
-// below SQLite's parameter limit without changing full-retention usage totals.
+// SessionUsageForSessions 汇总指定会话在保留期内的全部用量。没有有效 ID 时不访问数据库。
+// 按会话 ID 分批查询，避免超过 SQLite 参数上限。
 func (q *SQLiteQueries) SessionUsageForSessions(platform string, sessionIDs []string) (map[string]observabilitydomain.SessionUsage, error) {
 	result := make(map[string]observabilitydomain.SessionUsage)
 	if q == nil || strings.TrimSpace(platform) == "" {

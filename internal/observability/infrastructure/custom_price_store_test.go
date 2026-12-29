@@ -37,7 +37,6 @@ func TestCustomPriceStoreUpsertListDelete(t *testing.T) {
 	if err := store.Upsert(ctx, observabilitydomain.CustomPrice{Model: "Kimi-For-Coding", InputPerMTok: 1, CacheReadPerMTok: &zero}); err != nil {
 		t.Fatal(err)
 	}
-	// 同一模型换个大小写再保存：覆盖原记录，名称以最后一次为准。
 	if err := store.Upsert(ctx, observabilitydomain.CustomPrice{Model: " kimi-for-coding ", InputPerMTok: 2, OutputPerMTok: 8}); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +71,7 @@ func TestPricingAttentionModelsCountsUnpricedAndEstimated(t *testing.T) {
 	for i, entry := range []observabilitydomain.RequestLog{
 		{Model: "kimi-for-coding", InputTokens: 10},
 		{Model: "kimi-for-coding", InputTokens: 10},
-		{Model: "kimi-for-coding"}, // 没有 token 的失败请求不计
+		{Model: "kimi-for-coding"}, // 无 token 的请求不计
 		{Model: "claude-sonnet-4-5-20991231", InputTokens: 10},
 		{Model: "claude-sonnet-4-5", InputTokens: 10}, // 精确命中不在列
 	} {

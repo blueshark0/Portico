@@ -43,7 +43,7 @@ func paginationFixture(t testing.TB, count int) (*sql.DB, *SQLiteQueries, string
 	return db, newSQLiteQueriesOn(name), path
 }
 
-// 改动前的真实分页查询：直接在宽行上按 created_at、id 倒序翻页。
+// 直接对完整记录分页，作为先查 ID 再取记录的对照。
 func wideRowPageSQL(where string) string {
 	return "SELECT " + requestLogSelectColumns + " FROM request_log" + where + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
 }
@@ -111,14 +111,13 @@ func BenchmarkRequestLogPagination(b *testing.B) {
 	for _, count := range []int{100000, 600000} {
 		b.Run(fmt.Sprintf("rows=%d", count), func(b *testing.B) {
 			db, q, _ := paginationFixture(b, count)
-			// 默认视图是日志页打开时的查询；claude 覆盖带过滤的视图。
 			for _, platform := range []string{"", "claude"} {
 				view := platform
 				if view == "" {
 					view = "default"
 				}
 				b.Run("view="+view, func(b *testing.B) {
-					// 每个平台有 count/2 行；同时测一页接近末尾的深分页。
+					// 同时测首页和大偏移量分页。
 					for _, page := range []int{1, count / 500} {
 						b.Run(fmt.Sprintf("page=%d", page), func(b *testing.B) {
 							b.Run("original", func(b *testing.B) {

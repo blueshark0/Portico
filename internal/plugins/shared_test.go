@@ -251,7 +251,6 @@ func TestInitialAndAppend(t *testing.T) {
 	}
 }
 
-// 在测试进程内把仓库 URL 映射到临时 Git 仓库，走完整 clone 和 ref 校验。
 func localGitSource(t *testing.T, remote string) (string, func(...string)) {
 	root := t.TempDir()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)

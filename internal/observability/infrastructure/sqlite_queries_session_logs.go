@@ -6,8 +6,7 @@ import (
 	observabilitydomain "portico/internal/observability/domain"
 )
 
-// ListSessionRequestLogs 返回本地保留期内一个会话的全部结构化请求记录，
-// 供会话追踪视图切换请求发生当日与全周期；不读取或返回原始请求/响应体。
+// ListSessionRequestLogs 返回会话仍保留的全部结构化日志，供前端按日筛选，不含原始请求或响应体。
 func (q *SQLiteQueries) ListSessionRequestLogs(platform string, sessionID string) ([]observabilitydomain.RequestLog, error) {
 	platform = strings.TrimSpace(platform)
 	sessionID = strings.TrimSpace(sessionID)

@@ -10,17 +10,14 @@ import (
 	"portico/internal/shared/kernel"
 )
 
-// SessionUsageQuerier 返回指定平台有效会话的 request_log 聚合，见
-// observability/infrastructure.SessionUsageForSessions。
+// SessionUsageQuerier 只聚合当前有效绑定的请求日志。
 type SessionUsageQuerier interface {
 	SessionUsageForSessions(platform string, sessionIDs []string) (map[string]observabilitydomain.SessionUsage, error)
 }
 
-// SessionMetadataReader 读取本地 CLI 的展示信息；失败时列表仍返回绑定与用量。
+// SessionMetadataReader 可以在返回错误时保留部分会话的展示信息。
 type SessionMetadataReader func(sessionIDs []string) (map[string]sessiondomain.SessionMetadata, error)
 
-// sessionProvider 是会话绑定供应商的展示字段。removed 只在确认当前配置里
-// 没有这个标识时为 true；读取配置失败时名称为空、removed 为 false。
 type sessionProvider struct {
 	id      kernel.ProviderID
 	name    string

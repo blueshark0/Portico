@@ -2,8 +2,7 @@ package modelpricing
 
 import "strings"
 
-// CustomPrice 是用户为某个模型设置的价格，单位为美元 / 百万 token。
-// 缓存价为 nil 时按输入价推算（读取 × 0.1、写入 × 1.25）；显式的 0 按 0 计。
+// CustomPrice 的单位为美元 / 百万 token。缓存价留空时按输入价推算，显式填零表示免费。
 type CustomPrice struct {
 	Model             string
 	InputPerMTok      float64
@@ -14,13 +13,11 @@ type CustomPrice struct {
 
 const perMillion = 1_000_000
 
-// customKey 让自定义价格按模型名不区分大小写、忽略首尾空白匹配。
 func customKey(model string) string {
 	return strings.ToLower(strings.TrimSpace(model))
 }
 
-// SetCustomPrices 用给定列表整体替换自定义价格层，并清空查找缓存（含缓存的未命中），
-// 下一条请求立即按新价格计价。
+// SetCustomPrices 整体替换自定义价格，旧的查找结果（包括未命中）立即失效。
 func (s *Service) SetCustomPrices(prices []CustomPrice) {
 	layer := make(map[string]*PricingEntry, len(prices))
 	for _, price := range prices {

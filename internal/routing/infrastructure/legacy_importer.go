@@ -17,7 +17,7 @@ import (
 
 type LegacyImporter struct {
 	store *SQLiteStore
-	// appDir 为旧配置目录；为空时回退到 storage.AppDataDir()（默认行为）。
+	// 留空时从应用数据目录读取旧配置。
 	appDir string
 }
 
@@ -75,8 +75,7 @@ func (i *LegacyImporter) EnsureImported(ctx context.Context) error {
 		}
 		seenNames := make(map[string]struct{}, len(legacyProviders))
 		for idx, provider := range legacyProviders {
-			// 标识按 (平台, 名称) 换算，同平台重名会得到同一标识而互相覆盖；
-			// 旧版本在这里同样会因 UNIQUE(platform, name) 失败，这里明确报错而不是静默合并。
+			// 同平台重名会生成相同标识，写入时会互相覆盖。
 			if _, dup := seenNames[provider.Name]; dup {
 				return fmt.Errorf("旧配置 %s 平台存在重名供应商 %q，请修正后重启", platform, provider.Name)
 			}
@@ -86,8 +85,7 @@ func (i *LegacyImporter) EnsureImported(ctx context.Context) error {
 				position = idx + 1
 			}
 			profile.Providers = append(profile.Providers, domain.Provider{
-				// 旧 JSON 的整数 ID 同样由前端按 max+1 生成，不稳定；与库迁移、v1 快照
-				// 一样按 (平台, 名称) 换算，同一供应商在各处得到同一标识。
+				// 旧整数 ID 可能复用，按平台和名称换算才能与数据库迁移和 v1 快照一致。
 				ID:              kernel.LegacyProviderID(platform, provider.Name),
 				Name:            provider.Name,
 				APIURL:          provider.APIURL,
@@ -100,7 +98,7 @@ func (i *LegacyImporter) EnsureImported(ctx context.Context) error {
 				ModelMapping:    cloneStringMap(provider.ModelMapping),
 			})
 		}
-		// 旧 app.json 按名称记录默认供应商；这是格式边界上唯一一次按名称查找。
+		// 旧配置按名称记录默认供应商，仅导入时按名称查找。
 		if defaultName := legacySettings.DefaultProviderName(platform); defaultName != "" {
 			for _, provider := range profile.Providers {
 				if provider.Name == defaultName {

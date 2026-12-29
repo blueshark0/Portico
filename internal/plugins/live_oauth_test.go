@@ -14,7 +14,7 @@ import (
 	d "portico/internal/skills/domain"
 )
 
-// 只记录请求阶段和状态，避免输出 OAuth state、授权链接及注册凭据。
+// 授权链接的查询串含 OAuth state，日志中只取 URL 的主机和路径。
 type liveOAuthTransport struct {
 	t         *testing.T
 	challenge bool
@@ -34,9 +34,8 @@ func (tr *liveOAuthTransport) RoundTrip(r *http.Request) (*http.Response, error)
 	return resp, nil
 }
 
-// 显式运行才会在真实授权服务器动态注册客户端。仅访问授权入口，不登录、不换令牌。
+// 会向真实服务注册客户端，但不登录或换取令牌。样本版本见 docs/plugin-management/README.md。
 // PORTICO_LIVE_OAUTH=1 go test -count=1 -v ./internal/plugins -run '^TestLivePluginOAuth$/^figma$'
-// 服务 URL 和 Figma 请求头取自 docs/plugin-management/README.md 的固定版本清单。
 func TestLivePluginOAuth(t *testing.T) {
 	if os.Getenv("PORTICO_LIVE_OAUTH") != "1" {
 		t.Skip("set PORTICO_LIVE_OAUTH=1 for live OAuth registration")

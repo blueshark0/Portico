@@ -30,8 +30,7 @@ type GatewayRuntimeSnapshot struct {
 	Tools           []ToolInfo       `json:"tools,omitempty"`
 }
 
-// ToolCatalog 全部上游已发布工具的快照（按 serverID、公共名排序，输出稳定），
-// 供 UI 工具清单与诊断页使用。
+// ToolCatalog 返回按服务 ID 和公共名排序的工具快照。
 func (a *Aggregator) ToolCatalog() []ToolInfo {
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -46,8 +46,7 @@ func TestUnbindProvidersClearsOnlyRetiredProviders(t *testing.T) {
 	assertBinding(t, cache, repo, "codex", "s3", "pa")
 }
 
-// 已绑定会话在供应商退役时仍有在途请求：转发前拿到的 generation 已经过期，
-// 随后写回的续期与绑定都必须被丢弃，不能把会话重新绑回已删除的供应商。
+// 请求在供应商退役前发出，返回时携带的 generation 已过期。
 func TestUnbindProvidersDropsStaleWritesOfBoundSessions(t *testing.T) {
 	cache, service, repo := newRetirementTestCache(t)
 	bindForTest(t, cache, "claude", "s1", "pa")
@@ -69,7 +68,6 @@ func TestUnbindProvidersDropsStaleWritesOfBoundSessions(t *testing.T) {
 	assertBinding(t, cache, repo, "claude", "s1", "")
 }
 
-// 启动对账：库里指向已不存在供应商的绑定（崩溃窗口或升级迁移遗留）被解除。
 func TestReconcileProvidersRemovesDanglingBindings(t *testing.T) {
 	cache, service, repo := newRetirementTestCache(t)
 	bindForTest(t, cache, "claude", "live", "pa")
@@ -83,7 +81,6 @@ func TestReconcileProvidersRemovesDanglingBindings(t *testing.T) {
 	assertBinding(t, cache, repo, "claude", "dangling", "")
 	assertBinding(t, cache, repo, "codex", "other-platform", "deleted")
 
-	// 平台下没有任何可用供应商时，该平台的绑定全部解除。
 	if err := service.ReconcileProviders("claude", nil); err != nil {
 		t.Fatalf("ReconcileProviders(empty): %v", err)
 	}
@@ -114,13 +111,12 @@ func TestCacheInvalidateProvidersAdvancesGenerationOnlyForMatches(t *testing.T) 
 	}
 }
 
-// 续期按 60 秒节流落库，过期清理可能先删掉库里的行，而缓存条目仍在有效期内：
-// 这时只有缓存还指向退役的供应商，按库查询列不出它，必须按供应商让缓存失效。
+// 续期写入受节流限制，数据库中的绑定可能先于缓存过期。
 func TestUnbindProvidersInvalidatesCacheOnlyBindings(t *testing.T) {
 	cache, service, repo := newRetirementTestCache(t)
 	bindForTest(t, cache, "claude", "s1", "pa")
 	bindForTest(t, cache, "claude", "s2", "pb")
-	// 绕过 Service 直接删库，模拟过期清理先于缓存删掉了行。
+	// 直接删除绑定行，保留仍有效的缓存条目。
 	if err := repo.UnbindSession("claude", "s1"); err != nil {
 		t.Fatal(err)
 	}

@@ -46,9 +46,7 @@ type RequestLogPage struct {
 	PageSize int          `json:"page_size"`
 }
 
-// SessionUsage 是按 (platform, session_id) 聚合的用量摘要，供会话页把
-// 不可读的会话 ID 换成"N 次请求 / tokens / 费用 / 用过的模型"这类可读信息。
-// 只有成功转发后 relay 才会记录会话绑定，因此聚合只对已绑定会话有意义。
+// SessionUsage 按平台和会话 ID 汇总用量，会话页只查询已绑定的会话。
 type SessionUsage struct {
 	SessionID    string   `json:"session_id"`
 	Requests     int      `json:"requests"`

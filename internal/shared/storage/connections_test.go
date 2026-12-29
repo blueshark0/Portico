@@ -47,9 +47,7 @@ func TestConnectionLifecycle(t *testing.T) {
 	}
 }
 
-// A read-only pool cannot checkpoint, so if it closes last the writer's final
-// checkpoint is skipped and -wal/-shm stay behind. Map iteration would pick that
-// order about half the time, hence the repetition.
+// 若按 map 的遍历顺序关闭，只读池可能最后退出并留下 WAL 文件。重复测试更容易发现这种情况。
 func TestCloseConnectionsClosesInReverseRegistrationOrder(t *testing.T) {
 	for i := range 16 {
 		path := filepath.Join(t.TempDir(), "app.db")

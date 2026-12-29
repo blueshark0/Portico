@@ -10,9 +10,7 @@ import (
 	"time"
 )
 
-// upstreamClientOptions 决定复用哪个共享 client：相同 proxyURL 与 TLS 选项
-// 组合复用同一个 http.Client，使 keep-alive 连接得以复用。每请求新建
-// Transport 会导致连接零复用、goroutine 与 TCP 连接随请求速率线性泄漏。
+// 仅在代理和 TLS 设置都相同时复用连接池，避免不同供应商的安全设置互相影响。
 type upstreamClientOptions struct {
 	proxyURL           string
 	insecureSkipVerify bool
@@ -33,14 +31,11 @@ func (s *Server) upstreamClientFor(opts upstreamClientOptions) (*http.Client, er
 		transport.Proxy = relayProxyWithNoProxy(proxyURL)
 	}
 	if opts.insecureSkipVerify {
-		// 仅当 provider 显式开启 insecureSkipVerify 时才跳过证书校验
-		// （如本地抓包代理调试），绝不因"配置了代理"而全局关闭。
+		// 配置代理本身不能关闭证书校验。
 		// #nosec G402 -- provider 级显式开关。
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	}
-	// 不设置 client.Timeout：整体超时会掐断超长的 SSE 流（此前 900s 上限
-	// 会截断超过 15 分钟的流），请求取消由客户端 context 传播驱动，
-	// 各阶段期限由 Transport 的拨号/TLS/响应头超时控制。
+	// 整体超时会中断长时间运行的 SSE 流，只限制拨号、TLS 握手和等待响应头的时间。
 	client := &http.Client{Transport: transport}
 	if s.upstreamClients == nil {
 		s.upstreamClients = make(map[upstreamClientOptions]*http.Client)

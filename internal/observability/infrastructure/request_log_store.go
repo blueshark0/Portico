@@ -19,8 +19,7 @@ const requestLogCheckpointThreshold = 1000
 
 var requestLogWriteMu sync.Mutex
 
-// requestLogDataVersion 在 request_log 每次成功写入/删除后递增，供统计缓存
-// 判断结果是否仍然有效（见 ttlCache 的 version）。
+// 日志写入、删除或回填后递增版本，使相应的统计缓存失效。
 var requestLogDataVersion atomic.Uint64
 
 func currentRequestLogDataVersion() uint64 {
@@ -128,9 +127,8 @@ func EnsureRequestLogTableWithDB(db *sql.DB) error {
 		return err
 	}
 
-	// total_cost/has_pricing 不带 DEFAULT：NULL 表示"尚未计算"，由
-	// backfillRequestLogCosts 回填；新写入总是带值。pricing_kind/pricing_key 为 NULL
-	// 的已定价旧行来自加列之前，界面上不显示计价来源。
+	// 费用列不能设默认值。NULL 表示尚未计算，包括定价服务不可用时写入的记录。
+	// 已计价的旧行可能缺少计价来源，界面会省略该信息。
 	if err := storage.EnsureColumns(db, "request_log", []storage.ColumnDef{
 		{Name: "created_at", Definition: "DATETIME"},
 		{Name: "response_model", Definition: "TEXT"},
@@ -143,7 +141,7 @@ func EnsureRequestLogTableWithDB(db *sql.DB) error {
 		{Name: "pricing_kind", Definition: "TEXT"},
 		{Name: "pricing_key", Definition: "TEXT"},
 		{Name: "session_id", Definition: "TEXT"},
-		// provider_id 为 NULL 表示"尚未换算"，由 backfillRequestLogProviderIDs 回填；新写入总是带值。
+		// 旧记录用 NULL 表示标识待回填，缺少名称无法换算时写入空串。
 		{Name: "provider_id", Definition: "TEXT"},
 	}); err != nil {
 		return err
@@ -158,7 +156,7 @@ func EnsureRequestLogTableWithDB(db *sql.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_request_log_platform_provider_id_created_at ON request_log(platform, provider_id, created_at DESC)",
 		"CREATE INDEX IF NOT EXISTS idx_request_log_created_at ON request_log(created_at)",
 		"CREATE INDEX IF NOT EXISTS idx_request_log_platform_session ON request_log(platform, session_id)",
-		// 名称只是展示快照，不再按名称筛选或分组，旧的名称索引直接删除。
+		// 按供应商标识筛选后，名称快照不再需要单独建索引。
 		"DROP INDEX IF EXISTS idx_request_log_provider_created_at",
 		"DROP INDEX IF EXISTS idx_request_log_platform_provider_created_at",
 	}
@@ -170,8 +168,7 @@ func EnsureRequestLogTableWithDB(db *sql.DB) error {
 	return nil
 }
 
-// ensureRequestLogUnpricedIndex 让启动检查只与待回填行数成正比：建索引时全表扫描
-// 一次，之后行回填完成就立刻离开这个部分索引。
+// 已回填的行会离开部分索引，后续启动只需查找剩余行。
 func ensureRequestLogUnpricedIndex(db *sql.DB) error {
 	requestLogWriteMu.Lock()
 	defer requestLogWriteMu.Unlock()
@@ -179,9 +176,8 @@ func ensureRequestLogUnpricedIndex(db *sql.DB) error {
 	return err
 }
 
-// RunRequestLogCostMaintenance 建立待回填索引并回填尚未计算费用的历史行。首次升级时耗时
-// 与历史数据量成正比，因此由启动后的后台维护调用，不阻塞窗口出现；中途退出下次启动继续。
-// 已有费用的行不会重算：费用在写入时冻结。
+// RunRequestLogCostMaintenance 首次建索引和回填耗时随历史数据量增长，须在后台执行。
+// 只补算尚无费用的记录，已写入的金额保持不变。
 func RunRequestLogCostMaintenance(pricing *modelpricing.Service) error {
 	db, err := storage.DB(storage.RequestLogDBName)
 	if err != nil {
@@ -193,14 +189,10 @@ func RunRequestLogCostMaintenance(pricing *modelpricing.Service) error {
 	return backfillRequestLogCosts(db, pricing)
 }
 
-// backfillRequestLogCosts 为补列前写入的历史行（total_cost IS NULL）按当前
-// 定价一次性计算并回填 total_cost/has_pricing/pricing_kind/pricing_key，让费用档位过滤
-// 与统计对旧数据依然生效。分批提交便于中断后重试；完成后部分索引为空。
-// 每批提交都会推进数据版本，统计缓存随之失效。
+// 按当前价格分批回填。每批提交后统计缓存失效，中断后只需处理剩余记录。
 func backfillRequestLogCosts(db *sql.DB, pricing *modelpricing.Service) error {
 	if pricing == nil {
-		// 定价服务不可用时保留 NULL 标记，下次启动重试；
-		// 这些行仅在费用档位过滤下暂时不可见。
+		// 保留 NULL 等下次启动重试，回填前无法按费用档位筛选这些记录。
 		return nil
 	}
 	var afterID int64

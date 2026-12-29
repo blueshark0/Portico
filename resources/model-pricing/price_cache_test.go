@@ -6,7 +6,7 @@ import (
 )
 
 func TestTailMatchIsDeterministicAcrossServices(t *testing.T) {
-	// 同一模型名只有第三方转售价：候选按「排名 → 前缀层级 → key」稳定排序，aa-provider 优先。
+	// 两家转售方排名和前缀层级相同，须按键名决定先后。
 	const model = "zz-deterministic-alias-pro"
 	external := map[string]PricingEntry{
 		"zz-provider/" + model: {InputCostPerToken: 1},

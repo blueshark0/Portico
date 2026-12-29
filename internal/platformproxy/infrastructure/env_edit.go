@@ -15,8 +15,7 @@ type envAssignment struct {
 	line       string
 }
 
-// readEnvFieldValues 保存目标 key 的完整原始赋值行（含原换行），因此重复
-// key、export、引号、注释和原有顺序都可以在关闭时恢复。nil 表示原本不存在。
+// 快照按顺序保存每条赋值的原文和换行，便于恢复重复键、export、引号和注释。缺失键读作 nil。
 func readEnvFieldValues(data []byte, keys []string) (map[string][]string, error) {
 	lines := splitEnvLines(string(data))
 	values := make(map[string][]string, len(keys))
@@ -41,15 +40,14 @@ func envEffectiveValues(data []byte, keys []string) (map[string]string, error) {
 			return nil, err
 		}
 		if len(assignments) != 0 {
-			// 与现有 parseEnvFile 的 map 覆盖语义一致：最后一个赋值生效。
+			// 判断代理状态时以最后一次赋值为准。
 			values[key] = assignments[len(assignments)-1].value
 		}
 	}
 	return values, nil
 }
 
-// setEnvField 只替换已有赋值的 value 区间。注释、空行、export、键顺序和
-// 其他内容保持原样；所有重复赋值一起更新，避免不同行残留不同有效值。
+// 缺失的键追加到文件末尾。已有键只替换值，所有重复赋值一起更新，避免残留旧值。
 func setEnvField(data []byte, key, value string) ([]byte, error) {
 	lines := splitEnvLines(string(data))
 	assignments, err := findEnvAssignments(lines, key)
@@ -71,8 +69,8 @@ func setEnvField(data []byte, key, value string) ([]byte, error) {
 	return []byte(strings.Join(lines, "")), nil
 }
 
-// restoreEnvField 用接入前的原始赋值行替换当前目标 key。原本不存在的 key
-// 删除其所有当前赋值；其他行及其相对顺序不变。
+// 赋值数量变化时，在首个现有位置恢复原始行，其他键的相对顺序保持不变。
+// 快照中缺失的键要移除全部赋值，当前已不存在的键则在末尾恢复。
 func restoreEnvField(data []byte, key string, originalLines []string) ([]byte, error) {
 	for _, line := range originalLines {
 		assignments, err := findEnvAssignments([]string{line}, key)

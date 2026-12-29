@@ -10,9 +10,7 @@ import (
 	"portico/internal/routing/domain"
 )
 
-// migrateModelMappingSchemes performs the one-time legacy backfill. The
-// completion marker is important: an intentionally empty scheme list must not
-// be repopulated from the compatibility mirror on the next application start.
+// 迁移完成标记防止重启时从兼容字段恢复用户已清空的映射方案。
 func migrateModelMappingSchemes(db *sql.DB) error {
 	ctx := context.Background()
 	tx, err := db.BeginTx(ctx, nil)

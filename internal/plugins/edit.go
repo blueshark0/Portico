@@ -271,7 +271,7 @@ func (s *Service) Save(id, name string, v Draft) (Catalog, error) {
 	}
 	var cat Catalog
 	if !p.Enabled || p.Pending != nil || r.Pending != nil {
-		// 暂停时只保存草稿内容。已失败的撤回由用户单独重试。
+		// 暂停或待确认时保存编辑但不分发，撤回失败需由用户单独重试。
 		if err = s.persist(st); err == nil {
 			cat = s.view(st, p.ID, nil)
 		}

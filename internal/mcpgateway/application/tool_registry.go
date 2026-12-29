@@ -14,10 +14,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// registerToolsLocked 把上游工具注册进单例 server 与注册表。调用方必须持有 a.mu。
-// 冲突处理：同一上游内消毒后重名 → 跳过；跨上游公共名冲突（注册表已被别的
-// serverID 占用）→ 跳过并 log，先注册者保留——避免后者静默替换前者 handler、
-// 以及任一上游被禁用时误删共享公共名对应的工具。
+// 持锁将工具注册到对应的共享或独立服务。目录内重名时保留先注册者，
+// 避免覆盖已有处理器或在禁用另一上游时误删工具。
 func (a *Aggregator) registerToolsLocked(up *upstream, tools []*mcp.Tool) {
 	seen := make(map[string]bool, len(tools))
 	for _, tool := range tools {
@@ -47,8 +45,7 @@ func (a *Aggregator) registerToolsLocked(up *upstream, tools []*mcp.Tool) {
 	}
 }
 
-// newToolInfo 生成工具的 UI 快照；schema 以发布到下游的消毒结果为准。
-// schema 序列化失败时降级为空串而不是让整个注册失败。
+// UI 快照复用发布时的 schema，序列化失败仅留空该字段。
 func newToolInfo(up *upstream, tool *mcp.Tool, public string, schema any) ToolInfo {
 	info := ToolInfo{
 		ServerID:     up.cfg.ID,
@@ -69,8 +66,7 @@ func newToolInfo(up *upstream, tool *mcp.Tool, public string, schema any) ToolIn
 	return info
 }
 
-// onUpstreamToolsChanged 上游发出 notifications/tools/list_changed 时触发
-// 该上游的工具重拉与注册表刷新（不断开连接）。
+// 收到工具变更通知后沿用现有会话刷新目录。
 func (a *Aggregator) onUpstreamToolsChanged(id int64) {
 	a.mu.Lock()
 	if a.closed {
@@ -107,7 +103,7 @@ func (a *Aggregator) refreshTools(id int64, session UpstreamSession, gen int64) 
 	defer a.mu.Unlock()
 	up := a.ups[id]
 	if up == nil || up.session != session || up.generation != gen || a.closed {
-		return // 期间已重连/禁用/删除/关闭，旧会话的刷新结果作废
+		return
 	}
 	a.removeToolsLocked(up)
 	a.registerToolsLocked(up, tools)
@@ -138,9 +134,8 @@ func (a *Aggregator) removeToolsLocked(up *upstream) {
 	}
 }
 
-// detachLocked 摘除上游全部工具并异步关闭会话，但保留记录；
-// 同时递增代际使进行中的连接结果作废。调用方必须持有 a.mu，
-// 并在本批摘除结束后调用 flushCatalogLocked。
+// detachLocked 保留上游记录并递增代际，使在途连接失效。
+// 调用方须持锁，批量摘除后统一调用 flushCatalogLocked。
 func (a *Aggregator) detachLocked(up *upstream) {
 	a.genSeq++
 	up.generation = a.genSeq
@@ -151,12 +146,11 @@ func (a *Aggregator) detachLocked(up *upstream) {
 		a.wg.Add(1)
 		go func() {
 			defer a.wg.Done()
-			_ = session.Close() // stdio：SDK 已实现 stdin 关闭→5s→SIGTERM→SIGKILL
+			_ = session.Close() // stdio 关闭会等待子进程退出，不能占用聚合器的锁
 		}()
 	}
 }
 
-// teardownLocked 摘除连接并删除记录。调用方必须持有 a.mu。
 func (a *Aggregator) teardownLocked(id int64) {
 	up, ok := a.ups[id]
 	if !ok {
@@ -204,16 +198,14 @@ func (a *Aggregator) makeCallHandler(ref toolRef) mcp.ToolHandler {
 		callCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 		defer cancel()
 
-		// Arguments 为 json.RawMessage，赋给 any 后按原始字节转发，不做二次编解码
+		// 保留 json.RawMessage，避免把参数解码为通用对象后丢失数字精度。
 		res, err := session.CallTool(callCtx, &mcp.CallToolParams{
 			Name:      ref.upstreamName,
 			Arguments: req.Params.Arguments,
 		})
 		if err != nil {
-			// 我方上下文结束（调用方取消或本工具超时）不代表上游故障：
-			// 误拆共享会话会中断该上游上并发的无关调用并重启 stdio 进程。
-			// 只有非上下文类错误才按传输故障判离线重连；工具级错误
-			// （res.IsError）原样透传不判离线。
+			// 调用方取消或超时无需拆除共享会话，否则会中断并发调用。
+			// 工具级错误随结果透传，只有调用本身失败才检查上游状态。
 			if callCtx.Err() != nil {
 				return toolErrorResult(fmt.Sprintf("调用已取消或超时: %v", err)), nil
 			}
@@ -239,15 +231,14 @@ func (a *Aggregator) makeCallHandler(ref toolRef) mcp.ToolHandler {
 	}
 }
 
-// flushCatalogLocked 在一批摘除结束后重建一次目录；没有工具被摘除时不做任何事。
+// 批量摘除工具后只重建一次目录。
 func (a *Aggregator) flushCatalogLocked() {
 	if a.catalogDirty {
 		a.updateCatalogLocked()
 	}
 }
 
-// updateCatalogLocked 只在注册表变化时排序和比较。ToolInfo 的字段都是值类型，
-// 调用方拿到浅拷贝也不会影响内部状态。
+// 目录按内容比较，重复通知不应推进版本。ToolInfo 只含值字段，浅拷贝即可隔离调用方。
 func (a *Aggregator) updateCatalogLocked() {
 	a.catalogDirty = false
 	out := make([]ToolInfo, 0, len(a.tools))
@@ -273,9 +264,8 @@ func toolErrorResult(msg string) *mcp.CallToolResult {
 	}
 }
 
-// sanitizeInputSchema 防御 AddTool 的 panic 约定：InputSchema 必须为 type=object
-// 的 JSON Schema。上游 schema 合法时以 json.RawMessage 原样透传保真，
-// 否则降级为宽松 object schema 并记录日志。
+// SDK 注册工具时要求输入 schema 为 object，否则会 panic。
+// 缺失、无法序列化或类型不符时用宽松的 object schema。
 func sanitizeInputSchema(serverName string, tool *mcp.Tool) any {
 	permissive := map[string]any{"type": "object"}
 	if tool.InputSchema == nil {

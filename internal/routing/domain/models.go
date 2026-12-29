@@ -239,9 +239,8 @@ func normalizeAPIKeys(provider *Provider) {
 	provider.APIKey = provider.EffectiveAPIKey()
 }
 
-// normalizeModelMappingSchemes keeps ModelMapping as the compatibility mirror of
-// the active scheme. A nil scheme slice denotes a legacy profile; an explicitly
-// empty slice must stay empty so deleted schemes are never resurrected.
+// 只有方案列表为 nil 时才从旧映射迁移，显式空列表必须保持为空。
+// 兼容字段只保留当前启用的映射。
 func normalizeModelMappingSchemes(provider *Provider) {
 	if provider.ModelMappingSchemes == nil {
 		provider.ModelMappingSchemes = []ModelMappingScheme{}
@@ -412,8 +411,7 @@ func (p *Provider) GetEffectiveModel(requestedModel string) string {
 	if mappedModel, exists := p.ModelMapping[requestedModel]; exists {
 		return mappedModel
 	}
-	// 多个通配符同时命中时按特异性取最具体的一条：Go map 遍历序随机，
-	// 取"第一个命中"会让同一请求在不同时刻映射到不同模型。
+	// Go map 遍历顺序不固定，取首个匹配项会让同一请求映射到不同模型。
 	bestPattern, bestReplacement, found := "", "", false
 	for pattern, replacement := range p.ModelMapping {
 		if !matchWildcard(pattern, requestedModel) {
@@ -429,8 +427,7 @@ func (p *Provider) GetEffectiveModel(requestedModel string) string {
 	return requestedModel
 }
 
-// wildcardMoreSpecific 判断 a 是否比 b 更特异：字面字符更多者优先，
-// 平局按字典序，保证结果与 map 遍历顺序无关。
+// 优先选去掉通配符后字节数更多的模式，长度相同则按字典序选取。
 func wildcardMoreSpecific(a, b string) bool {
 	la := len(strings.ReplaceAll(a, "*", ""))
 	lb := len(strings.ReplaceAll(b, "*", ""))

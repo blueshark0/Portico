@@ -43,7 +43,7 @@ func TestLocalCLIs(t *testing.T) {
 	agg := gateway.NewAggregator(emptyRepo{}, gateway.AggregatorOptions{})
 	agg.Start(t.Context())
 	handler := agg.Handler()
-	// 计数只用于区分旧会话的本地拒绝和网关拒绝，不记录请求内容。
+	// 旧会话可能在本地拒绝调用，需确认请求确实到达网关。
 	var attempted atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer portico" || r.Header.Get("X-Portico-Binding") != "" {
@@ -200,8 +200,7 @@ func TestLocalCLIs(t *testing.T) {
 			}
 		})
 	}
-	// 复用同一线程和当前工具目录，分别在 Claude 请求与工具调用之间、
-	// Codex 两次调用之间关闭共享服务。新会话另行验证网关重新接入。
+	// 即使客户端仍列出已停用的工具，网关也必须拒绝调用。
 	t.Run("open-session", func(t *testing.T) {
 		_, err := s.Switch(id, "", true)
 		check(t, err)
@@ -277,7 +276,7 @@ func TestLocalCLIs(t *testing.T) {
 		_, err = s.Save(id, "", second)
 		check(t, err)
 		wait(t, 2)
-		// 每次重新启动客户端读取实际配置，避免把 SDK 或旧会话行为当成客户端重载。
+		// 用新进程验证磁盘配置，排除旧会话缓存的影响。
 		assertCodex := func(stage string, connected, active, hasSample bool) {
 			t.Run(stage, func(t *testing.T) {
 				thread := openCodex(t, localCommand(t, home, "codex", "http://127.0.0.1:1")("app-server"))
@@ -590,7 +589,7 @@ func TestSharedGatewayOpenSessions(t *testing.T) {
 		}
 	}
 
-	// 恢复接入后删除唯一仍启用的服务。已建立的两个会话都应拒绝旧工具。
+	// 旧会话应拒绝已删除的工具，同时保留对其他插件的访问。
 	for _, c := range clients {
 		check(t, s.IndependentGateway(c, true))
 	}

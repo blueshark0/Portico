@@ -27,13 +27,12 @@ func (s *Server) readRequestBody(c *gin.Context) ([]byte, error) {
 	return data, nil
 }
 
-// MCPOAuthCallbackPath 上游 MCP 服务 OAuth 授权的回调路径（即注册的 redirect_uri 的路径部分）。
+// MCPOAuthCallbackPath 必须与注册给授权服务器的回调路径一致。
 const MCPOAuthCallbackPath = "/mcp/oauth/callback"
 
 func (s *Server) registerRoutes(router gin.IRouter) {
 	if s.mcpOAuthCallback != nil {
-		// 必须注册在入站鉴权中间件之前：这个请求由授权服务器的浏览器重定向
-		// 触发，带不了占位 token。它不接触任何供应商凭证，自身靠一次性 state 校验。
+		// 浏览器重定向不带 CLI 占位 token，回调须在入站鉴权前注册，单独校验一次性 state。
 		router.GET(MCPOAuthCallbackPath, gin.WrapH(s.mcpOAuthCallback))
 	}
 	router.Use(s.inboundAuthMiddleware())
@@ -43,8 +42,7 @@ func (s *Server) registerRoutes(router gin.IRouter) {
 	router.POST("/gemini/v1beta/*proxyPath", s.proxyHandler(kernel.PlatformGemini, ""))
 	router.POST("/gemini/v1/*proxyPath", s.proxyHandler(kernel.PlatformGemini, ""))
 	if s.mcpGateway != nil {
-		// MCP streamable HTTP 使用 POST（消息）/GET（SSE 流）/DELETE（会话终止）；
-		// SDK handler 自管 body 与 SSE 写出，不走 readRequestBody/proxyHandler。
+		// MCP SDK 自行处理消息、SSE 和会话终止，代理不能提前读取请求体。
 		router.Any("/mcp", gin.WrapH(s.mcpGateway.Handler()))
 	}
 }
@@ -78,8 +76,7 @@ func (s *Server) proxyHandler(platform kernel.Platform, defaultEndpoint string) 
 			RequestMeta: requestMeta,
 		}
 		if ok, err := s.routeToManualProvider(ctx); !ok {
-			// 响应已开始写出（SSE 中途失败，或上游错误已原样透传）时不能
-			// 再追加 JSON——那会往已发出的字节流里插入非法内容。
+			// 追加 JSON 会破坏已写出的 SSE 流或上游错误响应。
 			if c.Writer.Written() {
 				c.Abort()
 				return
@@ -93,8 +90,6 @@ func (s *Server) proxyHandler(platform kernel.Platform, defaultEndpoint string) 
 	}
 }
 
-// inboundCredentialHeaderNames 是客户端可能携带的认证/敏感头：其中要么是
-// 本地占位 token，要么是用户环境里的真实密钥，任何一种都不能转发给上游。
 var inboundCredentialHeaderNames = []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Cookie"}
 
 func stripInboundCredentialHeaders(headers map[string]string) {
@@ -108,9 +103,7 @@ func stripInboundCredentialHeaders(headers map[string]string) {
 	}
 }
 
-// applyProviderCredentials 先剥离客户端凭证再无条件注入供应商凭证。
-// 旧行为（仅当客户端带 Authorization 才替换）在客户端改发 x-api-key 时
-// 会既不注入供应商 key、又把用户真实 key 原样发给第三方。
+// 即使供应商没有可用密钥，也要先剥离客户端的占位 token 和真实凭证。
 func applyProviderCredentials(headers map[string]string, platform kernel.Platform, provider *routingdomain.Provider) {
 	stripInboundCredentialHeaders(headers)
 	apiKey := provider.EffectiveAPIKey()
@@ -121,7 +114,7 @@ func applyProviderCredentials(headers map[string]string, platform kernel.Platfor
 	case kernel.PlatformGemini:
 		headers["X-Goog-Api-Key"] = apiKey
 	case kernel.PlatformClaude:
-		// Anthropic 官方 API 认 x-api-key，多数中转商认 Authorization：同时提供。
+		// 同时兼容 Anthropic 官方 API 和使用 Bearer 认证的中转商。
 		headers["Authorization"] = "Bearer " + apiKey
 		headers["X-Api-Key"] = apiKey
 	default:
@@ -144,8 +137,7 @@ func (s *Server) forwardRequest(fwdCtx *ForwardContext) (bool, error) {
 		IsFast:     fwdCtx.IsFast,
 	}
 	start := time.Now()
-	// 入队必须在任何可能失败的步骤之前注册：代理地址非法、建连失败等
-	// 提前返回的请求同样要留下一条日志。
+	// 代理配置错误或建连失败的请求也要记入日志。
 	defer func() {
 		requestLog.DurationSec = time.Since(start).Seconds()
 		s.enqueueRequestLog(requestLog)
@@ -157,9 +149,7 @@ func (s *Server) forwardRequest(fwdCtx *ForwardContext) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("invalid proxy URL: %w", err)
 	}
-	// 使用客户端请求 context，让断开/取消立即取消上游请求；不设置整体超时，
-	// 避免掐断超长 SSE 流。直接使用共享 client，避免第三方库为每个请求构造
-	// 完整 curl 调试串（其中包含请求体和凭证）。
+	// 上游请求随客户端断开而取消。调试时不要把请求体和凭证拼进命令。
 	req, err := newUpstreamRequest(c.Request.Context(), targetURL, fwdCtx, headers)
 	if err != nil {
 		return false, err
@@ -181,8 +171,6 @@ func (s *Server) forwardRequest(fwdCtx *ForwardContext) (bool, error) {
 	return s.relayErrorResponse(fwdCtx, resp)
 }
 
-// upstreamRequestHeaders 生成发往上游的请求头：客户端凭证换成供应商凭证，
-// 并补上默认的 Accept 与 Content-Type。
 func upstreamRequestHeaders(fwdCtx *ForwardContext) map[string]string {
 	headers := cloneMap(fwdCtx.Headers)
 	applyProviderCredentials(headers, fwdCtx.Platform, fwdCtx.Provider)
@@ -190,14 +178,12 @@ func upstreamRequestHeaders(fwdCtx *ForwardContext) map[string]string {
 		headers["Accept"] = "application/json"
 	}
 	if _, ok := headers["Content-Type"]; !ok {
-		// xrequest 原来会为带 body 的请求补这个默认值；保留该兼容行为。
+		// 沿用旧请求库为 JSON 请求补全类型的行为。
 		headers["Content-Type"] = "application/json"
 	}
 	return headers
 }
 
-// newUpstreamRequest 构造发往上游的 POST 请求：body 原样透传，query 追加到
-// 目标 URL，请求头逐个单值写入。
 func newUpstreamRequest(ctx context.Context, targetURL string, fwdCtx *ForwardContext, headers map[string]string) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(
 		ctx,
@@ -221,8 +207,6 @@ func newUpstreamRequest(ctx context.Context, targetURL string, fwdCtx *ForwardCo
 	return req, nil
 }
 
-// relaySuccessResponse 把 2xx 响应写回客户端，途中由 hook 链采集首 token
-// 耗时与用量。Codex 的成败由流内终止事件决定，而不是 HTTP 200。
 func (s *Server) relaySuccessResponse(
 	fwdCtx *ForwardContext,
 	resp *http.Response,
@@ -246,10 +230,8 @@ func (s *Server) relaySuccessResponse(
 	return copyErr == nil, copyErr
 }
 
-// relayErrorResponse 处理非 2xx：把上游状态码、响应头与错误体原样透传给客户端
-// （400 的参数错误详情、429 的限流原因与 Retry-After 都不能丢），同时返回失败，
-// 让会话粘滞不绑定该供应商。错误体另经 collector 截断后打进应用日志，
-// 否则 UI 里只剩一个状态码，排查不到真实原因。
+// 客户端需要上游的错误详情和重试提示，只有日志副本可以截断。
+// 原样转发错误后仍须返回失败，以免新会话绑定到该供应商。
 func (s *Server) relayErrorResponse(fwdCtx *ForwardContext, resp *http.Response) (bool, error) {
 	var errBody upstreamErrorCollector
 	if _, copyErr := writeUpstreamResponse(fwdCtx.GinCtx.Writer, resp, errBody.hook); copyErr != nil {

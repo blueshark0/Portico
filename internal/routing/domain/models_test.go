@@ -237,8 +237,7 @@ func TestGetEffectiveModelPrefersMostSpecificWildcardDeterministically(t *testin
 		"claude-*":        "generic/*",
 		"claude-sonnet-*": "sonnet/*",
 	}}
-	// 多个通配符同时命中时必须确定性地选最特异的一条，
-	// 不能随 map 遍历序漂移；重复多次以捕捉随机性回归。
+	// 重复匹配以检测结果是否依赖 map 遍历顺序。
 	for i := 0; i < 100; i++ {
 		if got := provider.GetEffectiveModel("claude-sonnet-4.5"); got != "sonnet/4.5" {
 			t.Fatalf("iteration %d: GetEffectiveModel = %q, want %q", i, got, "sonnet/4.5")

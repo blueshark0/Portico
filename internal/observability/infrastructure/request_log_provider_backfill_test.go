@@ -50,8 +50,6 @@ func TestRequestLogUpgradeReplacesNameIndexesWithProviderIDIndexes(t *testing.T)
 	}
 }
 
-// 旧行按 (平台, 名称快照) 换算标识，与 app.db、session.db 的迁移得到同一结果；
-// 名称为空的行写入空串离开队列。回填可以中断，下次启动从剩余行继续。
 func TestBackfillRequestLogProviderIDs(t *testing.T) {
 	db := openRequestLogTestDB(t, filepath.Join(t.TempDir(), "request_log.db"), 1, 1)
 	if _, err := db.Exec(v1RequestLogSchema); err != nil {
@@ -64,7 +62,7 @@ func TestBackfillRequestLogProviderIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < requestLogProviderBatchSize+10; i++ { // 跨批次
+	for i := 0; i < requestLogProviderBatchSize+10; i++ {
 		row := seed[i%len(seed)]
 		if _, err := tx.Exec(`INSERT INTO request_log(platform, provider, created_at) VALUES (?, ?, ?)`,
 			row.platform, row.name, time.Now().UTC().Format(timeLayout)); err != nil {
@@ -131,7 +129,6 @@ func TestBackfillRequestLogProviderIDs(t *testing.T) {
 	}
 }
 
-// 按标识分组：同一供应商改名前后的日志合并成一项，同名的不同供应商分成两项。
 func TestProviderDailyStatsGroupsByProviderID(t *testing.T) {
 	// ProviderDailyStats 统计的是真实时钟下的"今天"，日志就写在当前时刻。
 	db := setupRangeQueryTestDB(t)
@@ -159,7 +156,7 @@ func TestProviderDailyStatsGroupsByProviderID(t *testing.T) {
 	for _, stat := range stats {
 		requests[stat.ProviderID] = stat.TotalRequests
 	}
-	// 回填前的旧行按回填后的标识归组：Alpha 的两条旧行与一条已回填的行合为一项，Beta 单独一项。
+	// 待回填的旧行和已回填的行必须按同一标识合并。
 	betaID := kernel.LegacyProviderID(kernel.PlatformClaude, "Beta")
 	if len(stats) != 5 || requests["p-renamed"] != 2 || requests["p-a"] != 1 || requests["p-b"] != 1 ||
 		requests[alphaID] != 3 || requests[betaID] != 1 {

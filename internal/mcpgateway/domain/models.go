@@ -32,11 +32,9 @@ const (
 // DefaultOAuthClientName 动态客户端注册时默认上报的客户端名称。
 const DefaultOAuthClientName = "Portico"
 
-// MaxOAuthClientNameLen 自定义客户端名称的长度上限。
 const MaxOAuthClientNameLen = 64
 
-// namePattern 约束服务名落在 MCP 工具名字符合法集 [A-Za-z0-9_-] 内，
-// 这样拼接公共工具名时无需二次消毒。
+// 服务名直接用作工具名前缀，必须限定字符集。
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`)
 
 const (
@@ -68,7 +66,7 @@ type McpServer struct {
 	UpdatedAt         time.Time `json:"updatedAt"`
 }
 
-// Normalize 规整字段：按类型清理无关字段、补默认值。
+// Normalize 按传输类型清理无关字段并补默认值。
 func (s *McpServer) Normalize() {
 	if s.Type == ServerTypeStdio {
 		s.URL = ""
@@ -95,13 +93,11 @@ func (s *McpServer) Normalize() {
 	}
 }
 
-// Validate 校验配置合法性。
 func (s *McpServer) Validate() error {
 	if !namePattern.MatchString(s.Name) {
 		return fmt.Errorf("名称需匹配 ^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$：%q", s.Name)
 	}
-	// 公共工具名是 <name>__<tool>：name 中禁止出现连续下划线 "__"，
-	// 否则 (a, b__c) 与 (a__b, c) 撞名，命名空间失去单射性。
+	// 服务名包含分隔符时，(a, b__c) 和 (a__b, c) 会生成同一个公共名。
 	if strings.Contains(s.Name, "__") {
 		return fmt.Errorf("名称不能包含连续下划线 \"__\"（与工具命名空间分隔符冲突）：%q", s.Name)
 	}
@@ -183,10 +179,9 @@ func (s *McpServer) EffectiveOAuthClientName() string {
 	return DefaultOAuthClientName
 }
 
-// OAuthIdentityEquals 两份配置是否共用同一套 OAuth 凭证：端点或客户端身份
-// 任一变化，已保存的客户端注册与令牌都不再适用。
+// OAuthIdentityEquals 判断两份配置能否共用已保存的客户端注册和令牌。
 func (s *McpServer) OAuthIdentityEquals(other McpServer) bool {
-	// 自动检测和显式 OAuth 使用相同的身份。两者切换不应丢弃同一端点的令牌。
+	// 仅切换自动检测与显式 OAuth 时，可保留端点和客户端信息均相同的凭证。
 	compatible := s.AuthType == other.AuthType ||
 		s.AuthType == AuthTypeAuto && other.AuthType == AuthTypeOAuth ||
 		s.AuthType == AuthTypeOAuth && other.AuthType == AuthTypeAuto
@@ -197,8 +192,7 @@ func (s *McpServer) OAuthIdentityEquals(other McpServer) bool {
 		s.OAuthClientSecret == other.OAuthClientSecret
 }
 
-// Fingerprint 配置指纹：影响上游连接与工具集的字段变化时指纹变化，
-// 聚合器据此判断是否需要重建上游会话。
+// Fingerprint 只包含决定是否重建上游会话的配置。
 func (s *McpServer) Fingerprint() string {
 	payload := struct {
 		Name       string            `json:"n"`
@@ -209,7 +203,7 @@ func (s *McpServer) Fingerprint() string {
 		URL        string            `json:"u"`
 		Headers    map[string]string `json:"h"`
 		TimeoutSec int               `json:"to"`
-		// omitempty：未启用 OAuth 的既有配置指纹保持不变，升级后不会无故重连。
+		// 省略空字段，保留未启用 OAuth 时的旧指纹，避免升级触发重连。
 		AuthType          AuthType `json:"at,omitempty"`
 		OAuthClientName   string   `json:"ocn,omitempty"`
 		OAuthClientID     string   `json:"oci,omitempty"`
@@ -230,8 +224,7 @@ type TestResult struct {
 	DurationMs int64  `json:"durationMs"`
 }
 
-// OAuthCredential 一个上游服务的 OAuth 客户端注册与令牌，由网关代持。
-// 端点与客户端身份随令牌一起保存，重启后无需重新发现或注册即可刷新令牌。
+// OAuthCredential 保存刷新所需的端点和客户端身份，重启后无需重新发现或注册。
 type OAuthCredential struct {
 	ServerID     int64
 	ClientID     string

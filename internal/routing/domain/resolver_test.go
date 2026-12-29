@@ -65,7 +65,6 @@ func TestResolveProvider(t *testing.T) {
 	}
 }
 
-// 绑定只认标识：改名不影响解析，删除后同名重建得到的新供应商也不会被旧绑定命中。
 func TestResolveBoundProviderIgnoresNames(t *testing.T) {
 	profile := resolverTestProfile()
 	profile.Providers[1].Name = "renamed"

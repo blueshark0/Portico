@@ -25,7 +25,6 @@ func setupFreezeTest(t *testing.T) (*SQLiteQueries, func(minutesAgo int) string)
 	return newSQLiteQueriesOn(storage.RequestLogDBName), at
 }
 
-// 费用在写入时冻结：之后设置或删除自定义价格都不改写历史记录。
 func TestRequestCostsFreezeAtWriteTime(t *testing.T) {
 	queries, at := setupFreezeTest(t)
 	pricing := newTestPricing(t)
@@ -38,7 +37,7 @@ func TestRequestCostsFreezeAtWriteTime(t *testing.T) {
 		}
 	}
 
-	// kimi-for-coding 主路径：先写一条让未命中进入查找缓存，再设价，下一条必须立即命中自定义价。
+	// 首次查询会缓存未命中结果，设价后必须立即失效。
 	write(observabilitydomain.RequestLog{Model: "kimi-for-coding", InputTokens: 1_000_000, CreatedAt: at(30)})
 	pricing.SetCustomPrices([]modelpricing.CustomPrice{{Model: "kimi-for-coding", InputPerMTok: 2}})
 	write(observabilitydomain.RequestLog{Model: "kimi-for-coding", InputTokens: 1_000_000, CreatedAt: at(20)})
@@ -107,7 +106,7 @@ func TestLegacyRowsPricingKind(t *testing.T) {
 	}
 }
 
-// 统计逐条累加冻结金额：[1m] 的 200k 档位只按单条请求判断，不会因聚合 token 而误用长上下文价。
+// 多次请求的 token 总和可能跨过长上下文阈值，计费档位须逐条判断。
 func TestStatsSumFrozenLongContextCosts(t *testing.T) {
 	queries, at := setupFreezeTest(t)
 	writer := NewRequestLogWriter(newTestPricing(t))

@@ -6,19 +6,15 @@ import (
 	"strings"
 )
 
-// MaxPublicToolNameLen 网关侧公共工具名长度预算。
-// CLI 侧还会叠加 mcp__<entry>__ 前缀（约 18 字符），Claude Code 排除全名
-// 超 128 字符的工具，Anthropic API 工具名上限 64——按更严的 64 控制网关侧。
+// MaxPublicToolNameLen 按 Anthropic API 的工具名上限设置，不含 CLI 额外添加的前缀。
 const MaxPublicToolNameLen = 64
 
-// publicName 截断后留给哈希后缀的格式：full[:55] + "_" + sha256(full)[:8]。
 const (
 	truncatedBodyLen = 55
 	hashSuffixLen    = 8
 )
 
-// SanitizeToolSegment 把上游工具名消毒为合法字符集 [A-Za-z0-9_-]：
-// 非法字符替换为 '_'，空串兜底为 "x"。幂等。
+// SanitizeToolSegment 将上游工具名转换为合法的 ASCII 片段，重复转换结果不变。
 func SanitizeToolSegment(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -37,9 +33,8 @@ func SanitizeToolSegment(s string) string {
 	return b.String()
 }
 
-// PublicToolName 生成网关对外的工具名：<serverName>__<sanitizedTool>。
-// serverName 经 Validate 保证只含 [A-Za-z0-9_-]，sanitize 后全名为纯 ASCII，
-// 因此字节切片安全。超 MaxPublicToolNameLen 时确定性截断+哈希后缀。
+// PublicToolName 拼接已校验的服务名和清理后的工具名，两者都是 ASCII，可按字节截断。
+// 哈希后缀用于区分截断后前缀相同的长名称。
 func PublicToolName(serverName, upstreamTool string) string {
 	full := serverName + "__" + SanitizeToolSegment(upstreamTool)
 	if len(full) <= MaxPublicToolNameLen {

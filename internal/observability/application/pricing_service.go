@@ -1,4 +1,4 @@
-// Package application 承载观测上下文里带业务规则的用例：目前是模型价格的设置与查询。
+// Package application 处理模型价格的设置与查询。
 package application
 
 import (
@@ -19,29 +19,24 @@ const MaxPricePerMTok = 10000
 
 const maxModelNameLength = 200
 
-// ErrInvalidCustomPrice 表示自定义价格不合法；界面会先做同样的校验，这里是兜底。
 var ErrInvalidCustomPrice = errors.New("自定义价格不合法")
 
-// CustomPriceStore 是自定义价格的持久化。
 type CustomPriceStore interface {
 	List(ctx context.Context) ([]observabilitydomain.CustomPrice, error)
 	Upsert(ctx context.Context, price observabilitydomain.CustomPrice) error
 	Delete(ctx context.Context, model string) error
 }
 
-// PricingAttentionQueries 列出写入时未定价或估算的模型。
 type PricingAttentionQueries interface {
 	PricingAttentionModels(days int) ([]observabilitydomain.PricingAttentionModel, error)
 }
 
-// PricingTableRefresher 管理手动更新的价格表（下载层）。
 type PricingTableRefresher interface {
 	Info() *observabilitydomain.DownloadedPricingTable
 	Refresh(ctx context.Context, proxyURL string) (*observabilitydomain.DownloadedPricingTable, error)
 }
 
-// PricingService 管理自定义价格，并把它们装进写入时计价用的定价服务：
-// 保存或删除后立即生效，只影响之后写入的请求。
+// PricingService 的价格变更立即用于后续计价，已写入的费用保持不变。
 type PricingService struct {
 	pricing *modelpricing.Service
 	store   CustomPriceStore
@@ -54,7 +49,7 @@ func NewPricingService(pricing *modelpricing.Service, store CustomPriceStore, qu
 	return &PricingService{pricing: pricing, store: store, queries: queries, tables: tables}
 }
 
-// LoadCustomPrices 把库里的自定义价格装进定价服务。启动时在 relay 写入日志与成本回填之前调用。
+// LoadCustomPrices 须在首次写入日志和回填费用前完成。
 func (s *PricingService) LoadCustomPrices(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -65,7 +60,6 @@ func (s *PricingService) ListCustomPrices(ctx context.Context) ([]observabilityd
 	return s.store.List(ctx)
 }
 
-// SaveCustomPrice 校验并保存一条自定义价格，随即生效。
 func (s *PricingService) SaveCustomPrice(ctx context.Context, price observabilitydomain.CustomPrice) (observabilitydomain.CustomPrice, error) {
 	normalized, err := normalizeCustomPrice(price)
 	if err != nil {
@@ -91,7 +85,6 @@ func (s *PricingService) SaveCustomPrice(ctx context.Context, price observabilit
 	return normalized, nil
 }
 
-// DeleteCustomPrice 删除一条自定义价格，之后的新请求回到价格表计价。
 func (s *PricingService) DeleteCustomPrice(ctx context.Context, model string) error {
 	model = strings.TrimSpace(model)
 	if model == "" {
@@ -105,7 +98,7 @@ func (s *PricingService) DeleteCustomPrice(ctx context.Context, model string) er
 	return s.reloadLocked(ctx)
 }
 
-// ListAttentionModels 列出近 days 天写入时未定价或估算的模型，并附上现在的新请求会用的计价方式。
+// ListAttentionModels 同时返回模型写入时的计价方式和当前的匹配结果。
 func (s *PricingService) ListAttentionModels(days int) ([]observabilitydomain.PricingAttentionModel, error) {
 	items, err := s.queries.PricingAttentionModels(days)
 	if err != nil {
@@ -138,7 +131,6 @@ func (s *PricingService) SearchModels(query string, limit int) []observabilitydo
 	return result
 }
 
-// TableInfo 返回当前价格来源与条目数。
 func (s *PricingService) TableInfo() observabilitydomain.PricingTableInfo {
 	builtin, _, override, custom := s.pricing.Counts()
 	info := observabilitydomain.PricingTableInfo{BuiltinEntries: builtin, OverrideEntries: override, CustomPrices: custom}
@@ -148,8 +140,7 @@ func (s *PricingService) TableInfo() observabilitydomain.PricingTableInfo {
 	return info
 }
 
-// RefreshTable 手动更新价格表。失败时保留原价格表，结果里带上原因代码供界面提示；
-// 新价格只影响之后写入的请求。
+// RefreshTable 更新失败时保留当前价格表，返回错误码供界面提示。
 func (s *PricingService) RefreshTable(ctx context.Context, proxyURL string) observabilitydomain.PricingRefreshResult {
 	if s.tables == nil {
 		return observabilitydomain.PricingRefreshResult{Code: observabilitydomain.PricingRefreshWriteFailed, Message: "价格表更新不可用", Info: s.TableInfo()}
@@ -209,6 +200,6 @@ func normalizeCustomPrice(price observabilitydomain.CustomPrice) (observabilityd
 }
 
 func perMTok(perToken float64) float64 {
-	// 价格表以美元 / token 记，换算后四舍五入到 1e-6 美元，避免 0.30000000000000004 这类显示。
+	// 换算为每百万 token 的美元单价后再四舍五入，避免显示浮点误差。
 	return math.Round(perToken*1_000_000*1_000_000) / 1_000_000
 }

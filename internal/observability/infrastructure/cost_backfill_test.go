@@ -102,7 +102,7 @@ func TestEnsureRequestLogTableLeavesCostBackfillToMaintenance(t *testing.T) {
 	}
 }
 
-// 后台回填与请求日志写入并发：写批次必须和其他写入共用 requestLogWriteMu。
+// 后台回填与日志写入可能并发，必须共用写锁。
 func TestCostBackfillBatchHoldsRequestLogWriteLock(t *testing.T) {
 	db := setupRangeQueryTestDB(t)
 	if _, err := db.Exec("INSERT INTO request_log(model, input_tokens, output_tokens) VALUES ('gpt-4.1', 100, 10)"); err != nil {

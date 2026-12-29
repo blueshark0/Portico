@@ -1,11 +1,4 @@
-// Package modelpricing_test 黑盒锁定 model-pricing 包的现有计费行为。
-//
-// 重要说明：
-//   - 所有模型名与价格均来自内置 model_prices_and_context_window.json 的真实条目，
-//     以及 price.go 中硬编码的 ephemeral-1h / long-context 价格表。
-//   - 仅使用 NewService / DefaultService / NewServiceWithFile(t.TempDir 内文件)，
-//     不读取用户 HOME 或任何真实外部文件。
-//   - long-context 兜底 for-range 遍历的 map 只有一个条目，同样确定。
+// Package modelpricing_test 仅使用内置定价和临时目录中的覆盖文件，避免读取用户配置。
 package modelpricing_test
 
 import (
@@ -17,36 +10,32 @@ import (
 	modelpricing "portico/resources/model-pricing"
 )
 
-// 内置价格表中的真实单价（美元/token）。
+// 各项单价均为美元 / token。
 const (
-	// claude-sonnet-4-5-20250929（内置 JSON 精确条目）
 	sonnet45In   = 0.000003
 	sonnet45Out  = 0.000015
 	sonnet45C5m  = 0.00000375
 	sonnet45Read = 0.0000003
-	// claude-sonnet-4-5-20250929 不在硬编码 ephemeral-1h 表内，
-	// 命中名称含 "sonnet" 的启发式分支。
+	// 该版本的小时缓存价按 Sonnet 系列推算。
 	sonnet45C1h = 0.000006
 
-	// claude-opus-4-1-20250805（内置 JSON 精确条目；也在硬编码 ephemeral-1h 表内）
+	// Opus 4.1 的小时缓存价有独立条目。
 	opus41In   = 0.000015
 	opus41Out  = 0.000075
 	opus41C5m  = 0.00001875
 	opus41Read = 0.0000015
 	opus41C1h  = 0.00003
 
-	// claude-sonnet-4-20250514（内置 JSON 条目，[1m] 变体的基础价）
+	// 长上下文模型在阈值内使用的基础价。
 	sonnet4In   = 0.000003
 	sonnet4Out  = 0.000015
 	sonnet4C5m  = 0.00000375
 	sonnet4Read = 0.0000003
 
-	// buildLongContextPricing 中唯一条目 claude-sonnet-4-20250514[1m] 的长上下文单价
 	longIn  = 0.000006
 	longOut = 0.0000225
 
-	// ai21.j2-mid-v1（内置 JSON 精确条目）：只有 input/output 单价，
-	// 缓存单价由 ensureCachePricing 推导：create = input*1.25, read = input*0.1。
+	// 内置的 AI21 条目未提供缓存单价，需按输入价推算。
 	j2In   = 0.0000125
 	j2C5m  = j2In * 1.25
 	j2Read = j2In * 0.1
@@ -177,7 +166,6 @@ func TestCalculateCost(t *testing.T) {
 				CacheCreation:     &modelpricing.CacheCreationDetail{Ephemeral5mTokens: 200, Ephemeral1hTokens: 300},
 			},
 			want: modelpricing.CostBreakdown{
-				// remaining = 1000-200-300 = 500，加到 5m => 700
 				Ephemeral5mCost: 700 * opus41C5m,
 				Ephemeral1hCost: 300 * opus41C1h,
 				CacheCreateCost: 700*opus41C5m + 300*opus41C1h,
@@ -193,7 +181,6 @@ func TestCalculateCost(t *testing.T) {
 				CacheCreation:     &modelpricing.CacheCreationDetail{Ephemeral5mTokens: 100, Ephemeral1hTokens: 50},
 			},
 			want: modelpricing.CostBreakdown{
-				// remaining = 0-100-50 = -150（不生效），仍按 (100, 50) 计费
 				Ephemeral5mCost: 100 * opus41C5m,
 				Ephemeral1hCost: 50 * opus41C1h,
 				CacheCreateCost: 100*opus41C5m + 50*opus41C1h,
@@ -209,7 +196,7 @@ func TestCalculateCost(t *testing.T) {
 				CacheCreation:     &modelpricing.CacheCreationDetail{Ephemeral5mTokens: -100, Ephemeral1hTokens: -50},
 			},
 			want: modelpricing.CostBreakdown{
-				// remaining = 0-(-100)-(-50) = 150 > 0 => five = -100+150 = 50；one = -50 => 0
+				// 先按原始明细补差额，再将负值归零。
 				Ephemeral5mCost: 50 * opus41C5m,
 				CacheCreateCost: 50 * opus41C5m,
 				TotalCost:       50 * opus41C5m,
@@ -231,8 +218,6 @@ func TestCalculateCost(t *testing.T) {
 			},
 		},
 		{
-			// claude-opus-4-5-20251101 是内置 JSON 精确条目，但不在硬编码 1h 表内，
-			// 走名称含 "opus" 的启发式分支（0.00003/token）。
 			name:  "1h 单价走 opus 名称启发式（模型不在硬编码 1h 表内）",
 			model: "claude-opus-4-5-20251101",
 			usage: modelpricing.UsageSnapshot{
@@ -247,8 +232,6 @@ func TestCalculateCost(t *testing.T) {
 			},
 		},
 		{
-			// claude-haiku-4-5 是内置 JSON 精确条目，但不在硬编码 1h 表内，
-			// 走名称含 "haiku" 的启发式分支（0.0000016/token）。
 			name:  "1h 单价走 haiku 名称启发式（模型不在硬编码 1h 表内）",
 			model: "claude-haiku-4-5",
 			usage: modelpricing.UsageSnapshot{
@@ -270,7 +253,6 @@ func TestCalculateCost(t *testing.T) {
 				CacheCreation:     &modelpricing.CacheCreationDetail{Ephemeral5mTokens: -100, Ephemeral1hTokens: 200},
 			},
 			want: modelpricing.CostBreakdown{
-				// remaining = 0-(-100)-200 = -100（不生效）=> five=-100 钳位为 0；one=200
 				Ephemeral1hCost: 200 * opus41C1h,
 				CacheCreateCost: 200 * opus41C1h,
 				TotalCost:       200 * opus41C1h,
@@ -348,7 +330,6 @@ func TestCalculateCost(t *testing.T) {
 				InputTokens:       100,
 				CacheCreateTokens: 150000,
 				CacheReadTokens:   50000,
-				// totalInput = 100+150000+50000 = 200100 > 200000
 			},
 			want: modelpricing.CostBreakdown{
 				InputCost:       100 * longIn,
@@ -398,12 +379,11 @@ func TestCalculateCost(t *testing.T) {
 	}
 }
 
-// TestGetPricingResolution 通过 CalculateCost 的 input 费用锁定 getPricing 的分级命中顺序。
-// 所有用例的匹配结果均无歧义（精确/前缀剥离/归一化命中唯一 key；模糊命中为单一候选）。
+// 只传入输入 token，通过费用验证不同模型名的匹配结果。
 func TestGetPricingResolution(t *testing.T) {
 	svc := newService(t)
 
-	const inputTokens = 100000 // < 200000，避免长上下文分支干扰
+	const inputTokens = 100000 // 避免触发长上下文计价
 
 	tests := []struct {
 		name          string
@@ -454,7 +434,6 @@ func TestGetPricingResolution(t *testing.T) {
 			wantInputCost: inputTokens * sonnet45In,
 		},
 		{
-			// 末尾的 [1m] 是上下文标记，去掉后按规范化名精确命中基础条目。
 			name:          "去掉 [1m] 标记后精确命中",
 			model:         "claude-sonnet-4-20250514[1m]",
 			wantHas:       true,
@@ -516,7 +495,6 @@ func TestDefaultServiceSingleton(t *testing.T) {
 	}
 }
 
-// TestNewServiceWithFile 使用 t.TempDir 内的文件验证外部定价合并，不接触用户目录。
 func TestNewServiceWithFile(t *testing.T) {
 	t.Run("路径不存在时回退为内置定价", func(t *testing.T) {
 		svc, err := modelpricing.NewServiceWithFile(filepath.Join(t.TempDir(), "no-such-file.json"))
@@ -563,7 +541,7 @@ func TestNewServiceWithFile(t *testing.T) {
 		want := modelpricing.CostBreakdown{
 			InputCost:  1000 * 0.00001,
 			OutputCost: 1000 * 0.00002,
-			// 外部条目未提供缓存单价，由 ensureCachePricing 按新 input 推导
+			// 覆盖条目省略缓存价时，按新的输入价推算。
 			Ephemeral5mCost: 1000 * 0.00001 * 1.25,
 			CacheCreateCost: 1000 * 0.00001 * 1.25,
 			CacheReadCost:   1000 * 0.00001 * 0.1,

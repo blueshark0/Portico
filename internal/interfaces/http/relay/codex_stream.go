@@ -17,9 +17,7 @@ const (
 	codexStreamFailed
 )
 
-// codexStreamOutcome 跟踪 Responses SSE 的业务终止事件。HTTP 200 只表示
-// 流已建立；真正的成功或失败由 response.completed / response.failed /
-// response.incomplete 决定。
+// HTTP 200 只表示流已建立。Codex 以首个有效的终止事件判断业务结果。
 type codexStreamOutcome struct {
 	status    codexStreamStatus
 	eventType string
@@ -72,15 +70,12 @@ func (o *codexStreamOutcome) EventType() string {
 	return o.eventType
 }
 
-// result 结合流拷贝结果给出本次请求的成败。还没出现终止事件时，回落到
-// 传输层结果。
+// 未收到有效的终止事件时，以传输结果为准。
 func (o *codexStreamOutcome) result(copyErr error) (bool, error) {
 	switch o.Status() {
 	case codexStreamCompleted:
-		// Codex 把 response.completed 当作业务终点，可能在收到该事件后
-		// 立即关闭下游连接，不再等待 HTTP chunked 的 0 chunk。此时
-		// 上游读取会因请求 context 传播返回 context.Canceled，但供应商
-		// 已经成功服务本次会话，仍应绑定或续期。
+		// Codex 收到完成事件后可能在 HTTP 分块传输结束前断开连接。
+		// 由此传到上游的取消信号不应阻止本次成功请求建立会话绑定。
 		if copyErr == nil {
 			return true, nil
 		}

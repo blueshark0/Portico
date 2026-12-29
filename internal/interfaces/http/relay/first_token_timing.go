@@ -8,8 +8,7 @@ import (
 	observabilitydomain "portico/internal/observability/domain"
 )
 
-// withFirstTokenTiming 只观察首个响应数据事件，始终调用原 hook 并原样返回其数据。
-// SSE 以首条非空 data: 事件计时，非流式响应以 JSON body 计时；0 表示没有样本。
+// 首 token 耗时按首条非空 SSE 数据行或收到的 JSON 对象计，零表示没有样本。
 func withFirstTokenTiming(start time.Time, usage *observabilitydomain.RequestLog, next func([]byte) (bool, []byte)) func([]byte) (bool, []byte) {
 	if next == nil {
 		next = func(data []byte) (bool, []byte) { return true, data }

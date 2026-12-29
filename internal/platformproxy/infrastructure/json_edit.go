@@ -19,8 +19,7 @@ type jsonFieldEdit struct {
 	Present bool
 }
 
-// readJSONFieldValues 只读取原始值，不对配置做 parse→marshal 往返。
-// nil slice 表示字段原本不存在；单元素 slice 保留其 raw JSON。
+// 快照用 nil 表示字段缺失。即使值为 null，也要用单元素切片保留 JSON 原文。
 func readJSONFieldValues(data []byte, paths []string) (map[string][]string, error) {
 	if err := validateJSONObject(data); err != nil {
 		return nil, err
@@ -74,8 +73,7 @@ func jsonContainerPresence(data []byte, paths []string) (map[string]bool, error)
 	return presence, nil
 }
 
-// applyJSONFieldEdits 按顺序做最小编辑。sjson 对已有值采用原文字节拼接，
-// 因而不会重排其他键或重建未知对象。
+// sjson 直接替换原文中的值，保留其他键的顺序和未知字段的原始写法。
 func applyJSONFieldEdits(data []byte, edits []jsonFieldEdit) ([]byte, error) {
 	if err := validateJSONObject(data); err != nil {
 		return nil, err
@@ -115,9 +113,7 @@ func applyJSONFieldEdits(data []byte, edits []jsonFieldEdit) ([]byte, error) {
 	return current, nil
 }
 
-// keepJSONTrailingWhitespace 让 after 沿用 before 在根对象之后的空白（通常是
-// 结尾的换行）。sjson 往根对象追加新键时会把这段空白丢掉，文件就无法在
-// 撤销编辑后逐字节还原。
+// sjson 追加根级键时会丢掉对象后的空白，须补回这段原文才能逐字节还原文件。
 func keepJSONTrailingWhitespace(before, after []byte) []byte {
 	const whitespace = " \t\r\n"
 	tail := before[len(bytes.TrimRight(before, whitespace)):]
@@ -130,7 +126,6 @@ func keepJSONTrailingWhitespace(before, after []byte) []byte {
 	return append(result, tail...)
 }
 
-// pruneJSONContainers 只删除为空的容器；有用户内容的容器保持不动。
 func pruneJSONContainers(data []byte, paths []string) ([]byte, error) {
 	current := data
 	for _, path := range paths {

@@ -75,9 +75,8 @@ func (r *SQLiteRepository) BindSessionToProvider(platform, sessionID string, pro
 	}
 
 	now := time.Now()
-	// Codex 新绑定先标记为未分类（2），请求成功后再由 RecordSessionBackground
-	// 归为主会话（0）或纯后台任务（1），避免后台任务短暂出现在列表中。
-	// 其他平台没有后台任务分类，沿用历史行为，直接保持可见。
+	// Codex 新绑定先标记为未分类，确认为主会话后才展示，避免后台任务短暂出现在列表中。
+	// 其他平台的会话无需分类，直接可见。
 	initialVisibility := 0
 	if platform == kernel.PlatformCodex.String() {
 		initialVisibility = 2
@@ -123,8 +122,7 @@ func (r *SQLiteRepository) RecordSessionBackground(platform, sessionID string, b
 	if background {
 		backgroundValue = 1
 	}
-	// 主会话可见性具有优先性：记忆提取等后台请求可能复用主会话 ID，
-	// 不能把已确认的主会话重新隐藏；隐藏会话出现主请求时则恢复可见。
+	// 记忆提取等后台请求可能复用主会话 ID，主会话一旦可见就不能再隐藏。
 	query := `UPDATE session_provider_binding
 		SET hidden = CASE
 			WHEN ? = 0 THEN 0
@@ -176,7 +174,7 @@ func (r *SQLiteRepository) ListSessionsBoundTo(platform string, providerIDs []ke
 		WHERE platform = ? AND provider_id IN (`+placeholders+`)`, args...)
 }
 
-// ListSessionsNotBoundTo 返回指向 live 之外供应商的会话；live 为空时返回该平台全部会话。
+// 可用供应商集合为空时，该平台的全部绑定都视为悬空。
 func (r *SQLiteRepository) ListSessionsNotBoundTo(platform string, providerIDs []kernel.ProviderID) ([]string, error) {
 	if platform == "" {
 		return []string{}, nil
@@ -237,8 +235,7 @@ func (r *SQLiteRepository) GetPlatformSessions(platform string) ([]sessiondomain
 	return scanActiveSessions(db, query, platform)
 }
 
-// GetRecentPlatformSessions 取平台最近成功的 limit 条可见会话。过期条件下推到 SQL，
-// 走 idx_session_cleanup，尚未被清理的过期行不必读出来再过滤。
+// 最近会话查询复用过期清理索引，在取数前过滤已过期但尚未清理的绑定。
 func (r *SQLiteRepository) GetRecentPlatformSessions(platform string, limit int) ([]sessiondomain.SessionBinding, error) {
 	if platform == "" || limit <= 0 {
 		return []sessiondomain.SessionBinding{}, nil
@@ -297,8 +294,7 @@ func scanActiveSessions(db *sql.DB, query string, args ...any) ([]sessiondomain.
 	return sessions, nil
 }
 
-// sessionBindingTableSQL 是 session_provider_binding 的唯一定义，新建与迁移重建共用；
-// table 只能传编译期常量。
+// 新建和迁移重建共用此定义，表名只能传编译期常量。
 func sessionBindingTableSQL(table string) string {
 	return `CREATE TABLE IF NOT EXISTS ` + table + ` (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -314,8 +310,7 @@ func sessionBindingTableSQL(table string) string {
 
 func ensureSessionBindingTableWithDB(db *sql.DB) error {
 	if err := migrateSessionBindingsToProviderIDs(db); err != nil {
-		// 绑定只是一小时有效的粘滞提示，丢弃的代价是这些会话下一次请求改走默认
-		// 供应商；为它阻断启动得不偿失。旧表删掉后按新结构重建。
+		// 绑定只影响临时路由。迁移失败时可丢弃旧绑定继续启动，下次请求回退到默认供应商。
 		log.Printf("[WARN] 迁移会话绑定失败，丢弃旧绑定后重建: %v\n", err)
 		if _, dropErr := db.Exec(`DROP TABLE IF EXISTS session_provider_binding`); dropErr != nil {
 			return fmt.Errorf("迁移会话绑定失败且无法重建: %w", errors.Join(err, dropErr))

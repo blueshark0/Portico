@@ -141,8 +141,7 @@ func (pub *publication) servers(raw []byte) error {
 				server.Type = m.ServerTypeHTTP
 			}
 		}
-		// 未声明认证时先尝试匿名连接。保留显式无认证、静态 Authorization
-		// 和不符合 OAuth 传输安全要求的普通 HTTP 配置。
+		// 旧配置中若有 URL 凭据、静态 Authorization 或非回环明文 HTTP，则跳过 OAuth 自动检测。
 		if options.AuthType == nil && server.Type == m.ServerTypeHTTP {
 			server.AuthType = m.AuthTypeAuto
 			if server.Validate() != nil {
@@ -223,7 +222,7 @@ func read(ctx context.Context, in Import) (publication, error) {
 	return pub, nil
 }
 
-// 预览过期或被替换时，释放未提交的授权。手填表单仍持有自己的草稿。
+// 手填表单自行管理授权草稿，丢弃预览时不能一并取消。
 func (s *Service) discardPreview() {
 	if s.pending != nil {
 		for _, draft := range s.pending.oauth {
@@ -237,7 +236,7 @@ func (s *Service) discardPreview() {
 
 func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 	s.mu.Lock()
-	// 新的读取即使失败也作废上次确认，较慢的旧读取不能覆盖新预览。
+	// 新请求立即作废旧预览，防止读取失败后沿用旧令牌或较慢的旧请求覆盖新结果。
 	request := &plan{}
 	s.discardPreview()
 	s.pending = request
@@ -340,7 +339,7 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 		r.Change = "keep"
 		out.Plugin.Resources = append(out.Plugin.Resources, r)
 	}
-	// 分离表单草稿和返回给调用方的预览，确认只能使用当时审核过的动作和授权引用。
+	// 深拷贝表单和预览，防止调用方在确认前改写操作或授权引用。
 	type review struct {
 		Input   Import
 		Preview Preview
@@ -554,7 +553,7 @@ func trusted(in d.Input, publisher string) bool {
 	return known[repository(in.Location)] == publisher
 }
 
-// 只有用户在预览中勾选了服务，才对该次预览冻结的地址发起探测。
+// 前端在用户勾选服务后触发探测，地址取自当前预览。
 func (s *Service) DetectPreviewOAuth(ctx context.Context, token, rid string) (bool, error) {
 	s.mu.Lock()
 	current := s.pending

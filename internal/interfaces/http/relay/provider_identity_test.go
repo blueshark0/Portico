@@ -19,7 +19,7 @@ import (
 	"portico/internal/shared/storage"
 )
 
-// keyRecordingUpstream 记录每次请求携带的 API Key，用来分辨请求落到了哪个供应商。
+// 多个供应商共用同一测试地址，靠请求密钥区分。
 type keyRecordingUpstream struct {
 	*httptest.Server
 	mu   sync.Mutex
@@ -49,7 +49,6 @@ func (u *keyRecordingUpstream) lastKey() string {
 	return u.keys[len(u.keys)-1]
 }
 
-// 改名后绑定保持：会话绑定的是标识，供应商改名后请求仍落到原上游，不解绑也不重绑。
 func TestRouteKeepsSessionBindingAfterProviderRename(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	upstream := newKeyRecordingUpstream(t)
@@ -80,7 +79,6 @@ func TestRouteKeepsSessionBindingAfterProviderRename(t *testing.T) {
 	}
 }
 
-// 删除后同名重建：新供应商得到新标识，旧会话不会走到新上游，而是解绑后回退默认供应商。
 func TestRouteDoesNotInheritBindingOfRecreatedProvider(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	upstream := newKeyRecordingUpstream(t)
@@ -111,8 +109,6 @@ func TestRouteDoesNotInheritBindingOfRecreatedProvider(t *testing.T) {
 	}
 }
 
-// identityHarness 按组合根的方式装配真实的 routing 存储与会话仓储/缓存，
-// 各自使用隔离的具名连接。
 type identityHarness struct {
 	routing  *routingapp.Service
 	sessions *sessionapp.Service
@@ -190,8 +186,6 @@ func snapshotProfiles(claude routingdomain.RouteProfile) []routingdomain.RoutePr
 	}
 }
 
-// 恢复快照后不误路由：快照用同名但不同标识的供应商替换了本机供应商时，旧会话的
-// 绑定立即被解除，之后的请求走快照里的默认供应商并重新绑定；同一标识只是改名时绑定保留。
 func TestRestoreSnapshotDoesNotMisrouteBoundSessions(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	upstream := newKeyRecordingUpstream(t)
@@ -255,7 +249,6 @@ func TestRestoreSnapshotDoesNotMisrouteBoundSessions(t *testing.T) {
 		}
 		h.route(t, "s")
 
-		// 快照里同一标识改了名，默认供应商换成了 beta：会话应继续粘在 alpha 上。
 		restored := saved
 		restored.Providers = append([]routingdomain.Provider(nil), saved.Providers...)
 		restored.Providers[0].Name = "alpha renamed"
@@ -273,8 +266,6 @@ func TestRestoreSnapshotDoesNotMisrouteBoundSessions(t *testing.T) {
 	})
 }
 
-// 启动对账：指向已删除或已归档供应商的绑定在开始接收请求前解除；
-// 读不到某个平台配置时保留该平台的绑定。
 func TestReconcileSessionBindingsOnStart(t *testing.T) {
 	sessionRepo := &relaySessionRepoStub{bindings: map[string]kernel.ProviderID{
 		"claude:live":     "p-live",
@@ -315,8 +306,7 @@ func (r *failingCodexRoutingRepo) GetProfile(ctx context.Context, platform kerne
 	return r.relayRoutingRepoStub.GetProfile(ctx, platform)
 }
 
-// 新会话的首个请求仍在途时，它的供应商被删除：退役通知发出时这条绑定还没落库，
-// 请求随后成功也不能把会话绑到已删除的供应商上。
+// 退役通知早于首次请求完成时，数据库里还没有可供清理的绑定。
 func TestInFlightFirstRequestDoesNotBindRetiredProvider(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	entered := make(chan struct{})
@@ -354,7 +344,6 @@ func TestInFlightFirstRequestDoesNotBindRetiredProvider(t *testing.T) {
 	}()
 	<-entered
 
-	// 请求已按旧配置选中 doomed 并在途：删除 doomed，默认改为 survivor。
 	current, err := h.routing.GetProfile(ctx, "claude")
 	if err != nil {
 		t.Fatal(err)

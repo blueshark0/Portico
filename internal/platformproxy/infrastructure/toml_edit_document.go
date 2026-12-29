@@ -99,11 +99,10 @@ func (doc *tomlEditDocument) deleteInlineKeyValue(kv *tomlEditKeyValue) []byte {
 		return patchTOMLBytes(doc.data, kv.source.start, kv.source.end, nil)
 	}
 	if index+1 < len(children) {
-		// Removing the first item together with its following separator keeps
-		// the whitespace that originally preceded the old first item.
+		// 有后续成员时删掉后面的分隔符，保留当前成员之前的空白。
 		return patchTOMLBytes(doc.data, kv.source.start, children[index+1].source.start, nil)
 	}
-	// For a later item, remove its preceding separator and the item itself.
+	// 末项只能连同前面的分隔符一起删除。
 	return patchTOMLBytes(doc.data, children[index-1].value.source.end, kv.source.end, nil)
 }
 

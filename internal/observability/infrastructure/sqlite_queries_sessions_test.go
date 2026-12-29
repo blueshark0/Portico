@@ -38,8 +38,7 @@ func TestSessionUsageForSessions_AggregatesPerSession(t *testing.T) {
 	if err != nil || len(selected) != 1 || selected["s-1"].Requests != 2 {
 		t.Fatalf("must include only requested platform/session pairs without double counting: %+v, %v", selected, err)
 	}
-	// Cross a parameter batch boundary; the requested session in the last batch
-	// must still be returned and a repeated ID must not double-count usage.
+	// 把有效会话放在最后一批，并验证重复 ID 不会导致用量翻倍。
 	ids := make([]string, 0, 1003)
 	for i := 0; i < 1000; i++ {
 		ids = append(ids, fmt.Sprintf("missing-%d", i))
@@ -100,8 +99,6 @@ func TestSessionUsageForSessions_AggregatesPerSession(t *testing.T) {
 }
 
 func TestSessionUsageForSessionsEmptyInputDoesNotAccessDB(t *testing.T) {
-	// The preceding tests may have left a closed registry connection. Empty IDs
-	// must succeed regardless of database availability.
 	for _, ids := range [][]string{nil, {}, {"", ""}} {
 		result, err := (&SQLiteQueries{}).SessionUsageForSessions("claude", ids)
 		if err != nil || len(result) != 0 {

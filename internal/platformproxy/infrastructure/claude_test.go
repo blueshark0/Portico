@@ -35,7 +35,6 @@ func TestClaudeProxyToggleRestoresOnlyManagedFields(t *testing.T) {
 		t.Fatalf("Enable 只能替换两个值:\n--- got ---\n%s\n--- want ---\n%s", enabled, expectedEnabled)
 	}
 
-	// 模拟接入期间用户修改非受管字段，关闭时不得被快照覆盖。
 	changed := strings.Replace(string(enabled), `"keep"`, `"changed-by-user"`, 1)
 	changed = strings.Replace(changed, `"z": 1`, `"z": 2`, 1)
 	writeTestConfig(t, path, []byte(changed))

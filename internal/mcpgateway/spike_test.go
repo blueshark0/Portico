@@ -1,7 +1,6 @@
 package mcpgateway
 
-// Phase 0 spike：验证 go-sdk v1.8.0 的关键行为假设。
-// 正式实现落地后，其中仍有价值的断言会迁移到 application 层的正式测试。
+// 直接验证网关依赖的 SDK 行为，不经过聚合器。
 
 import (
 	"context"
@@ -16,8 +15,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// spike 1：gin.WrapH 挂载 + 客户端自连 initialize/tools/list；
-// 同时验证 SupportedProtocolVersions 收窄与 SessionTimeout 字段可用。
 func TestSpikeGinMountAndSelfConnect(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	server := mcp.NewServer(&mcp.Implementation{Name: "spike", Version: "v0"}, &mcp.ServerOptions{
@@ -57,7 +54,7 @@ func TestSpikeGinMountAndSelfConnect(t *testing.T) {
 		t.Fatalf("unexpected tools: %+v", tools.Tools)
 	}
 
-	// spike 2：CallToolParamsRaw.Arguments(json.RawMessage) 原样转发给上游 CallToolParams.Arguments(any)
+	// 回显参数，检查嵌套 JSON 在 HTTP 往返后是否保留。
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "echo",
 		Arguments: json.RawMessage(`{"a":1,"b":[true,null]}`),
@@ -71,7 +68,7 @@ func TestSpikeGinMountAndSelfConnect(t *testing.T) {
 	}
 }
 
-// spike 3：stateful 模式下 AddTool 触发已连接客户端的 ToolListChangedHandler。
+// 有状态会话允许向已连接的客户端推送工具变更。
 func TestSpikeListChangedNotification(t *testing.T) {
 	server := mcp.NewServer(&mcp.Implementation{Name: "spike", Version: "v0"},
 		&mcp.ServerOptions{HasTools: true})

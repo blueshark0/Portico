@@ -13,7 +13,7 @@ import (
 const (
 	defaultAppLogTailLines = 500
 	maxAppLogTailLines     = 2000
-	// 首次加载/重置时最多回扫的尾部窗口；lumberjack 在 10MB 轮转，2MB 足够覆盖近期日志。
+	// 首次加载和重置时限制回读量，避免扫完整个日志文件。
 	defaultAppLogScanBytes = int64(2 << 20)
 	// 跟随模式单次增量上限，积压超过该值直接重开尾部窗口（Reset）。
 	defaultAppLogFollowLimit = int64(4 << 20)
@@ -26,9 +26,7 @@ var (
 	appLogLevelRe = regexp.MustCompile(`^\[(INFO|WARN|ERROR|DEBUG)\] ?`)
 )
 
-// AppLogReader 按需读取 app.log 尾部：offset<=0 时从尾部窗口取最近 maxLines 条，
-// offset>0 时只读增量字节（tail -f 语义）。每次调用独立打开文件，不持有 fd，
-// 避免影响 lumberjack 轮转时的 rename。
+// AppLogReader 每次读取后都关闭文件，避免妨碍 lumberjack 在轮转时重命名。
 type AppLogReader struct {
 	path        string
 	scanBytes   int64
@@ -43,8 +41,8 @@ func NewAppLogReader(path string) *AppLogReader {
 	}
 }
 
-// Tail 返回过滤后的日志条目。level 取 ""（不过滤）/INFO/WARN/ERROR/DEBUG/none（仅无级别行），
-// keyword 对 Message+Source 做大小写不敏感子串匹配。文件不存在视为空日志而非错误。
+// Tail 从尾部取最近的匹配条目，正偏移量用于增量读取。文件不存在时返回空日志。
+// 级别留空时不过滤，none 仅匹配无级别日志。关键词在消息和来源中匹配，忽略大小写。
 func (r *AppLogReader) Tail(offset int64, maxLines int, level string, keyword string) (observabilitydomain.AppLogChunk, error) {
 	if maxLines <= 0 {
 		maxLines = defaultAppLogTailLines
@@ -130,8 +128,7 @@ func (r *AppLogReader) Tail(offset int64, maxLines int, level string, keyword st
 	return chunk, nil
 }
 
-// parseAppLogEntries 逐行解析并合并续行（不以日期头开始的行），过滤在合并之后进行，
-// 保证多行 JSON 错误体整体参与关键字匹配。窗口开头的孤儿续行保留为 Time=="" 的裸条目。
+// 先合并续行，让多行 JSON 错误体整体参与过滤。窗口开头缺少日志头的续行单独保留，时间留空。
 func parseAppLogEntries(text string, level string, keyword string) []observabilitydomain.AppLogEntry {
 	entries := []observabilitydomain.AppLogEntry{}
 	var cur *observabilitydomain.AppLogEntry

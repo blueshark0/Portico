@@ -150,7 +150,7 @@ func TestServiceSaveProfileAssignsIDsToNewProviders(t *testing.T) {
 	}
 }
 
-// 删除后同名重建：界面提交的是空标识，得到的必然是新标识，不会继承旧绑定。
+// 同名重建的供应商不能继承旧会话绑定。
 func TestServiceSaveProfileRecreatedProviderGetsNewID(t *testing.T) {
 	repo := &routingRepoStub{profiles: map[kernel.Platform]domain.RouteProfile{
 		kernel.PlatformClaude: {Platform: kernel.PlatformClaude, Providers: []domain.Provider{
@@ -329,7 +329,6 @@ func TestServiceModelMappingSchemeLifecycle(t *testing.T) {
 		t.Fatalf("unexpected schemes after delete: %+v", saved.Providers[0].ModelMappingSchemes)
 	}
 
-	// Returned profiles and cached profiles must not share scheme rule maps.
 	saved.Providers[0].ModelMappingSchemes[0].Mapping["claude-*"] = "mutated/*"
 	cached, err := service.GetProfile(ctx, "claude")
 	if err != nil {
@@ -384,7 +383,6 @@ func TestServiceCopyModelMappingSchemeAcrossProviders(t *testing.T) {
 		t.Fatalf("copy must not change the active target scheme: %+v", target)
 	}
 
-	// 副本和缓存都不能与来源方案共享规则 map。
 	copied.Mapping["claude-*"] = "mutated/*"
 	if got := source.ModelMappingSchemes[0].Mapping["claude-*"]; got != "backup/*" {
 		t.Fatalf("source mapping mutated through copy: %q", got)
@@ -397,7 +395,6 @@ func TestServiceCopyModelMappingSchemeAcrossProviders(t *testing.T) {
 		t.Fatalf("cached copy mutated through returned profile: %q", got)
 	}
 
-	// 后续编辑只改副本，并保留最初来源信息。
 	saved, err = service.SaveModelMappingScheme(ctx, "claude", "p1", "Deep Copy", domain.ModelMappingScheme{
 		Name: "Renamed Copy", Mapping: map[string]string{"claude-opus-*": "target/opus-*"},
 	}, false)
@@ -555,7 +552,7 @@ func TestServiceDoesNotNotifyWhenSaveFails(t *testing.T) {
 	recorder := &retiredRecorder{}
 	service.RegisterProviderLifecycleSink(recorder)
 
-	// 删除 p1 的同时提交一个不存在的标识：整次保存被拒，不能有任何退役通知。
+	// 用未知标识触发保存失败，同时模拟删除原供应商。
 	_, err := service.SaveProfile(context.Background(), domain.RouteProfile{
 		Platform:  kernel.PlatformClaude,
 		Providers: []domain.Provider{{ID: "ghost", Name: "ghost", Position: 1}},
@@ -568,8 +565,7 @@ func TestServiceDoesNotNotifyWhenSaveFails(t *testing.T) {
 	}
 }
 
-// 快照恢复：同名但标识不同的供应商替换了原供应商，原标识必须作为退役通知出去，
-// 否则旧会话会一直绑在一个已不存在的标识上直到下一次请求。
+// 恢复快照时，即使新旧供应商同名，也要通知会话服务解除旧标识的绑定。
 func TestServiceReplaceAllNotifiesRetiredProvidersPerPlatform(t *testing.T) {
 	repo := &routingRepoStub{profiles: map[kernel.Platform]domain.RouteProfile{
 		kernel.PlatformClaude: {Platform: kernel.PlatformClaude, Providers: []domain.Provider{
@@ -600,7 +596,7 @@ func TestServiceReplaceAllNotifiesRetiredProvidersPerPlatform(t *testing.T) {
 	}
 }
 
-// 名称只是展示属性：改名直接保存，标识不变；改名后与已有供应商重名仍按名称查重拒绝。
+// 供应商可以互换名称，保存后名称仍须在平台内唯一。
 func TestServiceSaveProfileAllowsRenaming(t *testing.T) {
 	repo := &routingRepoStub{profiles: map[kernel.Platform]domain.RouteProfile{kernel.PlatformClaude: {
 		Platform: kernel.PlatformClaude, Providers: []domain.Provider{

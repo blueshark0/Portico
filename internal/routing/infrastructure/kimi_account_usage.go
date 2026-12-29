@@ -20,8 +20,7 @@ const (
 	kimiAccountUsageMaxBody  = 1 << 20
 )
 
-// KimiAccountUsageAdapter 只允许访问官方固定 endpoint。
-// client/endpoint 的非 nil 覆盖仅供同包测试，生产装配不会暴露这些参数。
+// KimiAccountUsageAdapter 只向官方固定地址发送凭证。仅同包测试可替换客户端和地址。
 type KimiAccountUsageAdapter struct {
 	client   *http.Client
 	endpoint string

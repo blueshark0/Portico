@@ -32,9 +32,8 @@ func (s *Server) validateConfig() []string {
 	return warnings
 }
 
-// reconcileSessionBindings 在开始接收请求前解除指向已不存在或已归档供应商的会话绑定，
-// 收敛"供应商已删除、但进程在通知会话前退出"的窗口与升级迁移遗留的悬空绑定。
-// 读不到某个平台的配置时跳过该平台：宁可保留绑定，也不能把有效绑定当成悬空清掉。
+// 启动时清理升级迁移或退役通知中断留下的悬空绑定。
+// 读不到配置的平台必须跳过，以免误删有效绑定。
 func (s *Server) reconcileSessionBindings() {
 	if s.sessionService == nil {
 		return

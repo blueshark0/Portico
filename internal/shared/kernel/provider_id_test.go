@@ -21,8 +21,7 @@ func TestNewProviderIDIsRandomUUID(t *testing.T) {
 	}
 }
 
-// 这些向量把换算结果钉死：已升级设备的存量数据、v1 云端快照与旧 JSON 配置
-// 都依赖同一结果，任何改动都会让跨库、跨设备的引用断开。
+// 换算结果一旦改变，旧快照里的供应商就无法关联已升级设备上的记录。
 func TestLegacyProviderIDIsPinned(t *testing.T) {
 	cases := []struct {
 		platform Platform

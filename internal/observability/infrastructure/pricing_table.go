@@ -24,7 +24,7 @@ import (
 	modelpricing "portico/resources/model-pricing"
 )
 
-// 价格表来源：jsDelivr 镜像在国内网络更稳定，失败再试 GitHub 原站。
+// 优先使用镜像，减少国内网络访问 GitHub 原站失败的影响。
 var defaultPricingTableSources = []string{
 	"https://cdn.jsdelivr.net/gh/BerriAI/litellm@main/model_prices_and_context_window.json",
 	"https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
@@ -50,16 +50,14 @@ type pricingTableMeta struct {
 	BuiltinSHA256 string `json:"builtin_sha256"`
 }
 
-// PricingTableManager 负责手动更新的 LiteLLM 价格表（下载层）：下载、校验、原子落盘、
-// 换上新表，以及启动时加载。下载结果单独保存在 ~/.portico/model-pricing/，
-// 从不改写用户的覆盖文件。
+// PricingTableManager 单独保存下载的 LiteLLM 价格表，避免改写用户的覆盖文件。
 type PricingTableManager struct {
 	pricing   *modelpricing.Service
 	dir       string
 	sources   []string
 	newClient func(proxyURL string) (*http.Client, error)
 	now       func() time.Time
-	// maxBytes / minEntries 默认 32 MiB / 1000 条，测试可调小。
+	// 测试可调低下载大小和最少条目数的限制。
 	maxBytes   int64
 	minEntries int
 
@@ -69,7 +67,6 @@ type PricingTableManager struct {
 	stale      bool
 }
 
-// NewPricingTableManager 使用数据目录下的 model-pricing 子目录。
 func NewPricingTableManager(pricing *modelpricing.Service) *PricingTableManager {
 	dir, err := storage.AppDataPath(pricingTableDirName)
 	if err != nil {
@@ -90,8 +87,8 @@ func newPricingTableManager(pricing *modelpricing.Service, dir string, sources [
 	}
 }
 
-// Load 在启动时加载已下载的价格表。下载时的内置表与当前不同（应用升级换了内置表），
-// 下载表停用并标记过期，等用户重新更新；文件缺失、损坏或与记录的校验和不符时忽略。
+// Load 在内置表变更后将旧下载表标为过期，等待重新下载。
+// 缺少元数据视为无下载记录。价格表读取、校验或解析失败时返回错误。
 func (m *PricingTableManager) Load() error {
 	if m == nil || m.dir == "" || m.pricing == nil {
 		return nil
@@ -129,7 +126,7 @@ func (m *PricingTableManager) Load() error {
 	return nil
 }
 
-// Info 返回下载层的状态；从未更新过时为 nil。
+// Info 在尚未载入或保存下载表元数据时返回 nil。
 func (m *PricingTableManager) Info() *observabilitydomain.DownloadedPricingTable {
 	if m == nil {
 		return nil
@@ -147,8 +144,8 @@ func (m *PricingTableManager) Info() *observabilitydomain.DownloadedPricingTable
 	}
 }
 
-// Refresh 依次尝试各来源下载价格表，校验后原子落盘并立即换上。任何一步失败都保留原价格表，
-// 返回带原因代码的 *PricingRefreshError。同一时间只允许一次更新。
+// Refresh 同时只允许一次更新。价格表和元数据都写入成功后才替换内存中的表。
+// 失败时保留当前生效的价格表，并返回带原因代码的错误。
 func (m *PricingTableManager) Refresh(ctx context.Context, proxyURL string) (*observabilitydomain.DownloadedPricingTable, error) {
 	if !m.refreshing.CompareAndSwap(false, true) {
 		return nil, &observabilitydomain.PricingRefreshError{Code: observabilitydomain.PricingRefreshInProgress}
@@ -197,7 +194,6 @@ func (m *PricingTableManager) Refresh(ctx context.Context, proxyURL string) (*ob
 	return m.Info(), nil
 }
 
-// download 按顺序尝试各来源，返回第一个成功的结果；都失败时返回最后一个错误。
 func (m *PricingTableManager) download(ctx context.Context, client *http.Client) ([]byte, string, error) {
 	var lastErr error
 	for _, source := range m.sources {
@@ -254,8 +250,7 @@ func classifyFetchError(err error) error {
 	return &observabilitydomain.PricingRefreshError{Code: observabilitydomain.PricingRefreshNetwork, Detail: err.Error()}
 }
 
-// save 先写价格表再写元数据，都用原子写。元数据记录了表的校验和：若只写成了表，
-// 下次加载会因校验和不符而忽略它，不会用到写了一半的状态。
+// 先写价格表，再写元数据。启动时缺少元数据或校验和不符都会阻止加载。
 func (m *PricingTableManager) save(data []byte, meta pricingTableMeta) error {
 	if err := os.MkdirAll(m.dir, 0o755); err != nil {
 		return err
@@ -270,8 +265,7 @@ func (m *PricingTableManager) save(data []byte, meta pricingTableMeta) error {
 	return storage.AtomicWriteFile(filepath.Join(m.dir, pricingTableMetaFileName), metaData, 0o644)
 }
 
-// newPricingHTTPClient 按设置里的全局代理下载；代理只接受 http、https、socks5、socks5h。
-// 未设置代理时沿用系统环境变量里的代理。重定向只允许跳到 HTTPS。
+// 未配置全局代理时沿用环境变量中的代理。重定向只允许跳到 HTTPS。
 func newPricingHTTPClient(proxyURL string) (*http.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = pricingTableHeaderTimeout

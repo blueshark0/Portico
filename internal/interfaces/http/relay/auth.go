@@ -7,10 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// relayInboundToken 与 platformproxy 写入各 CLI 配置的占位 token 保持一致
-// （ANTHROPIC_AUTH_TOKEN / OPENAI_API_KEY / GEMINI_API_KEY = "portico"）。
-// 即使监听地址已收敛到 127.0.0.1，仍校验入站凭证，防止本机其他用户或
-// 恶意程序直接借用代理消耗已配置的付费 API key。
+// 占位 token 必须与写入各 CLI 配置的值一致。校验这个固定值无法区分本机用户。
 const relayInboundToken = "portico"
 
 func (s *Server) inboundAuthMiddleware() gin.HandlerFunc {

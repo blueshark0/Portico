@@ -48,7 +48,6 @@ func (q *logQueriesStub) ListProviders(string) ([]observabilitydomain.LogProvide
 	return append([]observabilitydomain.LogProviderOption(nil), q.options...), nil
 }
 
-// 日志行显示当前名称；供应商已删除时保留写入时的快照。
 func TestObservabilityFacadeShowsCurrentProviderNames(t *testing.T) {
 	queries := &logQueriesStub{logs: []observabilitydomain.RequestLog{
 		{Platform: "claude", Provider: "old name", ProviderID: "p-live"},
@@ -63,7 +62,6 @@ func TestObservabilityFacadeShowsCurrentProviderNames(t *testing.T) {
 	}
 }
 
-// 筛选项：存在的显示当前名称；配置里确实没有的标为已删除；配置读取失败的平台不能误标已删除。
 func TestObservabilityFacadeMarksRemovedProviderOptions(t *testing.T) {
 	queries := &logQueriesStub{options: []observabilitydomain.LogProviderOption{
 		{ProviderID: "p-live", Platform: "claude", Name: "old name"},
@@ -103,7 +101,7 @@ func TestSessionFacadeResolvesProviderNamesByID(t *testing.T) {
 		t.Fatalf("removed provider session: %+v", summaries[1])
 	}
 
-	// 配置读取失败：不显示名称，也不误标为已删除。
+	// testDirectory 模拟 Gemini 配置读取失败，此时无法判断供应商是否已删除。
 	repo.bindings = []sessiondomain.SessionBinding{{Platform: "gemini", SessionID: "s", ProviderID: "g-1"}}
 	summaries, err = facade.ListByPlatform("gemini")
 	if err != nil {

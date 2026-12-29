@@ -6,7 +6,6 @@ import (
 	"portico/internal/shared/storage"
 )
 
-// Initialize 是应用启动的第一步，失败时 main 直接 log.Fatalf，窗口不会出现。
 func TestInitializeOpensReadOnlyRequestLogPool(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

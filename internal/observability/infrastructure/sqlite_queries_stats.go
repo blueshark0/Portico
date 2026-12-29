@@ -137,20 +137,17 @@ func (q *SQLiteQueries) StatsSince(platform string, providerID kernel.ProviderID
 		filterClause += " AND provider_id = ?"
 		args = append(args, providerID.String())
 	}
-	// 费用档位过滤下推到落库的 total_cost 列，不再拉全量日志进内存逐行算费。
 	tierClause, tierArgs := costTierSQLClause(normalizedCostTier)
 	filterClause += tierClause
 	args = append(args, tierArgs...)
-	// 指标卡聚合沿用平台/供应商/档位过滤，但不套 httpStatus 过滤——
-	// 否则"只看成功"的默认视图下失败数与延迟会失真。
+	// 失败数、缓存命中数和平均耗时忽略状态筛选，否则只看成功请求时失败数恒为零。
 	metricClause := filterClause
 	metricArgs := append([]any(nil), args...)
 	httpClause, httpArgs := httpStatusSQLClause(normalizedHTTPStatus)
 	filterClause += httpClause
 	args = append(args, httpArgs...)
 
-	// 金额直接累加写入时冻结的 total_cost：逐行冻结后不再需要按模型分组重算，
-	// [1m] 长上下文档位也只按单条请求判断，不会因聚合 token 而误判。
+	// 累加每条请求冻结的费用，避免汇总 token 后误用长上下文单价。
 	rows, err := db.Query(fmt.Sprintf(`SELECT strftime('%s', created_at, 'localtime') AS bucket,
 			COUNT(*) AS total_requests,
 			SUM(input_tokens) AS input_tokens,
@@ -224,7 +221,6 @@ func (q *SQLiteQueries) StatsSince(platform string, providerID kernel.ProviderID
 			FROM request_log
 			WHERE created_at >= ? AND created_at < ?%s`, metricClause), metricArgs...)
 	if err := metricRow.Scan(&totalRequests, &failedRequests, &cacheHitRequests, &avgDuration); err != nil {
-		// 表不存在视为空统计；其余错误如实上报。
 		if !isNoSuchTableErr(err) {
 			return stats, err
 		}
@@ -239,8 +235,7 @@ func (q *SQLiteQueries) StatsSince(platform string, providerID kernel.ProviderID
 	return q.statsCache.SetVersion(cacheKey, stats, cacheVersion), nil
 }
 
-// utcBoundString 把本地时间边界转成与 created_at 落库格式（UTC 字符串）可比较的形式。
-// 所有统计查询的 WHERE 边界都必须经过它，避免再出现本地时间与 UTC 字符串直接比较的偏移。
+// 日志时间以 UTC 字符串存储，本地时间边界需先转为相同格式再比较。
 func utcBoundString(t time.Time) string {
 	return t.UTC().Format(timeLayout)
 }
@@ -296,8 +291,7 @@ func (q *SQLiteQueries) ProviderDailyStats(platform string) ([]observabilitydoma
 		args = append(args, platform)
 	}
 
-	// 按标识分组。末尾三列供 Go 侧处理尚未回填标识的旧行，并取名称快照
-	// （展示时由 facade 换成当前名称）；按名称多分出的组在 Go 侧按标识合并。
+	// 保留平台和名称快照以换算待回填的标识，再由 Go 按标识合并改名前后的记录。
 	rows, err := db.Query(fmt.Sprintf(`SELECT COALESCE(provider_id, '') AS provider_id,
 		COUNT(*) AS total_requests,
 		SUM(CASE WHEN http_code BETWEEN 200 AND 299 THEN 1 ELSE 0 END) AS successful_requests,

@@ -85,9 +85,7 @@ func TestApplyRequestBodyReplacementsConditionalHit(t *testing.T) {
 		[]byte(`{"model":"claude-sonnet-4","temperature":1,"thinking":{"type": "enabled"}}`),
 		[]routingdomain.RequestBodyReplacement{
 			{Path: "model", MatchValue: `"claude-sonnet-4"`, Value: `"vendor/claude-sonnet-4"`},
-			// 数字语义等价：1 与 1.0 视为相等。
 			{Path: "temperature", MatchValue: `1.0`, Value: `0.2`},
-			// 对象忽略空格差异。
 			{Path: "thinking", MatchValue: `{"type":"enabled"}`, Value: `{"type":"disabled"}`},
 		},
 	)
@@ -144,9 +142,7 @@ func TestPrepareForwardContextAppliesOverrideThenReplaceInOrder(t *testing.T) {
 		APIURL: "https://alpha.example",
 		APIKey: "secret",
 		RequestBodyReplacements: []routingdomain.RequestBodyReplacement{
-			// 覆写先把 tier 改成 pro。
 			{Path: "metadata.tier", Value: `"pro"`},
-			// 替换随后看到覆写结果并命中。
 			{Path: "metadata.tier", MatchValue: `"pro"`, Value: `"enterprise"`},
 		},
 	}

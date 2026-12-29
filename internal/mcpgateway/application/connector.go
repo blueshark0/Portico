@@ -14,9 +14,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// defaultConnector 按类型构造真实上游连接。onToolsChanged 在上游发出
-// notifications/tools/list_changed 时回调（nil 则不订阅）。oauth 为 nil 时
-// 不支持 OAuth 认证的上游。
 func defaultConnector(appVersion string, onToolsChanged func(serverID int64), oauth *OAuthManager) Connector {
 	if appVersion == "" {
 		appVersion = "dev"
@@ -46,7 +43,6 @@ func defaultConnector(appVersion string, onToolsChanged func(serverID int64), oa
 				if oauth == nil {
 					return nil, fmt.Errorf("未启用 OAuth 支持")
 				}
-				// 显式 OAuth 缺少令牌时直接等待用户，自动模式先尝试匿名请求。
 				handler, err := oauth.handlerFor(ctx, cfg)
 				if err != nil {
 					return nil, err
@@ -69,11 +65,8 @@ func envPairs(env map[string]string) []string {
 	return pairs
 }
 
-// staticHeaderRoundTripper 为上游 HTTP 请求注入静态头（仿官方 examples/server/proxy）。
-//
-// 只在目标与配置的端点同 host 时注入：Go http.Client 的重定向跨域凭证剥离发生
-// 在 transport 之前，若此处无条件重放 Authorization，上游一个 302 就能把凭证
-// 引向任意域。
+// Go 在调用 transport 前已处理重定向凭证。静态请求头只能注入到配置的主机和端口，
+// 否则会把已剥离的凭证重新发往重定向目标。
 type staticHeaderRoundTripper struct {
 	base       http.RoundTripper
 	targetHost string

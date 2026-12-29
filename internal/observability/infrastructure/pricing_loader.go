@@ -7,13 +7,11 @@ import (
 	modelpricing "portico/resources/model-pricing"
 )
 
-// PricingOverrideFileName 是用户手写的价格覆盖文件（LiteLLM 格式），位于数据目录下。
-// 它的优先级高于内置表与下载表，低于界面里设置的自定义价格；应用从不改写它。
+// PricingOverrideFileName 指向数据目录中的 LiteLLM 覆盖文件，应用只读，留给用户维护。
 const PricingOverrideFileName = "model_prices_and_context_window.json"
 
-// NewPricingService 构建应用唯一的定价服务：内置价格表，加上可选的覆盖文件。
-// 写入、成本维护与自定义价格共用这一个实例。内置表损坏（只可能是构建问题）时返回 nil，
-// 写入器会把费用列留空，等下次启动的维护回填。
+// NewPricingService 为日志写入、费用回填和自定义价格管理提供同一实例。
+// 内置表解析失败时返回 nil，写入器留空费用列，待下次启动回填。
 func NewPricingService() *modelpricing.Service {
 	path, err := storage.AppDataPath(PricingOverrideFileName)
 	if err != nil {

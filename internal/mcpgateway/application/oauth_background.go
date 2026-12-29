@@ -18,8 +18,6 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// ---- 后台连接：只用已保存的令牌 ----
-
 // 显式 OAuth 连接没有令牌时直接等待授权，自动模式则先匿名连接。
 func (m *OAuthManager) handlerFor(ctx context.Context, cfg domain.McpServer) (auth.OAuthHandler, error) {
 	src, err := m.tokenSource(ctx, cfg.ID)
@@ -37,7 +35,7 @@ func (m *OAuthManager) handlerFor(ctx context.Context, cfg domain.McpServer) (au
 
 func (m *OAuthManager) tokenSource(ctx context.Context, serverID int64) (*storedTokenSource, error) {
 	if serverID == 0 {
-		return nil, nil // 尚未落库的配置不可能有凭证
+		return nil, nil // 未分配服务 ID 时无法查询凭证
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -56,7 +54,6 @@ func (m *OAuthManager) tokenSource(ctx context.Context, serverID int64) (*stored
 	return src, nil
 }
 
-// issuedAt 为该令牌的签发时刻；从数据库加载的旧令牌传零值。
 func (m *OAuthManager) newStoredTokenSource(cred domain.OAuthCredential, issuedAt time.Time) *storedTokenSource {
 	return &storedTokenSource{
 		cred:     cred,
@@ -67,8 +64,7 @@ func (m *OAuthManager) newStoredTokenSource(cred domain.OAuthCredential, issuedA
 	}
 }
 
-// storedTokenSource 以数据库中的凭证为准的 token source：过期时刷新，
-// 刷新结果（含轮换后的刷新令牌）立即落库。
+// 刷新令牌可能轮换，每次刷新后都要尝试保存最新凭证。
 type storedTokenSource struct {
 	store      CredentialStore
 	refreshCtx context.Context
@@ -96,8 +92,8 @@ func (s *storedTokenSource) tokenLocked() *oauth2.Token {
 	}
 }
 
-// refreshAfterRejection 上游以 401 拒绝了 rejected 这枚访问令牌时强制刷新一次
-// （令牌可能被吊销，或授权服务器没给有效期）。别的请求已经换过令牌时直接复用。
+// 401 可能源于令牌吊销或未声明有效期。并发请求已刷新时复用新令牌，
+// 刚签发的令牌仍被拒时等待重新授权。
 func (s *storedTokenSource) refreshAfterRejection(rejected string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -126,12 +122,11 @@ func (s *storedTokenSource) refreshLocked() (*oauth2.Token, error) {
 		RedirectURL: s.cred.RedirectURL,
 		Scopes:      s.cred.Scopes,
 	}
-	// 只带刷新令牌，迫使 oauth2 走刷新而不是复用旧的访问令牌。
+	// 省略旧访问令牌，避免 oauth2 在它未过期时直接复用。
 	tok, err := cfg.TokenSource(s.refreshCtx, &oauth2.Token{RefreshToken: s.cred.RefreshToken}).Token()
 	if err != nil {
 		var retrieveErr *oauth2.RetrieveError
 		if errors.As(err, &retrieveErr) && isAuthorizationRejected(retrieveErr) {
-			// 刷新令牌或客户端注册已失效，只能重新授权。
 			return nil, fmt.Errorf("%w：刷新令牌被拒绝（%s）", ErrAuthorizationRequired, retrieveErrorSummary(retrieveErr))
 		}
 		return nil, fmt.Errorf("刷新 OAuth 令牌失败: %w", err)
@@ -229,7 +224,6 @@ func (m *OAuthManager) hasResourceMetadata(ctx context.Context, req *http.Reques
 	return false
 }
 
-// backgroundOAuthHandler 后台连接使用的 auth.OAuthHandler：从不弹浏览器。
 type backgroundOAuthHandler struct {
 	src *storedTokenSource
 }
@@ -246,7 +240,7 @@ func (h backgroundOAuthHandler) Authorize(_ context.Context, req *http.Request, 
 	if resp.StatusCode == http.StatusForbidden {
 		challenges, _ := oauthex.ParseWWWAuthenticate(resp.Header[http.CanonicalHeaderKey("WWW-Authenticate")])
 		if !hasInsufficientScope(challenges) {
-			// 与令牌无关的 403：交回传输层按普通响应处理。
+			// 其他 403 不触发重新授权，返回 nil 让 SDK 重试一次。
 			return nil
 		}
 		return fmt.Errorf("%w：已授权的权限范围不足", ErrAuthorizationRequired)

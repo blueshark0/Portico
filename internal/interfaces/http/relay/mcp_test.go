@@ -45,7 +45,6 @@ func TestMcpRouteMountedWithAuth(t *testing.T) {
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 
-	// 无 token → 401（入站鉴权中间件拦在 MCP handler 之前）
 	resp, err := http.Post(ts.URL+"/mcp", "application/json", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +54,6 @@ func TestMcpRouteMountedWithAuth(t *testing.T) {
 		t.Fatalf("无 token 应 401，实际 %d", resp.StatusCode)
 	}
 
-	// 带占位 token → 完成 initialize + tools/list + tools/call 全链路
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil)
@@ -99,8 +97,6 @@ func TestMcpRouteAbsentWhenGatewayNil(t *testing.T) {
 	}
 }
 
-// OAuth 回调由浏览器跳转触发，带不了占位 token：它必须绕过入站鉴权，
-// 而其余路由的鉴权不能因此松动。
 func TestMcpOAuthCallbackBypassesInboundAuth(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	var gotQuery string
@@ -133,7 +129,6 @@ func TestMcpOAuthCallbackBypassesInboundAuth(t *testing.T) {
 		}
 	}
 
-	// 回调只接受 GET，其他方法不会落到 handler 上。
 	recorder = httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, MCPOAuthCallbackPath, nil))
 	if recorder.Code == http.StatusNoContent {

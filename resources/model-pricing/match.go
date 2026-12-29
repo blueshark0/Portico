@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-// MatchKind 说明一次计价用的是哪种价格。
 type MatchKind string
 
 const (
@@ -14,14 +13,13 @@ const (
 	MatchNone MatchKind = "none"
 	// MatchExact 精确命中价格表（含大小写/分隔符差异、区域前缀与第一方 provider 前缀）。
 	MatchExact MatchKind = "exact"
-	// MatchEstimated 按相近条目估算：去掉日期等中性后缀后命中，或只有第三方转售价。
+	// MatchEstimated 适用于去除中性后缀的匹配、同名转售价和未命中时的长上下文估价。
 	MatchEstimated MatchKind = "estimated"
-	// MatchCustom 用户自定义价格。
+	// MatchCustom 保留用户设置的模型名作为计价来源。
 	MatchCustom MatchKind = "custom"
 )
 
-// firstPartyProviders 是模型原厂（LiteLLM 的 litellm_provider 取值）。同名模型有多家
-// 报价时原厂优先；只命中第三方转售价时结果标为估算。
+// 根据 LiteLLM 的供应商标识判断原厂。同名候选优先使用原厂报价。
 var firstPartyProviders = map[string]bool{
 	"anthropic":                 true,
 	"openai":                    true,
@@ -51,15 +49,13 @@ var (
 	tokenSeparators      = func(r rune) bool { return r == '-' || r == '_' || r == '.' || r == ':' || r == '@' || r == ' ' }
 )
 
-// pricingLookup 缓存一次完整的模型名解析，包括未命中结果。
 type pricingLookup struct {
 	entry *PricingEntry
 	kind  MatchKind
 	key   string
 }
 
-// rebuildIndexesLocked 按当前 pricingMap 重建规范化索引与同名候选索引，并清空查找缓存。
-// 调用方必须持有 s.mu 的写锁；构造阶段尚无并发，可直接调用。
+// 除构造阶段外，重建索引和清空查找缓存时须持有写锁。
 func (s *Service) rebuildIndexesLocked() {
 	keys := make([]string, 0, len(s.pricingMap))
 	for key := range s.pricingMap {
@@ -93,7 +89,7 @@ func (s *Service) rebuildIndexesLocked() {
 	s.lookupCache = make(map[string]pricingLookup)
 }
 
-// sortCandidatesLocked 让同名候选的排序稳定：原厂优先、不带前缀优先、前缀层级少的优先，最后按 key。
+// 同一优先级下先选前缀层级少的条目，最后按键名排序，保证结果稳定。
 func (s *Service) sortCandidatesLocked(candidates []string) {
 	sort.SliceStable(candidates, func(i, j int) bool {
 		ri, rj := s.rankLocked(candidates[i]), s.rankLocked(candidates[j])
@@ -108,7 +104,6 @@ func (s *Service) sortCandidatesLocked(candidates []string) {
 	})
 }
 
-// rankLocked：0 原厂，1 其他转售方，2 低优先级聚合平台。
 func (s *Service) rankLocked(key string) int {
 	provider := s.providerOfLocked(key)
 	switch {
@@ -134,8 +129,7 @@ func (s *Service) providerOfLocked(key string) string {
 	return ""
 }
 
-// resolvePricingLocked 按「自定义 → 精确 → 同名候选 → 去中性后缀后估算」的顺序解析模型价格。
-// 不再做子串模糊匹配：foo1-model 这类名字不会被配到 o1 上。调用方必须持有 s.mu 的写锁。
+// 调用方须持有写锁。计价不做子串匹配，以免将 foo1-model 误配到 o1。
 func (s *Service) resolvePricingLocked(model string) pricingLookup {
 	if entry, ok := s.custom[customKey(model)]; ok {
 		return pricingLookup{entry: entry, kind: MatchCustom, key: entry.customModel}
@@ -169,7 +163,6 @@ func (s *Service) resolvePricingLocked(model string) pricingLookup {
 	return pricingLookup{kind: MatchNone}
 }
 
-// exactLocked：原名、去区域前缀、再去 anthropic. 前缀，最后比较去掉 [..] 标记后的规范化名。
 func (s *Service) exactLocked(model string) (pricingLookup, bool) {
 	withoutRegion := stripRegionPrefix(model)
 	withoutProvider := strings.TrimPrefix(withoutRegion, "anthropic.")
@@ -186,8 +179,7 @@ func (s *Service) exactLocked(model string) (pricingLookup, bool) {
 	return pricingLookup{}, false
 }
 
-// tailLocked 按最后一段名称找带 provider 前缀的条目（如 glm-5.1 → zai/glm-5.1）。
-// 原厂条目算精确命中；只有第三方转售价时算估算。
+// 按名称末段匹配时，原厂或缺少供应商信息的无前缀条目算精确命中，转售报价算估算。
 func (s *Service) tailLocked(model string) (pricingLookup, bool) {
 	candidates := s.byTail[normalizeName(lastSegment(baseModelName(model)))]
 	if len(candidates) == 0 {
@@ -201,7 +193,6 @@ func (s *Service) tailLocked(model string) (pricingLookup, bool) {
 	return pricingLookup{entry: s.pricingMap[key], kind: kind, key: key}, true
 }
 
-// baseModelName 去掉区域前缀、anthropic. 前缀与末尾的 [..] 标记。
 func baseModelName(model string) string {
 	return stripMarker(strings.TrimPrefix(stripRegionPrefix(model), "anthropic."))
 }
@@ -217,9 +208,8 @@ func lastSegment(name string) string {
 	return name
 }
 
-// stripNeutralSuffix 去掉不影响价格的尾部标记：日期（20250929、2025-09-29、0528）、
-// Bedrock 的 -v1:0、latest / preview / exp。highspeed、fast、turbo、thinking 等会改变价格，
-// 不在此列。返回空串表示剥完后没有剩余。
+// 估算时可移除日期、Bedrock 版本号和预览等发布标记。
+// highspeed、fast、turbo、thinking 等后缀可能影响价格，必须保留。
 func stripNeutralSuffix(name string) string {
 	s := bedrockVersionSuffix.ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "")
 	tokens := strings.FieldsFunc(s, tokenSeparators)
