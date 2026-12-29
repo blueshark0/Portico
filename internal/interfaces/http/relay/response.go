@@ -31,15 +31,19 @@ func writeUpstreamResponseHeaders(w http.ResponseWriter, resp *http.Response) {
 	w.WriteHeader(resp.StatusCode)
 }
 
-// writeUpstreamResponse 处理成功响应。只有上游明确声明 SSE 时才走流式路径；
-// 其他响应仍一次性交给 hook，保证非流式 JSON 的 usage 解析不被切碎。
+// 只有成功的 SSE 响应按行观察，非流式 JSON 和错误体整体交给 hook。
 func writeUpstreamResponse(w http.ResponseWriter, resp *http.Response, hook relayResponseHook) (int64, error) {
 	if resp.Body == nil {
 		writeUpstreamResponseHeaders(w, resp)
 		return 0, nil
 	}
-	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices &&
-		strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+	stream := resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices &&
+		strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream")
+	encoding := strings.ToLower(strings.TrimSpace(strings.Join(resp.Header.Values("Content-Encoding"), ",")))
+	if encoding != "" && encoding != "identity" {
+		return writeCompressedResponse(w, resp, encoding, stream, hook)
+	}
+	if stream {
 		return writeSSEUpstreamResponse(w, resp, hook)
 	}
 	return writeBufferedUpstreamResponse(w, resp, hook)

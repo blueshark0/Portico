@@ -252,7 +252,7 @@ func (s *Server) relaySuccessResponse(
 // 否则 UI 里只剩一个状态码，排查不到真实原因。
 func (s *Server) relayErrorResponse(fwdCtx *ForwardContext, resp *http.Response) (bool, error) {
 	var errBody upstreamErrorCollector
-	if _, copyErr := writeBufferedUpstreamResponse(fwdCtx.GinCtx.Writer, resp, errBody.hook); copyErr != nil {
+	if _, copyErr := writeUpstreamResponse(fwdCtx.GinCtx.Writer, resp, errBody.hook); copyErr != nil {
 		relayWarnf("透传上游错误响应失败: %v", copyErr)
 	}
 	errBody.logWith(fwdCtx.Provider.Name, fwdCtx.Model, resp.StatusCode)
