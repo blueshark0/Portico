@@ -1,19 +1,16 @@
-# This file contains the configuration for this project.
-# When you update `info` or `fileAssociations`, run `wails3 task common:update:build-assets` to update the assets.
-# Note that this will overwrite any changes you have made to the assets.
 version: '3'
 
-# This information is used to generate the build assets.
+# After changing info or fileAssociations, run `wails3 task common:update:build-assets`.
+# Regeneration overwrites local edits to the generated assets.
 info:
-  companyName: "Portico" # The name of the company
-  productName: "Portico" # The name of the application
-  productIdentifier: "com.portico.app" # The unique product identifier
-  description: "Manage Claude & Codex relays, providers, and request logs." # The application description
-  copyright: "(c) 2025, Portico" # Copyright text
-  comments: "Portico desktop relay controller" # Comments
-  version: "1.0.0" # The application version
+  companyName: "Portico"
+  productName: "Portico"
+  productIdentifier: "com.portico.app"
+  description: "Manage Claude & Codex relays, providers, and request logs."
+  copyright: "(c) 2025, Portico"
+  comments: "Portico desktop relay controller"
+  version: "1.0.0"
 
-# Dev mode configuration
 dev_mode:
   root_path: .
   log_level: warn
@@ -43,21 +40,7 @@ dev_mode:
     - cmd: wails3 task run
       type: primary
 
-# File Associations
-# More information at: https://v3.wails.io/noit/done/yet
 fileAssociations:
-#  - ext: wails
-#    name: Wails
-#    description: Wails Application File
-#    iconName: wailsFileIcon
-#    role: Editor
-#  - ext: jpg
-#    name: JPEG
-#    description: Image File
-#    iconName: jpegFileIcon
-#    role: Editor
-#    mimeType: image/jpeg  # (optional)
 
-# Other data
 other:
   - name: My Other Data
