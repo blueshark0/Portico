@@ -11,7 +11,7 @@ permissions:
 jobs:
   build-linux:
     name: Build Linux (x86_64)
-    # 在最低支持的系统上构建，产物依赖的 glibc 版本才不会高于 Ubuntu 22.04
+    # 在最低支持的系统上构建，避免依赖更新的 glibc。
     runs-on: ubuntu-22.04
     env:
       ARCH: amd64
@@ -44,12 +44,12 @@ jobs:
       - name: Install Wails
         run: go install -tags gtk3 github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
-      # nfpm.yaml 里的版本号是固定值，打包前改成当前 tag，否则 deb/rpm 无法正常升级
+      # 使用发布标签作为包版本，便于 deb 和 rpm 识别升级。
       - name: Set package version
         run: |
           sed -i "s/^version: .*/version: \"${GITHUB_REF_NAME#v}\"/" build/linux/nfpm/nfpm.yaml
 
-      # AppImage 打包要从 GitHub 下载工具，偶尔会返回 504，失败后等一分钟重试
+      # 下载 AppImage 工具时 GitHub 偶尔返回 504。
       - name: Build Linux packages
         run: |
           for attempt in 1 2 3; do
@@ -73,140 +73,9 @@ jobs:
           name: linux-amd64
           path: bin/portico-linux-amd64.*
 
-  # 当前发布优先 x86_64 Linux，macOS 和 Windows 暂时停用。恢复时取消下面两个 job 的注释，
-  # 并同步恢复 create-release 里的 needs、资产复制和安装说明。
-#   build-macos:
-#     name: Build macOS
-#     runs-on: macos-latest
-#     strategy:
-#       matrix:
-#         arch: [arm64, amd64]
-#     steps:
-#       - uses: actions/checkout@v4
-#
-#       - uses: actions/setup-go@v5
-#         with:
-#           go-version: '1.26.10'
-#
-#       - uses: actions/setup-node@v4
-#         with:
-#           node-version: '22'
-#
-#       - uses: pnpm/action-setup@v3
-#         with:
-#           version: 8
-#
-#       - name: Install Wails
-#         run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-#
-#       - name: Install frontend dependencies
-#         run: cd frontend && pnpm install
-#
-#       - name: Update build assets
-#         run: wails3 task common:update:build-assets
-#
-#       - name: Generate bindings
-#         run: wails3 task common:generate:bindings
-#
-#       - name: Build macOS ${{ matrix.arch }}
-#         run: env ARCH=${{ matrix.arch }} wails3 task package
-#
-#       - name: Find app bundle
-#         id: find-app
-#         run: |
-#           if [ -d "bin/portico.app" ]; then
-#             echo "app_path=bin/portico.app" >> $GITHUB_OUTPUT
-#           elif [ -d "bin/Portico.app" ]; then
-#             echo "app_path=bin/Portico.app" >> $GITHUB_OUTPUT
-#           else
-#             echo "App bundle not found" >&2
-#             exit 1
-#           fi
-#
-#       - name: Archive macOS app
-#         run: |
-#           cd bin
-#           ditto -c -k --sequesterRsrc --keepParent "$(basename ${{ steps.find-app.outputs.app_path }})" portico-macos-${{ matrix.arch }}.zip
-#
-#       - name: Upload artifact
-#         uses: actions/upload-artifact@v4
-#         with:
-#           name: macos-${{ matrix.arch }}
-#           path: bin/portico-macos-${{ matrix.arch }}.zip
-#
-#   build-windows:
-#     name: Build Windows
-#     runs-on: windows-latest
-#     steps:
-#       - uses: actions/checkout@v4
-#
-#       - uses: actions/setup-go@v5
-#         with:
-#           go-version: '1.26.10'
-#
-#       - uses: actions/setup-node@v4
-#         with:
-#           node-version: '22'
-#
-#       - uses: pnpm/action-setup@v3
-#         with:
-#           version: 8
-#
-#       - name: Install Wails
-#         run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-#
-#       - name: Install frontend dependencies
-#         run: cd frontend && pnpm install
-#
-#       - name: Install NSIS
-#         run: choco install nsis -y
-#
-#       - name: Update build assets
-#         run: wails3 task common:update:build-assets
-#
-#       - name: Generate bindings
-#         run: wails3 task common:generate:bindings
-#
-#       - name: Build Windows Binary
-#         run: |
-#           $env:ARCH = "amd64"
-#           wails3 task windows:build
-#         env:
-#           PRODUCTION: "true"
-#
-#       - name: Verify Binary
-#         run: |
-#           if (Test-Path "bin\Portico.exe") {
-#             Write-Host "✓ Binary found: bin\Portico.exe"
-#             Get-Item "bin\Portico.exe" | Format-List Name,Length,LastWriteTime
-#           } else {
-#             Write-Host "✗ Binary not found!"
-#             Write-Host "Listing bin directory:"
-#             Get-ChildItem bin -ErrorAction SilentlyContinue
-#             exit 1
-#           }
-#
-#       - name: Create NSIS Installer
-#         run: |
-#           $env:PATH += ";C:\Program Files (x86)\NSIS"
-#           Push-Location build\windows\nsis
-#           wails3 generate webview2bootstrapper
-#           $binaryPath = (Resolve-Path "..\..\..\bin\Portico.exe").Path
-#           Write-Host "Binary path: $binaryPath"
-#           makensis -DARG_WAILS_AMD64_BINARY="$binaryPath" project.nsi
-#           Pop-Location
-#
-#       - name: Upload artifacts
-#         uses: actions/upload-artifact@v4
-#         with:
-#           name: windows-amd64
-#           path: |
-#             bin/Portico-amd64-installer.exe
-#             bin/Portico.exe
-#
   create-release:
     name: Create Release
-    # needs: [build-linux, build-macos, build-windows]
+    # 恢复 macOS 和 Windows 发布时，需同步构建任务、依赖、产物清单和安装说明。
     needs: [build-linux]
     runs-on: ubuntu-latest
     steps:
@@ -235,7 +104,7 @@ jobs:
         with:
           files: release-assets/*
           body_path: RELEASE_NOTES.md
-          # 首个版本先生成草稿，确认安装包可用后再手动发布
+          # 确认安装包可用后再手动发布。
           draft: true
           prerelease: false
         env:
