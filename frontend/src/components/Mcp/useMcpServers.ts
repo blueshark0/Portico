@@ -436,7 +436,7 @@ export function useMcpServers(t: (key: string, ...args: unknown[]) => string) {
     } catch (err) {
       injections[platform] = currently // rollback
       showToast(
-        getErrorMessage(err, t('components.mcp.messages.injectionFailed')),
+        getErrorMessage(err, '') === 'conflict' ? t('plugins.conflict') : getErrorMessage(err, t('components.mcp.messages.injectionFailed')),
         'error',
       )
     } finally {

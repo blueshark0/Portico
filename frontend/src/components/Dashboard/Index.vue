@@ -93,11 +93,21 @@ const copyEndpoint = async () => {
         <h1 class="cs-page-title">{{ t('dashboard.title') }}</h1>
         <p class="cs-page-sub">{{ t('dashboard.subtitle') }}</p>
       </div>
+      <button type="button" class="cs-btn dash-action" @click="router.push('/mcp/diagnostics')">
+        {{ t('plugins.diagnostics') }}
+      </button>
     </div>
 
     <section>
-      <h2 class="cs-section-title">{{ t('dashboard.clients.title') }}</h2>
-      <p class="cs-section-sub">{{ t('dashboard.clients.subtitle') }}</p>
+      <div class="cs-page-head">
+        <div>
+          <h2 class="cs-section-title">{{ t('dashboard.clients.title') }}</h2>
+          <p class="cs-section-sub">{{ t('dashboard.clients.subtitle') }}</p>
+        </div>
+        <button type="button" class="cs-btn dash-action" @click="router.push('/instructions')">
+          {{ t('plugins.instructions') }}
+        </button>
+      </div>
       <div class="dash-clients">
         <div v-for="client in clients" :key="client.platform" class="cs-card dash-client">
           <div class="dash-client-head">
@@ -234,6 +244,12 @@ const copyEndpoint = async () => {
 </template>
 
 <style scoped>
+.dash-action {
+  min-width: 120px;
+  height: 40px;
+  font-size: 14px;
+}
+
 .dash-clients {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

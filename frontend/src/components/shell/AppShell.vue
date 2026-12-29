@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, type Component } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Home, Layers, History, MessagesSquare, Plug, BookOpenCheck, Settings } from 'lucide-vue-next'
+import { Home, Layers, History, MessagesSquare, LayoutGrid, Settings } from 'lucide-vue-next'
 import QuickSwitchModal from '../QuickSwitch/QuickSwitchModal.vue'
 import { useQuickSwitch } from '../../composables/useQuickSwitch'
 
@@ -15,13 +15,17 @@ const NAV_ITEMS: ReadonlyArray<{ key: string; icon: Component; to: string }> = [
   { key: 'providers', icon: Layers, to: '/providers' },
   { key: 'logs', icon: History, to: '/logs' },
   { key: 'sessions', icon: MessagesSquare, to: '/sessions' },
-  { key: 'mcp', icon: Plug, to: '/mcp' },
-  { key: 'skills', icon: BookOpenCheck, to: '/skills' },
+  { key: 'plugins', icon: LayoutGrid, to: '/plugins' },
 ]
 
 const activeNav = computed(() => (route.meta.nav as string) || 'dashboard')
 const crumb = computed(() => {
   const section = t(`shell.nav.${activeNav.value}`)
+  if (route.meta.clientPage) {
+    const page = t(`plugins.${route.meta.clientPage}`)
+    const review = route.query.review === '1' ? `  /  ${t('plugins.reviewSettings')}` : ''
+    return `PORTICO  /  ${section}  /  ${page}${review}`
+  }
   const sub = route.meta.crumb ? t(`shell.nav.${route.meta.crumb as string}`) : ''
   if (route.meta.crumbOnly && sub) return `PORTICO  /  ${sub}`
   return sub ? `PORTICO  /  ${section}  /  ${sub}` : `PORTICO  /  ${section}`
@@ -77,7 +81,7 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
         <span class="shell-crumb">{{ crumb }}</span>
       </header>
       <main class="shell-content">
-        <RouterView />
+        <RouterView :key="route.meta.clientPage as string | undefined" />
       </main>
     </div>
     <QuickSwitchModal />

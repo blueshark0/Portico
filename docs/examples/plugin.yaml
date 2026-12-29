@@ -1,0 +1,19 @@
+name: Project notes
+mcpServers:
+  project-docs:
+    type: http
+    url: https://example.org/mcp
+    headers:
+      X-Workspace: demo
+skills:
+  - title: 变更摘要
+    source: |
+      ---
+      name: change-summary
+      description: 按功能整理合并记录
+      metadata:
+        owner: demo
+      ---
+      列出每项变更，保留原始提交链接。
+    assets:
+      templates/summary.md: IyBTdW1tYXJ5Cg==

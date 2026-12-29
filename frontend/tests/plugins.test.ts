@@ -1,0 +1,411 @@
+import { mount, flushPromises } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import { it, describe, expect, vi, beforeEach } from 'vitest'
+import Index from '../src/components/Plugins/Index.vue'
+import { Catalog, Plugin, Resource, Clients, Preview } from '../src/services/plugins'
+import zh from '../src/locales/zh.json'
+import en from '../src/locales/en.json'
+
+const api = vi.hoisted(() => ({
+  List: vi.fn(),
+  Rename: vi.fn(),
+  Switch: vi.fn(),
+  Remove: vi.fn(),
+  Preview: vi.fn(),
+  Apply: vi.fn(),
+  Save: vi.fn(),
+  Convert: vi.fn(),
+  CheckDraft: vi.fn(),
+  Authorize: vi.fn(),
+  AuthorizationState: vi.fn(),
+  CancelAuthorization: vi.fn(),
+}))
+vi.mock('../bindings/portico/internal/interfaces/wails/pluginsfacade', () => api)
+const ui = vi.hoisted(() => ({ push: vi.fn(), toast: vi.fn(), listServers: vi.fn() }))
+const useRoute = vi.hoisted(() => vi.fn(() => ({ query: {} })))
+vi.mock('vue-router', () => ({ useRoute, useRouter: () => ({ push: ui.push }) }))
+vi.mock('../src/utils/toast', () => ({ showToast: ui.toast }))
+vi.mock('../bindings/portico/internal/interfaces/wails/mcpgatewayfacade', () => ({ List: ui.listServers }))
+const fixture = () => {
+  const r = new Resource({
+    id: 'r',
+    kind: 'skill',
+    title: '变更摘要',
+    name: 'changes',
+    origin: 'custom',
+    selected: new Clients({ claude: true }),
+    status: { claude: 'pending', codex: 'off' },
+  })
+  return new Plugin({
+    id: 'p',
+    name: '助手',
+    enabled: new Clients({ claude: true }),
+    kind: 'custom',
+    resources: [r],
+  })
+}
+async function render(plugin = fixture(), existing: Catalog['existing'] = []) {
+  api.List.mockResolvedValue(new Catalog({ plugins: [plugin], existing }))
+  const wrapper = mount(Index, {
+    global: {
+      plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })],
+      stubs: { teleport: true },
+    },
+  })
+  await flushPromises()
+  const click = async (name: string) => {
+    const button = wrapper.findAll('button').find((b) => b.text() === name)
+    expect(button, name).toBeDefined()
+    await button!.trigger('click')
+    await flushPromises()
+  }
+  return { wrapper, click }
+}
+beforeEach(() => vi.resetAllMocks())
+describe('plugin management', () => {
+  it.each([
+    ['MCP', '添加 MCP'],
+    ['技能', '新建技能'],
+  ])('opens the existing editor straight from %s and cancels back to the same tab', async (tab, action) => {
+    const { wrapper, click } = await render()
+    await click(tab)
+    await click(action)
+    expect(wrapper.get('h1').text()).toBe(action)
+    expect(wrapper.find('input[type=url]').exists()).toBe(tab === 'MCP')
+    await click('取消')
+    expect(wrapper.get('[aria-pressed=true]').text()).toBe(tab)
+    expect(api.Save).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it.each([
+    { tab: '插件', source: '全部插件', query: {} },
+    { tab: '插件', source: '官方', query: { source: 'official' } },
+    { tab: 'MCP', source: '自建', query: { view: 'mcp', source: 'custom' } },
+    { tab: '技能', source: '第三方', query: { view: 'skill', source: 'third' } },
+  ])('preserves $tab and $source on a round trip to access and sync', async ({ tab, source, query }) => {
+    const first = await render()
+    await first.click(source)
+    await first.click(tab)
+    await first.click('接入与同步')
+    expect(ui.push).toHaveBeenCalledExactlyOnceWith({ path: '/plugins/access', query })
+    first.wrapper.unmount()
+
+    useRoute.mockReturnValueOnce({ query })
+    const { wrapper, click } = await render()
+    const selected = () => wrapper.findAll('[aria-pressed="true"]').map((button) => button.text())
+    expect(selected()[0]).toBe(tab)
+    if (tab !== '插件') await click('插件')
+    expect(selected()).toEqual(['插件', source])
+    expect(api.Switch).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it.each([
+    { view: 'editor', source: 'unknown' },
+    { view: ['mcp'], source: ['official'] },
+  ])('rejects invalid return parameters and opens the unfiltered overview', async (query) => {
+    useRoute.mockReturnValueOnce({ query })
+    const { wrapper, click } = await render()
+    expect(wrapper.findAll('[aria-pressed="true"]').map((button) => button.text())).toEqual(['插件', '全部插件'])
+    expect(wrapper.text()).toContain('助手')
+    await click('接入与同步')
+    expect(ui.push).toHaveBeenCalledExactlyOnceWith({ path: '/plugins/access', query: {} })
+    wrapper.unmount()
+  })
+  it('groups local entries by exact name within a view and keeps gateway diagnostics separate', async () => {
+    ui.listServers.mockResolvedValue([{ id: 42, name: 'context7' }])
+    const { wrapper, click } = await render(fixture(), [
+      { name: 'context7', kind: 'mcp', client: 'claude' },
+      { name: 'context7', kind: 'mcp', client: 'codex' },
+      { name: 'Context7', kind: 'mcp', client: 'codex' },
+      { name: 'context7', kind: 'skill', client: 'codex' },
+      { name: 'changes', kind: 'skill', client: 'claude' },
+      { name: 'changes', kind: 'skill', client: 'codex' },
+    ])
+    const cells = () => wrapper.findAll('tbody tr').map((row) => row.findAll('td').map((td) => td.text()))
+    await click('MCP')
+    expect(cells()).toEqual([
+      ['context7', '本地已有', '已配置', '已配置', '—'],
+      ['Context7', '本地已有', '—', '已配置', '—'],
+      ['context7', '独立网关', '—', '—', '服务诊断'],
+    ])
+    expect(wrapper.find('tbody [role=switch]').exists()).toBe(false)
+    await wrapper.get('tbody button').trigger('click')
+    expect(ui.push).toHaveBeenCalledWith('/mcp/diagnostics?view=upstream&server=42')
+    await click('技能')
+    expect(cells().slice(1)).toEqual([
+      ['context7', '本地已有', '—', '已配置', '—'],
+      ['changes', '本地已有', '已配置', '已配置', '—'],
+    ])
+    expect(wrapper.findAll('tbody [role=switch]')).toHaveLength(2)
+    expect(api.Switch).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it('shows a transient conflict notice and keeps the affected skill accessible', async () => {
+    const initial = fixture()
+    initial.enabled.claude = false
+    initial.resources[0].status.claude = 'off'
+    const { wrapper, click } = await render(initial)
+    const p = fixture()
+    p.resources[0].status.claude = 'conflict'
+    p.resources[0].issues.claude = 'conflict'
+    api.Switch.mockResolvedValue(
+      new Catalog({ plugins: [p], focus: p.id, notices: ['claude/changes · conflict'] }),
+    )
+    await wrapper.get('[role=switch]').trigger('click')
+    await flushPromises()
+    expect(ui.toast).toHaveBeenCalledWith('Claude Code 中已有同名技能 changes，已保留本地配置。', 'error', {
+      tag: '未写入',
+    })
+    expect(wrapper.find('.pg-hint').exists()).toBe(false)
+    expect(wrapper.text()).toContain('需处理')
+    await click('查看技能')
+    expect(wrapper.text()).toContain('同名技能未写入')
+    expect(wrapper.text()).toContain(zh.plugins.retryAction)
+    expect(api.Switch).toHaveBeenCalledTimes(1)
+    expect(api.Switch).toHaveBeenCalledWith('p', '', 'claude', true)
+    wrapper.unmount()
+  })
+  it('distinguishes local edits to a previously written skill from a name collision', async () => {
+    const { wrapper } = await render()
+    const p = fixture()
+    p.enabled.claude = false
+    p.resources[0].written.claude = true
+    p.resources[0].status.claude = 'conflict'
+    api.Switch.mockResolvedValue(
+      new Catalog({ plugins: [p], focus: p.id, notices: ['claude/changes · conflict'] }),
+    )
+    await wrapper.get('[role=switch]').trigger('click')
+    await flushPromises()
+    expect(ui.toast).toHaveBeenCalledWith('Claude Code 中的 changes 存在冲突，已保留本地配置。', 'error', {
+      tag: '未写入',
+    })
+    expect(wrapper.text()).toContain('详情')
+    expect(wrapper.text()).not.toContain('查看技能')
+    wrapper.unmount()
+  })
+  it('keeps locale keys symmetric', () =>
+    expect(Object.keys(en.plugins).sort()).toEqual(Object.keys(zh.plugins).sort()))
+  it('renames with Enter, keeps resource identity and cancels deletion without a write', async () => {
+    const { wrapper, click } = await render()
+    await click('详情')
+    await click('改名')
+    await wrapper.get('header input').trigger('keydown.esc')
+    expect(api.Rename).not.toHaveBeenCalled()
+    await click('改名')
+    api.Rename.mockResolvedValue(
+      new Catalog({ plugins: [new Plugin({ ...fixture(), name: '版本发布助手' })] }),
+    )
+    await wrapper.get('header input').setValue('版本发布助手')
+    await wrapper.get('header form').trigger('submit')
+    await flushPromises()
+    expect(api.Rename).toHaveBeenCalledWith('p', '版本发布助手')
+    expect(wrapper.text()).toContain('变更摘要')
+    await click('删除')
+    expect(wrapper.text()).toContain(zh.plugins.last)
+    await click('取消')
+    expect(api.Remove).not.toHaveBeenCalled()
+    await click('插件管理')
+    expect(wrapper.text()).not.toContain('更多')
+    await click('技能')
+    expect(wrapper.text()).toContain('版本发布助手')
+    wrapper.unmount()
+  })
+  it('preselects only the enabled client when appending a personal skill and protects imported resources', async () => {
+    const p = fixture()
+    p.kind = 'official'
+    p.resources[0].origin = 'source'
+    const { wrapper, click } = await render(p)
+    await click('详情')
+    expect(wrapper.text()).not.toContain('删除')
+    await click('＋ 新建技能')
+    const checks = wrapper.findAll<HTMLInputElement>('input[type=checkbox]')
+    expect(checks.map((i) => i.element.checked)).toEqual([true, false])
+    await click('取消')
+    expect(api.Save).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it('keeps preview separate from commit and disables only the conflicting target', async () => {
+    const { wrapper, click } = await render()
+    const p = fixture()
+    p.resources[0].status = { codex: 'conflict' }
+    p.resources[0].selected = new Clients()
+    api.Preview.mockResolvedValue(new Preview({ token: 'reviewed', plugin: p }))
+    await click('添加')
+    await click('导入插件')
+    await click('JSON 或 YAML 配置')
+    await wrapper.get('textarea').setValue('{}')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="changes Codex"]').element.disabled).toBe(true)
+    await click('取消')
+    expect(api.Apply).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+it('keeps the overview filter and returns to the originating list', async () => {
+  const { wrapper, click } = await render()
+  await click('官方')
+  await click('技能')
+  await click('查看插件')
+  expect(wrapper.text()).not.toContain(zh.plugins.noMcp)
+  await click('插件管理')
+  expect(wrapper.text()).toContain('查看插件')
+  await click('插件')
+  expect(wrapper.text()).not.toContain('助手')
+  expect(api.Save).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it('keeps HTTP fields in the draft but saves just the active transport', async () => {
+  const { wrapper, click } = await render()
+  await click('添加')
+  await click('添加 MCP')
+  const form = wrapper.get('form')
+  await form.findAll('input')[1].setValue('docs')
+  await form.get('input[type=url]').setValue('https://example.org/mcp')
+  await form.get('textarea').setValue('X-Test=yes')
+  await click('stdio')
+  await form.findAll('input')[2].setValue('demo')
+  await click('HTTP')
+  expect(form.get('textarea').element.value).toBe('X-Test=yes')
+  await click('更多连接选项 ›')
+  await click('取消')
+  expect(api.Save).not.toHaveBeenCalled()
+  await click('stdio')
+  api.Save.mockResolvedValue(new Catalog())
+  await form.trigger('submit')
+  await flushPromises()
+  const srv = api.Save.mock.calls[0][2].server
+  expect(srv.command).toBe('demo')
+  expect(srv.url).toBe('')
+  expect(srv.headers).toBeFalsy()
+  wrapper.unmount()
+})
+
+it('preserves the raw draft on errors and on return from delivery preview', async () => {
+  const { wrapper, click } = await render()
+  await click('添加')
+  await click('新建技能')
+  const raw = '---\nname: demo\ndescription: x\n---\nabc'
+  api.Convert.mockResolvedValue({ raw, name: 'demo', description: 'x', body: 'abc' })
+  await click('查看 SKILL.md')
+  api.Convert.mockRejectedValueOnce(Error('invalid_skill · SKILL.md:3'))
+  await click('返回正文')
+  expect(wrapper.text()).toContain('SKILL.md:3')
+  expect(wrapper.get('textarea').element.value).toBe(raw)
+  await click('预览分发')
+  expect(wrapper.text()).toContain('~/.codex/skills/demo')
+  await click('← 返回编辑')
+  expect(wrapper.get('textarea').element.value).toBe(raw)
+  expect(api.Save).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it('retains original title on rename failure', async () => {
+  const { wrapper, click } = await render()
+  await click('详情')
+  await click('改名')
+  api.Rename.mockRejectedValue(Error('duplicate_name'))
+  await wrapper.get('header input').setValue('taken')
+  await wrapper.get('header form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.text()).toContain(zh.plugins.duplicate_name)
+  await click('取消')
+  expect(wrapper.get('h1').text()).toBe('助手')
+  wrapper.unmount()
+})
+
+it('blocks resource switches while the plugin is paused', async () => {
+  const p = fixture()
+  p.enabled.claude = false
+  p.resources[0].status.claude = 'off'
+  const { wrapper, click } = await render(p)
+  await click('技能')
+  expect(wrapper.text()).toContain('停用 · 已选')
+  expect(wrapper.findAll('[role=switch]')).toHaveLength(1)
+  await click('查看插件')
+  expect(wrapper.text()).toContain('停用 · 已选')
+  expect(api.Switch).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it('invalidates a stale update, reloads differences and prevents empty apply', async () => {
+  const p = fixture()
+  p.kind = 'official'
+  p.resources[0].origin = 'source'
+  p.resources[0].change = 'update'
+  p.resources[0].diff = ['! SKILL.md', '~ template']
+  const { wrapper, click } = await render(p)
+  api.Preview.mockResolvedValue(new Preview({ token: 'old', plugin: p, update: true }))
+  await click('详情')
+  await click('检查更新')
+  expect(wrapper.text()).toContain(zh.plugins.mixed)
+  api.Apply.mockRejectedValue(Error('stale'))
+  await click('确认应用')
+  expect(wrapper.text()).toContain(zh.plugins.stale)
+  p.resources[0].change = 'same'
+  p.resources[0].diff = []
+  api.Preview.mockResolvedValue(new Preview({ token: 'fresh', plugin: p, update: true }))
+  await click('重新读取差异')
+  expect(wrapper.text()).toContain(zh.plugins.noChange)
+  expect(wrapper.findAll('button').find((b) => b.text() === '确认应用')!.element.disabled).toBe(true)
+  wrapper.unmount()
+})
+
+it('cancels uninstall without mutation, then corrects a local name in the same dialog', async () => {
+  const p = fixture()
+  p.kind = 'official'
+  p.resources[0].origin = 'personal'
+  const { wrapper, click } = await render(p)
+  await click('官方')
+  await click('详情')
+  await click('卸载插件')
+  await click('取消')
+  expect(api.Remove).not.toHaveBeenCalled()
+  const confirm = async () => {
+    const buttons = wrapper.findAll('button').filter((b) => b.text() === '卸载插件')
+    await buttons[buttons.length - 1].trigger('click')
+    await flushPromises()
+  }
+  await click('卸载插件')
+  api.Remove.mockRejectedValueOnce(Error('duplicate_name'))
+  await confirm()
+  expect(wrapper.text()).toContain(zh.plugins.duplicate_name)
+  await wrapper.get('input').setValue('本地技能')
+  const local = new Plugin({ ...fixture(), name: '本地技能', id: 'local' })
+  api.Remove.mockResolvedValue(new Catalog({ plugins: [local], focus: 'local' }))
+  await confirm()
+  expect(api.Remove).toHaveBeenLastCalledWith('p', '', '本地技能')
+  await click('插件管理')
+  expect(wrapper.text()).not.toContain('本地技能')
+  await click('自建')
+  expect(wrapper.text()).toContain('本地技能')
+  wrapper.unmount()
+})
+
+vi.mock('../src/utils/openExternal', () => ({ openExternal: vi.fn(async () => {}) }))
+it('keeps a successful OAuth reference on a failed replacement, then saves through the parent only', async () => {
+  const { wrapper, click } = await render()
+  await click('添加')
+  await click('添加 MCP')
+  await wrapper.findAll('.pg-pair input')[1].setValue('docs')
+  await wrapper.get('input[type=url]').setValue('https://example.org/mcp')
+  await click('更多连接选项 ›')
+  await wrapper.get('input[type=checkbox]').setValue(true)
+  api.Authorize.mockResolvedValue({ ref: 'valid', url: 'https://example.org/login' })
+  api.AuthorizationState.mockResolvedValue('authorized')
+  await click('发起授权')
+  expect(wrapper.text()).toContain('已授权')
+  api.Authorize.mockRejectedValueOnce(Error('denied'))
+  await click('发起授权')
+  expect(wrapper.text()).toContain(zh.plugins.authFailed)
+  await wrapper.get('form').trigger('submit')
+  expect(api.Save).not.toHaveBeenCalled()
+  expect(wrapper.text()).toContain('已授权')
+  api.Save.mockResolvedValue(new Catalog())
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.Save.mock.calls[0][2].authRef).toBe('valid')
+  wrapper.unmount()
+})

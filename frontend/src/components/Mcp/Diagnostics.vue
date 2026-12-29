@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { api as plugins } from "../../services/plugins"
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -67,7 +68,7 @@ const loadAll = async () => {
     fetchInjectionStatus('claude'),
     fetchInjectionStatus('codex'),
   ])
-  servers.value = serverList ?? []
+  servers.value = [...(serverList ?? []), ...(await plugins.Servers() ?? [])]
   statuses.value = statusList ?? []
   tools.value = toolList ?? []
   endpoint.value = ep
@@ -103,7 +104,7 @@ const rediagnoseUpstream = async (server: McpServerRecord) => {
   if (probingId.value) return
   probingId.value = server.id
   try {
-    const result = await testMcpConnection(server)
+    const result = server.id < 0 ? await plugins.Probe(server.id) : await testMcpConnection(server)
     probes.value = {
       ...probes.value,
       [server.id]: {
@@ -133,6 +134,7 @@ const selectedTool = ref<ToolInfo | null>(null)
 
 <template>
   <div class="cs-page">
+    <button class="cs-btn" style="align-self:flex-start" @click="router.push('/plugins?view=mcp')">← {{ t('plugins.mcp') }}</button>
     <!-- ================= 网关视图 ================= -->
     <DiagnosticsGatewayView
       v-if="view === 'gateway'"

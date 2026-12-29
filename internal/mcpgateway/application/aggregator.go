@@ -82,6 +82,10 @@ type Aggregator struct {
 	connect   Connector
 	mcpServer *mcp.Server
 	handler   http.Handler
+	bound     map[int64]*boundServer
+	bindings  map[string]int64
+	called    map[string]bool
+	seen      map[string]bool
 
 	mu              sync.Mutex
 	ups             map[int64]*upstream
@@ -114,13 +118,13 @@ type AggregatorOptions struct {
 // NewAggregator 创建聚合器；opts 零值可用（默认 connector、无版本号）。
 func NewAggregator(repo Repository, opts AggregatorOptions) *Aggregator {
 	a := &Aggregator{
-		catalogRevision: 1, // 版本 0 留给“尚无快照”的调用方，保证首次轮询必定拿到目录
-		repo:            repo,
-		ups:             make(map[int64]*upstream),
-		tools:           make(map[string]toolRef),
-		syncCh:          make(chan struct{}, 1),
-		stopCh:          make(chan struct{}),
-		now:             time.Now,
+		called: map[string]bool{}, seen: map[string]bool{}, catalogRevision: 1, // 版本 0 留给“尚无快照”的调用方，保证首次轮询必定拿到目录
+		repo:   repo,
+		ups:    make(map[int64]*upstream),
+		tools:  make(map[string]toolRef),
+		syncCh: make(chan struct{}, 1),
+		stopCh: make(chan struct{}),
+		now:    time.Now,
 	}
 	connect := opts.Connector
 	if connect == nil {
@@ -143,7 +147,7 @@ func NewAggregator(repo Repository, opts AggregatorOptions) *Aggregator {
 }
 
 // Handler 返回挂在 relay 上的 streamable HTTP 入口。
-func (a *Aggregator) Handler() http.Handler { return a.handler }
+func (a *Aggregator) Handler() http.Handler { return http.HandlerFunc(a.serveBound) }
 
 // TestConnection 用独立临时连接探测配置可达性，不进连接池。
 func (a *Aggregator) TestConnection(ctx context.Context, cfg domain.McpServer) (domain.TestResult, error) {

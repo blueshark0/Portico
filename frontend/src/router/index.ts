@@ -1,6 +1,7 @@
-import { createRouter, createWebHashHistory } from 'vue-router'
+import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
 
-const routes = [
+const clientSettings = () => import('../components/Plugins/ClientSettings.vue')
+const routes: RouteRecordRaw[] = [
   { path: '/', component: () => import('../components/Dashboard/Index.vue'), meta: { nav: 'dashboard' } },
   { path: '/providers', component: () => import('../components/Providers/Index.vue'), meta: { nav: 'providers' } },
   {
@@ -35,13 +36,20 @@ const routes = [
     component: () => import('../components/Logs/SessionTrace.vue'),
     meta: { nav: 'sessions', crumb: 'sessionTrace' },
   },
-  { path: '/mcp', component: () => import('../components/Mcp/Index.vue'), meta: { nav: 'mcp' } },
+  { path: '/mcp', redirect: '/plugins?view=mcp' },
+  { path: '/instructions', component: clientSettings, meta: { nav: 'dashboard', clientPage: 'instructions' } },
+  { path: '/plugins/access', component: clientSettings, meta: { nav: 'plugins', clientPage: 'access' } },
+  {
+    path: '/settings/clients',
+    redirect: to => ({ path: to.query.view === 'instructions' ? '/instructions' : '/plugins/access', query: {} }),
+  },
   {
     path: '/mcp/diagnostics',
     component: () => import('../components/Mcp/Diagnostics.vue'),
-    meta: { nav: 'mcp', crumb: 'mcpDiagnostics' },
+    meta: { nav: 'plugins', crumb: 'mcpDiagnostics' },
   },
-  { path: '/skills', component: () => import('../components/Skills/Index.vue'), meta: { nav: 'skills' } },
+  { path: '/plugins', component: () => import('../components/Plugins/Index.vue'), meta: { nav: 'plugins' } },
+  { path: '/skills', redirect: '/plugins?view=skill' },
   { path: '/settings', component: () => import('../components/General/Index.vue'), meta: { nav: 'settings' } },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]

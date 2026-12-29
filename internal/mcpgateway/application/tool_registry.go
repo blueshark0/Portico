@@ -27,13 +27,13 @@ func (a *Aggregator) registerToolsLocked(up *upstream, tools []*mcp.Tool) {
 			continue
 		}
 		seen[public] = true
-		if ref, taken := a.tools[public]; taken && ref.serverID != up.cfg.ID {
+		if ref, taken := a.tools[registryKey(up.cfg.ID, public)]; taken && ref.serverID != up.cfg.ID {
 			log.Printf("mcpgateway: 公共工具名 %q 已被上游 #%d 占用，跳过上游 %q 的工具 %q",
 				public, ref.serverID, up.cfg.Name, tool.Name)
 			continue
 		}
 		schema := sanitizeInputSchema(up.cfg.Name, tool)
-		a.mcpServer.AddTool(&mcp.Tool{
+		a.serverLocked(up.cfg.ID).AddTool(&mcp.Tool{
 			Name:        public,
 			Description: tool.Description,
 			InputSchema: schema,
@@ -41,7 +41,7 @@ func (a *Aggregator) registerToolsLocked(up *upstream, tools []*mcp.Tool) {
 		}, a.makeCallHandler(up.cfg.ID, tool.Name))
 		up.toolNames = append(up.toolNames, public)
 		up.toolDetails = append(up.toolDetails, newToolInfo(up, tool, public, schema))
-		a.tools[public] = toolRef{serverID: up.cfg.ID, upstreamName: tool.Name}
+		a.tools[registryKey(up.cfg.ID, public)] = toolRef{serverID: up.cfg.ID, upstreamName: tool.Name}
 	}
 }
 
@@ -96,7 +96,7 @@ func (a *Aggregator) refreshTools(id int64, session UpstreamSession, gen int64) 
 	var tools []*mcp.Tool
 	for tool, err := range session.Tools(ctx, nil) {
 		if err != nil {
-			log.Printf("mcpgateway: 上游 #%d 工具列表刷新失败: %v", id, err)
+			log.Printf("mcpgateway: 上游 #%d 工具列表刷新失败: %v", id, diagnosticError(id, err))
 			return
 		}
 		tools = append(tools, tool)
@@ -108,9 +108,9 @@ func (a *Aggregator) refreshTools(id int64, session UpstreamSession, gen int64) 
 		return // 期间已重连/禁用/删除/关闭，旧会话的刷新结果作废
 	}
 	if len(up.toolNames) > 0 {
-		a.mcpServer.RemoveTools(up.toolNames...)
+		a.serverLocked(up.cfg.ID).RemoveTools(up.toolNames...)
 		for _, name := range up.toolNames {
-			delete(a.tools, name)
+			delete(a.tools, registryKey(up.cfg.ID, name))
 		}
 		up.toolNames = nil
 		up.toolDetails = nil
@@ -127,9 +127,9 @@ func (a *Aggregator) detachLocked(up *upstream) {
 	a.genSeq++
 	up.generation = a.genSeq
 	if len(up.toolNames) > 0 {
-		a.mcpServer.RemoveTools(up.toolNames...)
+		a.serverLocked(up.cfg.ID).RemoveTools(up.toolNames...)
 		for _, name := range up.toolNames {
-			delete(a.tools, name)
+			delete(a.tools, registryKey(up.cfg.ID, name))
 		}
 		up.toolNames = nil
 		up.toolDetails = nil
@@ -192,7 +192,15 @@ func (a *Aggregator) makeCallHandler(serverID int64, upstreamName string) mcp.To
 				return toolErrorResult(fmt.Sprintf("调用已取消或超时: %v", err)), nil
 			}
 			a.markFailed(serverID, session, err)
-			return toolErrorResult(fmt.Sprintf("调用上游 MCP 服务失败: %v", err)), nil
+			return toolErrorResult(fmt.Sprintf("调用上游 MCP 服务失败: %v", diagnosticError(serverID, err))), nil
+		}
+		if serverID < 0 && res != nil && !res.IsError && req.Extra != nil {
+			token := req.Extra.Header.Get("X-Portico-Binding")
+			a.mu.Lock()
+			if a.bindings[token] == serverID && a.ups[serverID] == up {
+				a.called[token] = true
+			}
+			a.mu.Unlock()
 		}
 		return res, nil
 	}

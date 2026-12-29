@@ -53,11 +53,13 @@ type OAuthManagerOptions struct {
 // 两条路径严格分开：后台连接（reconciler）只使用已保存的令牌，绝不发起注册
 // 或等待用户；只有用户显式触发的 Begin 才走完整的授权码流程。
 type OAuthManager struct {
-	store       CredentialStore
-	redirectURL string
-	appVersion  string
-	transport   http.RoundTripper
-	httpClient  *http.Client
+	drafts        map[string]*draftGrant
+	draftSequence int64
+	store         CredentialStore
+	redirectURL   string
+	appVersion    string
+	transport     http.RoundTripper
+	httpClient    *http.Client
 
 	mu      sync.Mutex
 	sources map[int64]*storedTokenSource // 每个服务唯一：刷新令牌会轮换，不能各持一份
@@ -76,6 +78,7 @@ func NewOAuthManager(store CredentialStore, opts OAuthManagerOptions) *OAuthMana
 		appVersion = "dev"
 	}
 	return &OAuthManager{
+		drafts:      map[string]*draftGrant{},
 		store:       store,
 		redirectURL: opts.RedirectURL,
 		appVersion:  appVersion,
