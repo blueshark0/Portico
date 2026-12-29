@@ -22,7 +22,8 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('../bindings/portico/internal/interfaces/wails/pluginsfacade', () => api)
 const ui = vi.hoisted(() => ({ push: vi.fn(), toast: vi.fn(), listServers: vi.fn() }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ push: ui.push }) }))
+const useRoute = vi.hoisted(() => vi.fn(() => ({ query: {} })))
+vi.mock('vue-router', () => ({ useRoute, useRouter: () => ({ push: ui.push }) }))
 vi.mock('../src/utils/toast', () => ({ showToast: ui.toast }))
 vi.mock('../bindings/portico/internal/interfaces/wails/mcpgatewayfacade', () => ({ List: ui.listServers }))
 const fixture = () => {
@@ -62,6 +63,54 @@ async function render(plugin = fixture(), existing: Catalog['existing'] = []) {
 }
 beforeEach(() => vi.resetAllMocks())
 describe('plugin management', () => {
+  it.each([
+    ['MCP', '添加 MCP'],
+    ['技能', '新建技能'],
+  ])('opens the existing editor straight from %s and cancels back to the same tab', async (tab, action) => {
+    const { wrapper, click } = await render()
+    await click(tab)
+    await click(action)
+    expect(wrapper.get('h1').text()).toBe(action)
+    expect(wrapper.find('input[type=url]').exists()).toBe(tab === 'MCP')
+    await click('取消')
+    expect(wrapper.get('[aria-pressed=true]').text()).toBe(tab)
+    expect(api.Save).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it.each([
+    { tab: '插件', source: '全部插件', query: {} },
+    { tab: '插件', source: '官方', query: { source: 'official' } },
+    { tab: 'MCP', source: '自建', query: { view: 'mcp', source: 'custom' } },
+    { tab: '技能', source: '第三方', query: { view: 'skill', source: 'third' } },
+  ])('preserves $tab and $source on a round trip to access and sync', async ({ tab, source, query }) => {
+    const first = await render()
+    await first.click(source)
+    await first.click(tab)
+    await first.click('接入与同步')
+    expect(ui.push).toHaveBeenCalledExactlyOnceWith({ path: '/plugins/access', query })
+    first.wrapper.unmount()
+
+    useRoute.mockReturnValueOnce({ query })
+    const { wrapper, click } = await render()
+    const selected = () => wrapper.findAll('[aria-pressed="true"]').map((button) => button.text())
+    expect(selected()[0]).toBe(tab)
+    if (tab !== '插件') await click('插件')
+    expect(selected()).toEqual(['插件', source])
+    expect(api.Switch).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it.each([
+    { view: 'editor', source: 'unknown' },
+    { view: ['mcp'], source: ['official'] },
+  ])('rejects invalid return parameters and opens the unfiltered overview', async (query) => {
+    useRoute.mockReturnValueOnce({ query })
+    const { wrapper, click } = await render()
+    expect(wrapper.findAll('[aria-pressed="true"]').map((button) => button.text())).toEqual(['插件', '全部插件'])
+    expect(wrapper.text()).toContain('助手')
+    await click('接入与同步')
+    expect(ui.push).toHaveBeenCalledExactlyOnceWith({ path: '/plugins/access', query: {} })
+    wrapper.unmount()
+  })
   it('groups local entries by exact name within a view and keeps gateway diagnostics separate', async () => {
     ui.listServers.mockResolvedValue([{ id: 42, name: 'context7' }])
     const { wrapper, click } = await render(fixture(), [

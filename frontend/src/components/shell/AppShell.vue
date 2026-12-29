@@ -21,6 +21,11 @@ const NAV_ITEMS: ReadonlyArray<{ key: string; icon: Component; to: string }> = [
 const activeNav = computed(() => (route.meta.nav as string) || 'dashboard')
 const crumb = computed(() => {
   const section = t(`shell.nav.${activeNav.value}`)
+  if (route.meta.clientPage) {
+    const page = t(`plugins.${route.meta.clientPage}`)
+    const review = route.query.review === '1' ? `  /  ${t('plugins.reviewSettings')}` : ''
+    return `PORTICO  /  ${section}  /  ${page}${review}`
+  }
   const sub = route.meta.crumb ? t(`shell.nav.${route.meta.crumb as string}`) : ''
   if (route.meta.crumbOnly && sub) return `PORTICO  /  ${sub}`
   return sub ? `PORTICO  /  ${section}  /  ${sub}` : `PORTICO  /  ${section}`
@@ -76,7 +81,7 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
         <span class="shell-crumb">{{ crumb }}</span>
       </header>
       <main class="shell-content">
-        <RouterView />
+        <RouterView :key="route.meta.clientPage as string | undefined" />
       </main>
     </div>
     <QuickSwitchModal />

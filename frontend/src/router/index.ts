@@ -1,6 +1,7 @@
-import { createRouter, createWebHashHistory } from 'vue-router'
+import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
 
-const routes = [
+const clientSettings = () => import('../components/Plugins/ClientSettings.vue')
+const routes: RouteRecordRaw[] = [
   { path: '/', component: () => import('../components/Dashboard/Index.vue'), meta: { nav: 'dashboard' } },
   { path: '/providers', component: () => import('../components/Providers/Index.vue'), meta: { nav: 'providers' } },
   {
@@ -36,7 +37,12 @@ const routes = [
     meta: { nav: 'sessions', crumb: 'sessionTrace' },
   },
   { path: '/mcp', redirect: '/plugins?view=mcp' },
-  { path: '/settings/clients', component: () => import('../components/Plugins/ClientSettings.vue'), meta: { nav: 'settings' } },
+  { path: '/instructions', component: clientSettings, meta: { nav: 'dashboard', clientPage: 'instructions' } },
+  { path: '/plugins/access', component: clientSettings, meta: { nav: 'plugins', clientPage: 'access' } },
+  {
+    path: '/settings/clients',
+    redirect: to => ({ path: to.query.view === 'instructions' ? '/instructions' : '/plugins/access', query: {} }),
+  },
   {
     path: '/mcp/diagnostics',
     component: () => import('../components/Mcp/Diagnostics.vue'),

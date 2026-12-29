@@ -34,10 +34,11 @@ const cat = ref(new Catalog()),
   busy = ref(false),
   error = ref(''),
   notes = ref<string[]>([])
-const menu = ref(''),
-  filter = ref('all'),
-  screen = ref(['mcp', 'skill'].includes(String(route.query.view)) ? String(route.query.view) : 'overview')
 const tabs = ['overview', 'mcp', 'skill']
+const sources = ['all', 'official', 'custom', 'third']
+const menu = ref(''),
+  filter = ref(sources.find((source) => source === route.query.source) ?? 'all'),
+  screen = ref(tabs.find((view) => view === route.query.view) ?? 'overview')
 const originView = ref(screen.value)
 const local = ref<McpServer[]>([])
 const inspect = ref<{ resource: Resource; content: string }>()
@@ -53,6 +54,12 @@ function tab(view: string) {
     void run(async () => {
       local.value = (await fetchMcpServers()) || []
     })
+}
+function openAccess() {
+  const query: Record<string, string> = {}
+  if (screen.value !== 'overview') query.view = screen.value
+  if (filter.value !== 'all') query.source = filter.value
+  void router.push({ path: '/plugins/access', query })
 }
 const current = ref(''),
   editing = ref(false),
@@ -348,18 +355,22 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
     <template v-if="tabs.includes(screen)">
       <header class="cs-page-head">
         <h1 class="cs-page-title">{{ tr('overview') }}</h1>
-        <div class="pg-row">
+        <div class="pg-row pg-overview-actions">
           <button
             v-if="screen === 'mcp'"
-            class="pg-link"
+            class="cs-btn"
             @click="router.push('/mcp/diagnostics?view=upstream')"
           >
             {{ tr('upstream') }}
           </button>
-          <button v-if="screen === 'mcp'" class="pg-link" @click="router.push('/mcp/diagnostics')">
+          <button v-if="screen === 'mcp'" class="cs-btn" @click="router.push('/mcp/diagnostics')">
             {{ tr('diagnostics') }}
           </button>
-          <div class="pg-menu">
+          <button class="cs-btn pg-access" @click="openAccess">{{ tr('access') }}</button>
+          <button v-if="screen !== 'overview'" class="cs-btn cs-btn--primary pg-create" @click="editor(screen)">
+            {{ tr(screen === 'mcp' ? 'newMcp' : 'newSkill') }}
+          </button>
+          <div v-else class="pg-menu">
             <button
               class="cs-btn cs-btn--primary"
               :aria-expanded="!!menu"
@@ -385,7 +396,7 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
           <span class="pg-muted">{{ tr('origin') }}</span>
           <div class="pg-filter">
             <button
-              v-for="f in ['all', 'official', 'custom', 'third']"
+              v-for="f in sources"
               :key="f"
               :aria-pressed="filter === f"
               @click="filter = f"
@@ -912,3 +923,18 @@ const hasIssue = (p: Plugin, c: Client) => p.resources.some((r) => issues.includ
     </BaseModal>
   </section>
 </template>
+
+<style scoped>
+.pg-overview-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.pg-overview-actions .pg-access {
+  min-width: 126px;
+}
+
+.pg-overview-actions .pg-create {
+  min-width: 150px;
+}
+</style>
