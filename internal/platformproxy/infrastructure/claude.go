@@ -36,10 +36,7 @@ func NewClaudeManager(relayAddr string) *ClaudeManager {
 func (m *ClaudeManager) ProxyStatus() (platformproxydomain.Status, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.proxyStatus()
-}
 
-func (m *ClaudeManager) proxyStatus() (platformproxydomain.Status, error) {
 	status := platformproxydomain.Status{Enabled: false, BaseURL: m.baseURL()}
 	state, exists, err := m.stateStore.load()
 	if err != nil {

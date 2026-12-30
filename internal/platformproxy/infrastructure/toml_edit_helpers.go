@@ -3,6 +3,7 @@ package infrastructure
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -151,20 +152,8 @@ func appendTOMLPath(base []string, parts ...string) []string {
 	return result
 }
 
-func tomlPathsEqual(left, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for i := range left {
-		if left[i] != right[i] {
-			return false
-		}
-	}
-	return true
-}
-
 func tomlPathHasPrefix(path, prefix []string) bool {
-	return len(prefix) <= len(path) && tomlPathsEqual(path[:len(prefix)], prefix)
+	return len(prefix) <= len(path) && slices.Equal(path[:len(prefix)], prefix)
 }
 
 func tomlPathInsideArray(arrayPaths [][]string, path []string) bool {

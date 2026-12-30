@@ -34,13 +34,6 @@ type codexMcpField struct {
 	raw  string
 }
 
-func (m *CodexManager) mcpEntryFields() []codexMcpField {
-	return []codexMcpField{
-		{path: appendTOMLPath(codexMcpEntryPath, "url"), raw: strconv.Quote(m.mcpEndpoint())},
-		{path: appendTOMLPath(codexMcpEntryPath, "http_headers", "Authorization"), raw: strconv.Quote(codexMcpAuthorization)},
-	}
-}
-
 func (m *CodexManager) McpStatus() (bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -133,9 +126,20 @@ func (m *CodexManager) injectMcpEntry(data []byte) ([]byte, error) {
 }
 
 func (m *CodexManager) setMcpEntryFields(data []byte) ([]byte, error) {
+	return setCodexMcpEntryFields(data, codexMcpEntryPath, m.mcpEndpoint(), "")
+}
+
+func setCodexMcpEntryFields(data []byte, path []string, endpoint, binding string) ([]byte, error) {
+	fields := []codexMcpField{
+		{path: appendTOMLPath(path, "url"), raw: strconv.Quote(endpoint)},
+		{path: appendTOMLPath(path, "http_headers", "Authorization"), raw: strconv.Quote(codexMcpAuthorization)},
+	}
+	if binding != "" {
+		fields = append(fields, codexMcpField{path: appendTOMLPath(path, "http_headers", "X-Portico-Binding"), raw: strconv.Quote(binding)})
+	}
 	updated := data
 	var err error
-	for _, field := range m.mcpEntryFields() {
+	for _, field := range fields {
 		updated, err = applyTOMLFieldEdit(updated, field.path, field.raw, true)
 		if err != nil {
 			return nil, err

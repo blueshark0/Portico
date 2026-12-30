@@ -55,7 +55,7 @@ func setEnvField(data []byte, key, value string) ([]byte, error) {
 		return nil, err
 	}
 	if len(assignments) == 0 {
-		return []byte(appendEnvLine(string(data), key+"="+value)), nil
+		return []byte(appendEnvLines(string(data), []string{key + "=" + value})), nil
 	}
 	for i := len(assignments) - 1; i >= 0; i-- {
 		assignment := assignments[i]
@@ -130,14 +130,8 @@ func splitEnvLines(data string) []string {
 		return nil
 	}
 	lines := make([]string, 0, strings.Count(data, "\n")+1)
-	for len(data) != 0 {
-		if index := strings.IndexByte(data, '\n'); index >= 0 {
-			lines = append(lines, data[:index+1])
-			data = data[index+1:]
-			continue
-		}
-		lines = append(lines, data)
-		break
+	for line := range strings.Lines(data) {
+		lines = append(lines, line)
 	}
 	return lines
 }
@@ -146,15 +140,13 @@ func findEnvAssignments(lines []string, wantedKey string) ([]envAssignment, erro
 	var assignments []envAssignment
 	for lineIndex, line := range lines {
 		assignment, matched, err := parseEnvAssignment(line, lineIndex)
-		if err != nil {
-			if matched && assignment.key == wantedKey {
-				return nil, err
-			}
+		if !matched || assignment.key != wantedKey {
 			continue
 		}
-		if matched && assignment.key == wantedKey {
-			assignments = append(assignments, assignment)
+		if err != nil {
+			return nil, err
 		}
+		assignments = append(assignments, assignment)
 	}
 	return assignments, nil
 }
@@ -232,10 +224,6 @@ func parseEnvAssignment(line string, lineIndex int) (envAssignment, bool, error)
 	assignment.valueEnd = end
 	assignment.value = content[assignment.valueStart:end]
 	return assignment, true, nil
-}
-
-func appendEnvLine(data, line string) string {
-	return appendEnvLines(data, []string{line})
 }
 
 func appendEnvLines(data string, lines []string) string {

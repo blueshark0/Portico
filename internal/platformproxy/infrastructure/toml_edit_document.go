@@ -3,6 +3,7 @@ package infrastructure
 import (
 	"bytes"
 	"fmt"
+	"slices"
 
 	"github.com/pelletier/go-toml/v2/unstable"
 )
@@ -35,7 +36,7 @@ func (doc *tomlEditDocument) checkParentContainers(path []string) error {
 func (doc *tomlEditDocument) bindingsAt(path []string) []*tomlEditKeyValue {
 	var matches []*tomlEditKeyValue
 	for _, binding := range doc.bindings {
-		if tomlPathsEqual(binding.path, path) {
+		if slices.Equal(binding.path, path) {
 			matches = append(matches, binding)
 		}
 	}
@@ -48,7 +49,7 @@ func (doc *tomlEditDocument) scopesAt(path []string) []*tomlEditScope {
 		if len(scope.path) == 0 && scope.kind == unstable.Invalid {
 			continue
 		}
-		if tomlPathsEqual(scope.path, path) {
+		if slices.Equal(scope.path, path) {
 			matches = append(matches, scope)
 		}
 	}
@@ -159,44 +160,16 @@ func (doc *tomlEditDocument) insertLine(scope *tomlEditScope, relative []string,
 	if scope.kind == unstable.InlineTable || len(relative) == 0 {
 		return nil, fmt.Errorf("toml insert: invalid line scope")
 	}
-	format := exemplar
-	var anchor *tomlEditKeyValue
-	if scope.kind == unstable.Table {
-		if exemplar != nil {
-			anchor = exemplar
-		} else if len(scope.bindings) > 0 {
-			anchor = scope.bindings[len(scope.bindings)-1]
-		}
-		if format == nil {
-			format = anchor
-		}
-	} else {
-		if exemplar != nil {
-			anchor = exemplar
-		} else if len(scope.bindings) > 0 {
-			anchor = scope.bindings[len(scope.bindings)-1]
-		}
-		if format == nil {
-			format = anchor
-		}
+	anchor := exemplar
+	if anchor == nil && len(scope.bindings) > 0 {
+		anchor = scope.bindings[len(scope.bindings)-1]
 	}
 
-	separator := " = "
-	indent := ""
-	if format != nil {
-		separator = string(doc.data[format.keys[len(format.keys)-1].source.end:format.value.source.start])
-		lineStart := tomlLineStart(doc.data, format.source.start)
-		indent = string(doc.data[lineStart:format.source.start])
-	}
-	key := formatTOMLKeyPathLike(doc.data, relative, format)
-	assignment := key + separator + raw
-	if nested {
-		assignment = formatTOMLNestedAssignment(relative, raw, separator, doc.data, format)
-	}
-	line := indent + assignment
-
+	line := doc.formatAssignment(relative, raw, anchor, nested)
 	if anchor != nil {
-		return insertTOMLLineAfter(doc.data, anchor.source.end, line), nil
+		lineStart := tomlLineStart(doc.data, anchor.source.start)
+		indent := string(doc.data[lineStart:anchor.source.start])
+		return insertTOMLLineAfter(doc.data, anchor.source.end, indent+line), nil
 	}
 	if scope.kind == unstable.Table {
 		return insertTOMLLineAfter(doc.data, scope.expr.source.end, line), nil
@@ -208,18 +181,10 @@ func (doc *tomlEditDocument) insertInline(scope *tomlEditScope, relative []strin
 	if scope.kind != unstable.InlineTable || len(relative) == 0 {
 		return nil, fmt.Errorf("toml insert: invalid inline scope")
 	}
-	format := exemplar
-	if format == nil && len(scope.bindings) > 0 {
-		format = scope.bindings[0]
+	if exemplar == nil && len(scope.bindings) > 0 {
+		exemplar = scope.bindings[0]
 	}
-	separator := " = "
-	if format != nil {
-		separator = string(doc.data[format.keys[len(format.keys)-1].source.end:format.value.source.start])
-	}
-	assignment := formatTOMLKeyPathLike(doc.data, relative, format) + separator + raw
-	if nested {
-		assignment = formatTOMLNestedAssignment(relative, raw, separator, doc.data, format)
-	}
+	assignment := doc.formatAssignment(relative, raw, exemplar, nested)
 
 	open := scope.value.source.start
 	position := open + 1
@@ -230,6 +195,17 @@ func (doc *tomlEditDocument) insertInline(scope *tomlEditScope, relative []strin
 		assignment += doc.inlineSeparator(scope.value)
 	}
 	return patchTOMLBytes(doc.data, position, position, []byte(assignment)), nil
+}
+
+func (doc *tomlEditDocument) formatAssignment(relative []string, raw string, exemplar *tomlEditKeyValue, nested bool) string {
+	separator := " = "
+	if exemplar != nil {
+		separator = string(doc.data[exemplar.keys[len(exemplar.keys)-1].source.end:exemplar.value.source.start])
+	}
+	if nested {
+		return formatTOMLNestedAssignment(relative, raw, separator, doc.data, exemplar)
+	}
+	return formatTOMLKeyPathLike(doc.data, relative, exemplar) + separator + raw
 }
 
 func (doc *tomlEditDocument) inlineSeparator(value *tomlEditValue) string {
@@ -256,7 +232,7 @@ func (doc *tomlEditDocument) findDottedScope(container []string) (*tomlEditScope
 		relative := container[len(scope.path):]
 		for _, binding := range scope.bindings {
 			keys := tomlEditKeyTexts(binding.keys)
-			if len(keys) > len(relative) && tomlPathsEqual(keys[:len(relative)], relative) {
+			if len(keys) > len(relative) && slices.Equal(keys[:len(relative)], relative) {
 				if bestScope == nil || len(scope.path) > len(bestScope.path) {
 					bestScope = scope
 					bestBinding = binding
