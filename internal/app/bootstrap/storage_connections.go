@@ -20,29 +20,25 @@ func (i *Initializer) initConnections() error {
 		{
 			Name:        storage.CoreDBName,
 			Driver:      "sqlite",
-			DSN:         sqliteDSN(appDBPath),
+			DSN:         storage.SQLiteDSN(appDBPath),
 			MaxOpenConn: 1,
 			MaxIdleConn: 1,
 		},
 		{
 			Name:        storage.RequestLogDBName,
 			Driver:      "sqlite",
-			DSN:         sqliteDSN(requestLogDBPath),
+			DSN:         storage.SQLiteDSN(requestLogDBPath),
 			MaxOpenConn: 1,
 			MaxIdleConn: 1,
 		},
 		{
 			Name:        storage.SessionDBName,
 			Driver:      "sqlite",
-			DSN:         sqliteDSN(sessionDBPath),
+			DSN:         storage.SQLiteDSN(sessionDBPath),
 			MaxOpenConn: 5,
 			MaxIdleConn: 2,
 		},
 	})
-}
-
-func sqliteDSN(path string) string {
-	return storage.SQLiteDSN(path)
 }
 
 func (i *Initializer) initReadConnections() error {

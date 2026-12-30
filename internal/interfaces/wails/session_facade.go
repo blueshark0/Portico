@@ -18,12 +18,6 @@ type SessionUsageQuerier interface {
 // SessionMetadataReader 可以在返回错误时保留部分会话的展示信息。
 type SessionMetadataReader func(sessionIDs []string) (map[string]sessiondomain.SessionMetadata, error)
 
-type sessionProvider struct {
-	id      kernel.ProviderID
-	name    string
-	removed bool
-}
-
 // SessionSummary 是会话绑定 + 用量聚合的视图模型：前端用它把不可读的
 // 原始 session_id 换成请求数/tokens/费用/模型等可读字段。
 // ProviderName 是供应商的当前名称；ProviderRemoved 表示绑定的供应商已被删除。
@@ -84,23 +78,18 @@ func (f *SessionFacade) ListRecent(limit int) ([]RecentSession, error) {
 	catalog := loadProviderCatalog(f.providers)
 	items := make([]RecentSession, 0, len(bindings))
 	for _, binding := range bindings {
-		provider := sessionProviderFrom(catalog, binding.Platform, binding.ProviderID)
+		providerName, _, providerRemoved := catalog.resolve(binding.Platform, binding.ProviderID)
 		items = append(items, RecentSession{
 			Platform:        binding.Platform,
 			SessionID:       binding.SessionID,
-			ProviderID:      provider.id,
-			ProviderName:    provider.name,
-			ProviderRemoved: provider.removed,
+			ProviderID:      binding.ProviderID,
+			ProviderName:    providerName,
+			ProviderRemoved: providerRemoved,
 			LastSuccessAt:   binding.LastSuccessAt,
 			CreatedAt:       binding.CreatedAt,
 		})
 	}
 	return items, nil
-}
-
-func sessionProviderFrom(catalog providerCatalog, platform string, id kernel.ProviderID) sessionProvider {
-	name, _, removed := catalog.resolve(platform, id)
-	return sessionProvider{id: id, name: name, removed: removed}
 }
 
 func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error) {
@@ -143,13 +132,13 @@ func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error
 			models = []string{}
 		}
 		metadata := metadataBySession[binding.SessionID]
-		provider := sessionProviderFrom(catalog, binding.Platform, binding.ProviderID)
+		providerName, _, providerRemoved := catalog.resolve(binding.Platform, binding.ProviderID)
 		summaries = append(summaries, SessionSummary{
 			Platform:         binding.Platform,
 			SessionID:        binding.SessionID,
-			ProviderID:       provider.id,
-			ProviderName:     provider.name,
-			ProviderRemoved:  provider.removed,
+			ProviderID:       binding.ProviderID,
+			ProviderName:     providerName,
+			ProviderRemoved:  providerRemoved,
 			LastSuccessAt:    binding.LastSuccessAt,
 			CreatedAt:        binding.CreatedAt,
 			Requests:         usage.Requests,
