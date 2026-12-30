@@ -3,7 +3,7 @@ import { createI18n } from 'vue-i18n'
 import { it, describe, expect, vi, beforeEach } from 'vitest'
 import { openExternal } from '../src/utils/openExternal'
 import Index from '../src/components/Plugins/Index.vue'
-import { Catalog, Plugin, Resource, Clients, Preview, OAuthClient } from '../src/services/plugins'
+import { Catalog, Plugin, Resource, Clients, Preview, OAuthClient, ServerSettings, ServerOverride, SettingEntry } from '../src/services/plugins'
 import zh from '../src/locales/zh.json'
 import en from '../src/locales/en.json'
 
@@ -18,6 +18,9 @@ const api = vi.hoisted(() => ({
   ResolveServers: vi.fn(),
   Apply: vi.fn(),
   Save: vi.fn(),
+  ServerSettings: vi.fn(),
+  SaveSettings: vi.fn(),
+  TestSettings: vi.fn(),
   Convert: vi.fn(),
   CheckDraft: vi.fn(),
   Authorize: vi.fn(),
@@ -722,4 +725,92 @@ it('refreshes a newly enabled MCP after async detection even without a connected
   } finally {
     vi.useRealTimers()
   }
+})
+
+async function settingsView(data: ServerSettings) {
+  const p = fixture()
+  p.kind = 'third'
+  Object.assign(p.resources[0], { kind: 'mcp', origin: 'source', customized: true })
+  api.ServerSettings.mockResolvedValue(data)
+  api.SaveSettings.mockResolvedValue(new Catalog({ plugins: [p], focus: p.id }))
+  const view = await render(p)
+  await view.click('详情')
+  expect(view.wrapper.text()).toContain(zh.plugins.customized)
+  await view.click('配置')
+  expect(api.ServerSettings).toHaveBeenCalledWith('p', 'r')
+  return view
+}
+
+it('tests and saves only the extra arguments and keeps spaces inside an argument', async () => {
+  const base = new ServerSettings({ target: 'npx', args: ['chrome-devtools-mcp@1.17.0'], timeout: 30 })
+  const { wrapper, click } = await settingsView(base)
+  await click('追加参数')
+  await click('＋ 添加参数')
+  await wrapper.get('[aria-label="启动参数 1"]').setValue('--userDataDir=/tmp/my profile')
+  expect(wrapper.get('aside code').text()).toBe('npx chrome-devtools-mcp@1.17.0 "--userDataDir=/tmp/my profile"')
+  await click('完全覆盖')
+  expect(wrapper.get('aside code').text()).not.toContain('chrome-devtools-mcp')
+  await click('追加参数')
+  await wrapper.get('input[type=number]').setValue('55')
+  api.TestSettings.mockResolvedValue({ success: true })
+  await click('测试连接')
+  expect(wrapper.text()).toContain(zh.plugins.testOK)
+  expect(api.SaveSettings).not.toHaveBeenCalled()
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  const submitted = api.SaveSettings.mock.calls[0][2]
+  expect(api.TestSettings).toHaveBeenCalledWith('p', 'r', submitted)
+  expect(submitted.local).toMatchObject({ argsMode: 'append', args: ['--userDataDir=/tmp/my profile'], timeout: 55 })
+  expect(base.local.args).toEqual([])
+  expect(api.Save).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it('keeps saved header values hidden, validates names and resets local changes before saving', async () => {
+  const base = new ServerSettings({
+    target: 'https://example.org/mcp', http: true, auth: 'auto', hasClient: true, keys: ['X-Base'],
+    local: new ServerOverride({ entries: [new SettingEntry({ key: 'X-API-Key', keep: true })] }),
+  })
+  const { wrapper, click } = await settingsView(base)
+  expect(wrapper.get('input[type=password]').attributes('placeholder')).toBe(zh.plugins.oauthKeepSecret)
+  await click('移除')
+  expect(wrapper.get('aside').text()).not.toContain('X-Base')
+  await click('＋ 添加请求头')
+  await wrapper.findAll('[aria-label="键名"]').at(-1)!.setValue('x-api-key')
+  expect(wrapper.text()).toContain(zh.plugins.invalidKeys)
+  await wrapper.findAll('[aria-label="键名"]').at(-1)!.setValue('Authorization')
+  expect(wrapper.text()).toContain(zh.plugins.authHeaderConflict)
+  await wrapper.get('select').setValue('none')
+  await wrapper.findAll('input[type=password]').at(-1)!.setValue('private-test')
+  expect(wrapper.text()).not.toContain('private-test')
+  await wrapper.get('input[type=url]').setValue('https://new.example.org/mcp')
+  expect(wrapper.get('button.cs-btn--primary').attributes('disabled')).toBeDefined()
+  await click('恢复来源默认值')
+  expect(wrapper.get('aside').text()).toContain('X-Base')
+  expect(api.SaveSettings).not.toHaveBeenCalled()
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.SaveSettings.mock.calls[0][2]).toMatchObject({ local: new ServerOverride(), resetClient: true })
+  wrapper.unmount()
+})
+
+it('requires a fresh opt-in before carrying overrides to an updated endpoint', async () => {
+  const p = fixture()
+  p.kind = 'official'
+  Object.assign(p.resources[0], { kind: 'mcp', origin: 'source', selected: true })
+  const { wrapper, click } = await render(p)
+  const updated = new Plugin({
+    ...p,
+    resources: [new Resource({ ...p.resources[0], change: 'update', overrideNotice: 'overrideConfirm' })],
+  })
+  api.Preview.mockResolvedValue(new Preview({ plugin: updated, update: true, token: 'review' }))
+  api.Apply.mockResolvedValue(new Catalog({ plugins: [p], focus: p.id }))
+  await click('详情')
+  await click(zh.plugins.check)
+  expect(wrapper.get('.pg-actions .cs-btn--primary').attributes('disabled')).toBeDefined()
+  await wrapper.get('input[type=checkbox]').setValue(true)
+  await wrapper.get('.pg-actions .cs-btn--primary').trigger('click')
+  await flushPromises()
+  expect(api.Apply).toHaveBeenCalledWith('review', p.name, { r: true })
+  wrapper.unmount()
 })

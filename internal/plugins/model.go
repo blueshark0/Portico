@@ -21,6 +21,8 @@ import (
 var clients = []string{"claude", "codex"}
 
 type Resource struct {
+	Customized     bool              `json:"customized,omitempty"`
+	OverrideNotice string            `json:"overrideNotice,omitempty"`
 	OAuthClient    *OAuthClient      `json:"oauthClient,omitempty"`
 	CheckingServer int64             `json:"checkingServer,omitempty"`
 	OAuthState     string            `json:"oauthState,omitempty"`
@@ -90,8 +92,9 @@ type payload struct {
 	Bundle        d.Bundle
 	Baseline      string
 
-	ManifestClient string         `json:",omitempty"`
-	OAuthOverride  *oauthIdentity `json:",omitempty"`
+	Override       *ServerOverride `json:",omitempty"`
+	ManifestClient string          `json:",omitempty"`
+	OAuthOverride  *oauthIdentity  `json:",omitempty"`
 }
 
 func (v payload) digest() string {

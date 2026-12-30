@@ -1,7 +1,6 @@
 package plugins
 
 import (
-	"context"
 	"errors"
 	"strings"
 
@@ -30,26 +29,10 @@ func clientInfo(srv *m.McpServer) *OAuthClient {
 	return &OAuthClient{srv.ID, srv.OAuthClientName, srv.OAuthClientID, srv.OAuthClientSecret != ""}
 }
 
-func (v payload) effectiveServer() *m.McpServer {
-	if v.OAuthOverride == nil || v.Server == nil {
-		return v.Server
-	}
-	srv := *v.Server
-	cfg := v.OAuthOverride
-	srv.OAuthClientName, srv.OAuthClientID, srv.OAuthClientSecret = cfg.Name, cfg.ClientID, cfg.Secret
-	return &srv
-}
-
 func (v *payload) setClient(srv *m.McpServer) {
 	v.OAuthOverride = nil
-	if cfg := identity(srv); cfg != identity(v.Server) {
+	if cfg := identity(srv); cfg != identity(v.effectiveServer()) {
 		v.OAuthOverride = &cfg
-	}
-}
-
-func (v *payload) inheritClient(old payload) {
-	if old.Server != nil && old.Server.OAuthIdentityEquals(*v.Server) {
-		v.OAuthOverride = old.OAuthOverride
 	}
 }
 
@@ -118,16 +101,5 @@ func (s *Service) SaveOAuthClient(id, rid string, client OAuthClient, secret str
 		data.OAuthDetected = true
 	}
 	data.setClient(next)
-	st.Next--
-	data.Server.ID = st.Next
-	st.Data[rid] = data
-	if err := s.persist(st); err != nil {
-		return Catalog{}, err
-	}
-	s.bind(st)
-	var notes []string
-	if s.OAuth != nil && s.OAuth.Clear(context.Background(), retired) != nil {
-		notes = append(notes, "OAuth · failed")
-	}
-	return s.view(st, id, notes), nil
+	return s.storeSettings(st, id, rid, data, retired)
 }

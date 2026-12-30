@@ -67,7 +67,7 @@ func (pub *publication) put(kind, name, title string, v payload) error {
 
 // 命令参数、请求头和 URL 中的用户信息、路径或查询参数都可能包含凭据。
 func endpointHint(data payload) string {
-	v := data.Server
+	v := data.effectiveServer()
 	if v == nil {
 		return ""
 	}
@@ -350,7 +350,13 @@ func (s *Service) review(st *library, in Import, pub publication, selected map[s
 				r.Diff = fileDiff(saved.Bundle, data.Bundle)
 			}
 		}
-		if srv := data.Server; srv != nil && srv.AuthType != m.AuthTypeNone &&
+		if prev := st.Data[r.ID]; data.Server != nil && prev.Server != nil && r.Change != "skip" && r.Change != "keep" {
+			data.inheritSettings(prev)
+			if r.Change == "update" && prev.Override != nil {
+				data.reviewOverride(prev, &r)
+			}
+		}
+		if srv := data.effectiveServer(); srv != nil && srv.AuthType != m.AuthTypeNone &&
 			in.Source.Kind != "manual" && r.Change != "skip" && r.Change != "keep" {
 			if srv.AuthType == m.AuthTypeOAuth {
 				r.OAuthState = "needs_auth"
@@ -362,7 +368,6 @@ func (s *Service) review(st *library, in Import, pub publication, selected map[s
 				}
 				oauth[r.ID] = Draft{Server: srv}
 			} else if prev := st.Data[r.ID]; prev.Server != nil {
-				data.inheritClient(prev)
 				if prev.effectiveServer().OAuthIdentityEquals(*data.effectiveServer()) {
 					r.OAuthState, _ = s.oauthState(prev)
 				}
@@ -383,6 +388,9 @@ func (s *Service) review(st *library, in Import, pub publication, selected map[s
 	for _, k := range slices.Sorted(maps.Keys(old)) {
 		r := old[k]
 		r.Change = "keep"
+		if data := st.Data[r.ID]; data.Override != nil || data.OAuthOverride != nil {
+			r.OverrideNotice = "overrideRemoved"
+		}
 		out.Plugin.Resources = append(out.Plugin.Resources, r)
 	}
 	// 深拷贝表单和预览，防止调用方在确认前改写操作或授权引用。
@@ -457,6 +465,10 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 				}
 			}
 		}
+		if r.OverrideNotice == "overrideConfirm" && !choices[r.ID] {
+			return Catalog{}, errors.New("overrideConfirm")
+		}
+		r.OverrideNotice = ""
 		r.Diff = nil
 		r.Change = ""
 		if data.Server != nil && data.Server.AuthType == m.AuthTypeAuto && choices[r.ID] && r.OAuthState == "needs_auth" {
@@ -491,7 +503,7 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			changed[st.add(p, r, data)] = true
 		case "update":
 			if data.Server != nil {
-				data.inheritClient(st.Data[r.ID])
+				data.inheritSettings(st.Data[r.ID])
 				old := st.Data[r.ID].effectiveServer()
 				data.Server.ID = old.ID
 				if !old.OAuthIdentityEquals(*data.effectiveServer()) {
@@ -500,7 +512,7 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 					}
 					st.Next--
 					data.Server.ID = st.Next
-				} else if data.Server.AuthType == m.AuthTypeAuto {
+				} else if data.effectiveServer().AuthType == m.AuthTypeAuto {
 					data.OAuthDetected = st.Data[r.ID].OAuthDetected
 				}
 			} else {

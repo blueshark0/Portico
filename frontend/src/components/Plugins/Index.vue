@@ -11,6 +11,7 @@ import {
   Import,
   Input,
   type OAuthClient,
+  type ServerSettings,
   clients,
   label,
   type Plugin,
@@ -24,6 +25,7 @@ import { getErrorMessage } from '../../utils/errors'
 import { showToast } from '../../utils/toast'
 import BaseModal from '../common/BaseModal.vue'
 import ResourceEditor from './ResourceEditor.vue'
+import ServerSettingsEditor from './ServerSettingsEditor.vue'
 import OAuthClientModal from './OAuthClientModal.vue'
 import { oauthMessage, openAuthorization, useDraftAuthorization } from './useDraftAuthorization'
 import { useOAuthRefresh } from './useOAuthRefresh'
@@ -45,6 +47,20 @@ const menu = ref(''),
   screen = ref(tabs.find((view) => view === route.query.view) ?? 'overview')
 const originView = ref(screen.value)
 
+const settings = ref<{ resource: Resource; data: ServerSettings }>()
+function configure(p: Plugin, r: Resource) {
+  void run(async () => {
+    settings.value = { resource: r, data: await api.ServerSettings(p.id, r.id) }
+    navigate('settings', p.id)
+  })
+}
+function saveSettings(data: ServerSettings) {
+  void run(async () => {
+    if (!settings.value) return
+    accept(await api.SaveSettings(current.value, settings.value.resource.id, data), true)
+    settings.value = undefined
+  })
+}
 const inspect = ref<{ resource: Resource; content: string }>()
 async function showResource(p: Plugin, r: Resource) {
   await run(async () => {
@@ -250,7 +266,8 @@ function back() {
     error.value = ''
     return
   }
-  if (['editor', 'preview'].includes(screen.value) && current.value) {
+  if (screen.value === 'settings') settings.value = undefined
+  if (['editor', 'preview', 'settings'].includes(screen.value) && current.value) {
     navigate('detail', current.value)
     return
   }
@@ -425,9 +442,12 @@ function authorizePreview(r: Resource) {
     },
   )
 }
+const unconfirmed = computed(() =>
+  review.value?.plugin.resources.some((r) => r.overrideNotice === 'overrideConfirm' && !targets.value[r.id]),
+)
 function applyPreview() {
   void run(async () => {
-    if (!review.value || checking.value || pending.value || outdated.value || !actionable.value) return
+    if (!review.value || unconfirmed.value || checking.value || pending.value || outdated.value || !actionable.value) return
     try {
       accept(await api.Apply(review.value.token, review.value.plugin.name, targets.value), true)
       grants.value = {}
@@ -445,7 +465,7 @@ function showPreview(v: Preview) {
   detecting.value.clear()
   detectionErrors.value = {}
   review.value = v
-  targets.value = Object.fromEntries(v.plugin.resources.map((r) => [r.id, r.selected]))
+  targets.value = Object.fromEntries(v.plugin.resources.map((r) => [r.id, r.overrideNotice !== 'overrideConfirm' && r.selected]))
   screen.value = 'preview'
 }
 function preview(p?: Plugin) {
@@ -484,7 +504,7 @@ const hasIssue = (p: Plugin) =>
 <template>
   <section class="cs-page pg" :inert="busy" :aria-busy="busy" @click="menu = ''" @keydown.esc="menu = ''">
     <button v-if="!tabs.includes(screen)" class="pg-link pg-row pg-back" @click="back">
-      <ArrowLeft :size="15" />{{ tr(screen === 'preview' && !review?.update ? 'backImport' : 'overview') }}
+      <ArrowLeft :size="15" />{{ tr(screen === 'settings' ? 'detail' : screen === 'preview' && !review?.update ? 'backImport' : 'overview') }}
     </button>
     <p v-if="error && !confirm && !scope && !failed && !clientEditor" class="pg-alert" role="alert">{{ error }}</p>
     <div v-if="notes.length" class="pg-hint" role="status">
@@ -692,6 +712,15 @@ const hasIssue = (p: Plugin) =>
       </div>
     </template>
 
+    <ServerSettingsEditor
+      v-else-if="screen === 'settings' && settings"
+      :settings="settings.data"
+      :resource="settings.resource"
+      :owner="current"
+      :busy="busy"
+      @cancel="back"
+      @save="saveSettings"
+    />
     <ResourceEditor
       v-else-if="screen === 'editor'"
       :draft="draft"
@@ -896,7 +925,11 @@ const hasIssue = (p: Plugin) =>
             <div>
               <strong>{{ r.title }}</strong> · {{ tr(r.kind + 'Tag') }}
               <small v-for="line in r.diff" :key="line">{{ line }}</small>
-              <small>{{ tr(r.change + 'Reason') }}</small>
+              <small v-if="r.overrideNotice === 'overrideConfirm'" class="pg-danger">
+                <label><input v-model="targets[r.id]" type="checkbox" /> {{ tr(r.overrideNotice) }} · {{ r.endpoint }}</label>
+              </small>
+              <small v-else-if="r.overrideNotice">{{ tr(r.overrideNotice) }}</small>
+              <small v-else>{{ tr(r.change + 'Reason') }}</small>
               <small v-if="r.oauthState">OAuth · {{ tr(r.oauthState) }}</small>
             </div>
           </div>
@@ -983,7 +1016,7 @@ const hasIssue = (p: Plugin) =>
           <button
             v-else
             class="cs-btn cs-btn--primary"
-            :disabled="busy || !!pending || checking || !actionable"
+            :disabled="busy || !!pending || checking || unconfirmed || !actionable"
             @click="applyPreview"
           >
             {{ review.update ? t('plugins.applyCount', { count: changing }) : tr('import') }}
@@ -1032,6 +1065,7 @@ const hasIssue = (p: Plugin) =>
               </td>
               <td>
                 <strong>{{ r.title }}</strong>
+                <span v-if="r.customized" class="pg-badge custom">{{ tr('customized') }}</span>
                 <small v-if="screen === 'detail'"
                   >{{ r.endpoint || r.name }} {{ r.origin === 'personal' ? tr('personal') : '' }}</small
                 >
@@ -1134,6 +1168,12 @@ const hasIssue = (p: Plugin) =>
                     {{ tr('delete') }}
                   </button>
                 </div>
+                <button
+                  v-else-if="r.kind === 'mcp' && !r.legacyId"
+                  class="pg-link"
+                  :disabled="!!p.removing"
+                  @click="configure(p, r)"
+                >{{ tr('configure') }}</button>
                 <button class="pg-link" v-else @click="showResource(p, r)">{{ tr('view') }}</button>
               </td>
             </tr>

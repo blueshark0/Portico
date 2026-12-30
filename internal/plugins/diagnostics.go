@@ -21,7 +21,7 @@ func (s *Service) Servers() ([]m.McpServer, error) {
 	for _, p := range st.Plugins {
 		for _, r := range p.Resources {
 			v := st.Data[r.ID]
-			if a := v.Server; a != nil {
+			if a := v.effectiveServer(); a != nil {
 				rec := m.McpServer{ID: a.ID, Name: a.Name, Type: a.Type, AuthType: a.AuthType}
 				if a.Type == m.ServerTypeHTTP {
 					rec.URL = endpointHint(v)
@@ -50,7 +50,6 @@ func (s *Service) Probe(ctx context.Context, id int64) (m.TestResult, error) {
 	return m.TestResult{}, errors.New("invalid_target")
 }
 
-// 来源连接的配置只读，授权仍由用户显式启动。
 func (s *Service) AuthorizeSaved(ctx context.Context, id, rid string) (string, error) {
 	s.mu.Lock()
 	st, err := s.load()

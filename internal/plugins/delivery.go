@@ -158,7 +158,7 @@ func (s *Service) Start() error {
 	return nil
 }
 func (s *Service) oauthState(data payload) (state string, checking bool) {
-	srv := data.Server
+	srv := data.effectiveServer()
 	if srv == nil || srv.AuthType == m.AuthTypeNone {
 		return "", false
 	}
@@ -191,6 +191,10 @@ func (s *Service) view(st *library, focus string, notes []string) Catalog {
 			if p.Removing == nil && p.Pending == nil && r.Pending == nil {
 				if r.Origin == "source" {
 					r.OAuthClient = clientInfo(data.effectiveServer())
+					r.Customized = data.Override != nil || data.OAuthOverride != nil
+					if data.Server != nil {
+						r.Endpoint = endpointHint(data)
+					}
 				}
 				if checking && p.Enabled && r.Selected && !st.collides(r) {
 					r.CheckingServer = data.Server.ID

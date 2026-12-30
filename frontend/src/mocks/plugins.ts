@@ -8,6 +8,8 @@ import {
   Plugin,
   Preview,
   Resource,
+  ServerSettings,
+  ServerOverride,
   clients,
   type Instructions,
 } from '../services/plugins'
@@ -113,7 +115,28 @@ function updateClient(p: Plugin, rid: string, client: OAuthClient, secret: strin
   for (const [ref, target] of grants) if (target === rid) grants.delete(ref)
   return clone(r.oauthClient)
 }
+const overrides = new Map<string, ServerOverride>()
 export const pluginHandlers = {
+  542067897: (key: string, rid: string) => {
+    const r = find(key).resources.find((item) => item.id === rid)!
+    const server = drafts.get(rid)?.server
+    const http = !r.endpoint.startsWith('stdio')
+    return new ServerSettings({
+      http, target: http ? server?.url || 'https://example.org/mcp' : 'npx',
+      args: http ? [] : [r.name + '-mcp@1.17.0'], timeout: 30, auth: http ? 'auto' : '',
+      local: clone(overrides.get(rid) || new ServerOverride()),
+    })
+  },
+  1414181359: (key: string, rid: string, data: ServerSettings) => {
+    const r = find(key).resources.find((item) => item.id === rid)!
+    const local = clone(data.local)
+    local.entries = local.entries.map((e) => ({ ...e, value: '', keep: !e.remove }))
+    overrides.set(rid, local)
+    r.customized = !!(local.target || local.argsMode || local.auth || local.entries.length || local.timeout)
+    r.oauthState = local.auth === 'oauth' ? 'needs_auth' : undefined
+    return result(key)
+  },
+  2121325142: () => ({ success: true, toolCount: 2, durationMs: 40 }),
   2677459157: (token: string, rid: string, client: OAuthClient, secret: string, clear: boolean) => {
     if (token !== pending.token) throw Error('stale')
     return updateClient(pending.plugin, rid, client, secret, clear)

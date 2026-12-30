@@ -71,3 +71,13 @@ func (f *PluginsFacade) ConfirmScope(id, rid string, on bool) (p.Catalog, error)
 func (f *PluginsFacade) AuthorizeSaved(ctx context.Context, id, rid string) (string, error) {
 	return f.service.AuthorizeSaved(ctx, id, rid)
 }
+
+func (f *PluginsFacade) ServerSettings(id, rid string) (p.ServerSettings, error) {
+	return f.service.ServerSettings(id, rid)
+}
+func (f *PluginsFacade) TestSettings(ctx context.Context, id, rid string, in p.ServerSettings) (m.TestResult, error) {
+	return f.service.TestSettings(ctx, id, rid, in)
+}
+func (f *PluginsFacade) SaveSettings(id, rid string, in p.ServerSettings) (p.Catalog, error) {
+	return f.service.SaveSettings(id, rid, in)
+}
