@@ -439,17 +439,33 @@ function applyPreview() {
     }
   })
 }
+function showPreview(v: Preview) {
+  outdated.value = false
+  previewName.value = false
+  detecting.value.clear()
+  detectionErrors.value = {}
+  review.value = v
+  targets.value = Object.fromEntries(v.plugin.resources.map((r) => [r.id, r.selected]))
+  screen.value = 'preview'
+}
 function preview(p?: Plugin) {
   void run(async () => {
     const v = await api.Preview(p ? new Import({ updateId: p.id }) : input.value)
-    outdated.value = false
-    previewName.value = false
-    detecting.value.clear()
-    detectionErrors.value = {}
-    review.value = v
-    targets.value = Object.fromEntries(v.plugin.resources.map((r) => [r.id, r.selected]))
     if (p) current.value = p.id
-    screen.value = 'preview'
+    showPreview(v)
+  })
+}
+function resolveServers() {
+  void run(async () => {
+    const v = review.value
+    if (!v?.serverChoices?.every((choice) => choice.selected)) return
+    const selected = Object.fromEntries(v.serverChoices.map((choice) => [choice.name, choice.selected]))
+    try {
+      showPreview(await api.ResolveServers(v.token, selected))
+    } catch (e) {
+      if (getErrorMessage(e, '') === 'stale') outdated.value = true
+      throw e
+    }
   })
 }
 function act(key: string) {
@@ -797,6 +813,53 @@ const hasIssue = (p: Plugin) =>
       </div>
     </template>
 
+    <template v-else-if="screen === 'preview' && review?.serverChoices?.length">
+      <h1 class="cs-page-title">{{ tr('chooseServerConfig') }}</h1>
+      <p class="pg-muted">{{ tr('serverConfigHint') }}</p>
+      <form class="cs-card pg-box pg-stack" @submit.prevent="resolveServers">
+        <div>
+          <h2 class="cs-section-title">{{ review.plugin.name }}</h2>
+          <small>{{ sourceLabel(review.plugin) }}</small>
+        </div>
+        <fieldset v-for="choice in review.serverChoices" :key="choice.name">
+          <legend><strong>{{ choice.name }}</strong></legend>
+          <div class="pg-pair">
+            <label v-for="option in choice.options" :key="option.client" class="pg-check">
+              <input
+                v-model="choice.selected"
+                type="radio"
+                :name="choice.name"
+                :value="option.client"
+                required
+              />
+              <span>
+                {{ option.client === 'codex' ? label.codex : label.claude }} · {{ option.endpoint }}
+                <small v-if="option.needsPluginData" class="pg-danger">{{ tr('pluginDataHint') }}</small>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+        <div class="pg-actions">
+          <button type="button" class="cs-btn" @click="back">{{ tr('cancel') }}</button>
+          <button
+            v-if="outdated"
+            type="button"
+            class="cs-btn cs-btn--primary"
+            @click="preview(current ? plugin : undefined)"
+          >
+            {{ tr('recheck') }}
+          </button>
+          <button
+            v-else
+            type="submit"
+            class="cs-btn cs-btn--primary"
+            :disabled="busy || review.serverChoices.some((choice) => !choice.selected)"
+          >
+            {{ tr('preview') }}
+          </button>
+        </div>
+      </form>
+    </template>
     <template v-else-if="screen === 'preview' && review">
       <h1 class="cs-page-title">{{ tr(review.update ? 'check' : 'chooseItems') }}</h1>
       <p class="pg-muted">{{ tr(review.update ? 'updateHint' : 'previewHint') }}</p>

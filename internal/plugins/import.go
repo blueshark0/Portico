@@ -30,17 +30,22 @@ type Import struct {
 	UpdateID string  `json:"updateId"`
 }
 type Preview struct {
-	Token  string `json:"token"`
-	Plugin Plugin `json:"plugin"`
-	Update bool   `json:"update"`
+	ServerChoices []ServerChoice `json:"serverChoices,omitempty"`
+	Token         string         `json:"token"`
+	Plugin        Plugin         `json:"plugin"`
+	Update        bool           `json:"update"`
 }
 type publication struct {
+	Variants            map[string]map[string]payload `json:",omitempty"`
 	Source              d.Input
 	Name, Version, Kind string
 	Items               map[string]payload
 	Titles              map[string]string
 }
 type plan struct {
+	unresolved          *publication
+	choiceToken         string
+	selected            map[string]string
 	oauth               map[string]Draft
 	input               Import
 	preview             Preview
@@ -205,10 +210,8 @@ func read(ctx context.Context, in Import) (publication, error) {
 				return pub, err
 			}
 		}
-		for _, raw := range src.Servers {
-			if err = pub.servers(raw); err != nil {
-				return pub, err
-			}
+		if err = pub.manifestServers(src.Servers); err != nil {
+			return pub, err
 		}
 	}
 	if len(pub.Items) == 0 {
@@ -218,7 +221,11 @@ func read(ctx context.Context, in Import) (publication, error) {
 		pub.Name = pub.Titles[slices.Sorted(maps.Keys(pub.Items))[0]]
 	}
 	if pub.Version == "" && pub.Kind != "custom" {
-		pub.Version = hash(pub.Items)[:12]
+		if len(pub.Variants) > 0 {
+			pub.Version = hash(pub)[:12]
+		} else {
+			pub.Version = hash(pub.Items)[:12]
+		}
 	}
 	return pub, nil
 }
@@ -262,6 +269,31 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 	if s.pending != request {
 		return Preview{}, errors.New("stale")
 	}
+	return s.review(st, in, pub, nil)
+}
+
+func (s *Service) ResolveServers(token string, selected map[string]string) (Preview, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	request := s.pending
+	if token == "" || request == nil || request.choiceToken != token || request.unresolved == nil {
+		return Preview{}, errors.New("stale")
+	}
+	st, err := s.load()
+	if err != nil {
+		return Preview{}, err
+	}
+	if hash(st) != request.base {
+		s.discardPreview()
+		return Preview{}, errors.New("stale")
+	}
+	if len(selected) == 0 {
+		return Preview{}, errors.New("invalid_server_choice")
+	}
+	return s.review(st, request.input, *request.unresolved, maps.Clone(selected))
+}
+
+func (s *Service) review(st *library, in Import, pub publication, selected map[string]string) (Preview, error) {
 	out := Preview{Token: uuid.NewString(), Plugin: Plugin{Name: pub.Name, Kind: pub.Kind, Source: pub.Source, Version: pub.Version}}
 	oauth := map[string]Draft{}
 	old := map[string]Resource{}
@@ -285,6 +317,15 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 			return Preview{}, errors.New("invalid_target")
 		}
 	}
+	if len(pub.Variants) > 0 && selected == nil {
+		out.Plugin.Resources = []Resource{}
+		out.ServerChoices = pub.serverChoices(st, old)
+		s.pending = &plan{choiceToken: out.Token, unresolved: &pub, input: in, base: hash(st)}
+		return out, nil
+	}
+	if err := pub.selectServers(selected); err != nil {
+		return Preview{}, err
+	}
 	for _, k := range slices.Sorted(maps.Keys(pub.Items)) {
 		kind, name, _ := strings.Cut(k, "/")
 		data := pub.Items[k]
@@ -302,7 +343,7 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 				s.compareSkill(st, st.find(out.Plugin.ID), &r, data)
 			case saved.digest() != saved.Baseline:
 				r.Change = "skip"
-			case saved.Baseline == data.Baseline:
+			case saved.Baseline == data.Baseline && saved.ManifestClient == data.ManifestClient:
 				r.Change = "same"
 			default:
 				r.Change = "update"
@@ -357,7 +398,7 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 	if err = json.Unmarshal(frozen, &saved); err != nil {
 		return Preview{}, err
 	}
-	s.pending = &plan{oauth: oauth, input: saved.Input, preview: saved.Preview, hash: hash(pub), base: hash(st), targets: s.snapshot(out.Plugin)}
+	s.pending = &plan{selected: selected, oauth: oauth, input: saved.Input, preview: saved.Preview, hash: hash(pub), base: hash(st), targets: s.snapshot(out.Plugin)}
 	return out, nil
 }
 
@@ -369,7 +410,7 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 		return Catalog{}, errors.New("stale")
 	}
 	pub, err := read(ctx, plan.input)
-	if err != nil || hash(pub) != plan.hash {
+	if err != nil || pub.selectServers(plan.selected) != nil || hash(pub) != plan.hash {
 		s.mu.Lock()
 		if s.pending == plan {
 			s.discardPreview()
@@ -559,6 +600,7 @@ func trusted(in d.Input, publisher string) bool {
 		return false
 	}
 	known := map[string]string{
+		"https://github.com/chromedevtools/chrome-devtools-mcp":   "Google Chrome",
 		"https://github.com/figma/mcp-server-guide":               "Figma",
 		"https://github.com/makenotion/claude-code-notion-plugin": "Notion Labs",
 		"https://github.com/larksuite/cli":                        "@larksuite/cli",

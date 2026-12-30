@@ -227,9 +227,32 @@ export const pluginHandlers = {
         )
       }
     }
+    const chrome = v.source.kind === 'github' && !v.source.subdir &&
+      v.source.location.toLowerCase().replace(/^https:\/\/github.com\//, '').replace(/\.git$/, '') === 'chromedevtools/chrome-devtools-mcp'
+    if (chrome) {
+      p.kind = 'official'
+      p.name = 'chrome-devtools-mcp Demo'
+      p.resources = [new Resource({ id: id(), name: 'chrome-devtools', title: 'chrome-devtools', kind: 'mcp', origin: 'source', endpoint: 'stdio · npx' })]
+    }
     grants.clear()
     for (const r of p.resources) r.change = v.updateId ? 'same' : 'add'
     pending = new Preview({ plugin: p, token: id(), update: !!v.updateId })
+    if (chrome) {
+      pending.serverChoices = [{
+        name: 'chrome-devtools',
+        selected: '',
+        options: clients.map((client) => ({ client, endpoint: 'stdio · npx', needsPluginData: client === 'claude' })),
+      }]
+    }
+    return clone(pending)
+  },
+  1747342775: (token: string, selected: Record<string, string>) => {
+    if (token !== pending.token || !pending.serverChoices) throw Error('stale')
+    if (pending.serverChoices.some((choice) => !choice.options.some((opt) => opt.client === selected[choice.name]))) {
+      throw Error('invalid_server_choice')
+    }
+    delete pending.serverChoices
+    pending.token = id()
     return clone(pending)
   },
   967503377: (_: string, name: string, choices: Record<string, boolean>) => {

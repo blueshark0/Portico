@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   Retry: vi.fn(),
   Remove: vi.fn(),
   Preview: vi.fn(),
+  ResolveServers: vi.fn(),
   Apply: vi.fn(),
   Save: vi.fn(),
   Convert: vi.fn(),
@@ -226,6 +227,42 @@ describe('plugin management', () => {
     expect(checks.map((i) => i.element.checked)).toEqual([false])
     await click('取消')
     expect(api.Save).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it('resolves conflicting manifest entries before asking which resources to enable', async () => {
+    const { wrapper, click } = await render()
+    const p = new Plugin({ name: 'chrome-devtools-mcp', kind: 'official' })
+    api.Preview.mockResolvedValue(new Preview({
+      token: 'choose',
+      plugin: p,
+      serverChoices: [{
+        name: 'chrome-devtools',
+        selected: '',
+        options: [
+          { client: 'claude', endpoint: 'stdio · npx', needsPluginData: true },
+          { client: 'codex', endpoint: 'stdio · npx', needsPluginData: false },
+        ],
+      }],
+    }))
+    await click('添加')
+    await click('导入插件')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain(zh.plugins.pluginDataHint)
+    expect(wrapper.get<HTMLButtonElement>('button[type=submit]').element.disabled).toBe(true)
+    expect(wrapper.find('input[type=checkbox]').exists()).toBe(false)
+    await wrapper.get('input[value=codex]').setValue()
+    const r = new Resource({ id: 'mcp/chrome-devtools', name: 'chrome-devtools', kind: 'mcp' })
+    api.ResolveServers.mockResolvedValue(new Preview({ token: 'resolved', plugin: new Plugin({ ...p, resources: [r] }) }))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.ResolveServers).toHaveBeenCalledWith('choose', { 'chrome-devtools': 'codex' })
+    expect(api.Apply).not.toHaveBeenCalled()
+    expect(api.DetectPreviewOAuth).not.toHaveBeenCalled()
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    api.Apply.mockResolvedValue(new Catalog())
+    await click('导入插件')
+    expect(api.Apply).toHaveBeenCalledWith('resolved', p.name, { 'mcp/chrome-devtools': true })
     wrapper.unmount()
   })
   it('keeps preview separate from commit and explains conflicts without client selectors', async () => {

@@ -19,7 +19,7 @@ type Publication struct {
 	Input                              d.Input
 	Name, Version, Revision, Publisher string
 	Bundles                            map[string]d.Bundle
-	Servers                            []json.RawMessage
+	Servers                            map[string][]json.RawMessage
 }
 
 func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
@@ -91,8 +91,10 @@ func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
 		return out, err
 	}
 	paths := map[string]bool{}
-	mcpPaths := map[string]bool{".mcp.json": true}
-	for _, file := range []string{".claude-plugin/plugin.json", ".codex-plugin/plugin.json"} {
+	out.Servers = map[string][]json.RawMessage{}
+	mcpPaths := map[string][]string{".mcp.json": nil}
+	for _, client := range []string{"claude", "codex"} {
+		file := "." + client + "-plugin/plugin.json"
 		var meta struct {
 			Name, Version      string
 			Skills, McpServers json.RawMessage
@@ -127,13 +129,16 @@ func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
 		}
 		if len(meta.McpServers) > 0 {
 			if meta.McpServers[0] == '{' {
-				out.Servers = append(out.Servers, meta.McpServers)
+				out.Servers[client] = append(out.Servers[client], meta.McpServers)
 			} else {
 				if err = pathsOf(meta.McpServers, &list); err != nil {
 					return out, err
 				}
 				for _, p := range list {
-					mcpPaths[filepath.Clean(p)] = true
+					path := filepath.Clean(p)
+					if !slices.Contains(mcpPaths[path], client) {
+						mcpPaths[path] = append(mcpPaths[path], client)
+					}
 				}
 			}
 		}
@@ -145,7 +150,13 @@ func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
 			return out, err
 		}
 		if found {
-			out.Servers = append(out.Servers, raw)
+			owners := mcpPaths[path]
+			if len(owners) == 0 {
+				owners = []string{""}
+			}
+			for _, client := range owners {
+				out.Servers[client] = append(out.Servers[client], raw)
+			}
 		} else if path != ".mcp.json" {
 			return out, errors.New("missing_manifest")
 		}

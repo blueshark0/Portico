@@ -90,7 +90,8 @@ type payload struct {
 	Bundle        d.Bundle
 	Baseline      string
 
-	OAuthOverride *oauthIdentity `json:",omitempty"`
+	ManifestClient string         `json:",omitempty"`
+	OAuthOverride  *oauthIdentity `json:",omitempty"`
 }
 
 func (v payload) digest() string {

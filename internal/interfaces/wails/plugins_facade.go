@@ -32,6 +32,9 @@ func (f *PluginsFacade) Remove(id, rid, localName string) (p.Catalog, error) {
 func (f *PluginsFacade) Preview(ctx context.Context, in p.Import) (p.Preview, error) {
 	return f.service.Preview(ctx, in)
 }
+func (f *PluginsFacade) ResolveServers(token string, selected map[string]string) (p.Preview, error) {
+	return f.service.ResolveServers(token, selected)
+}
 func (f *PluginsFacade) Apply(ctx context.Context, token, name string, choices map[string]bool) (p.Catalog, error) {
 	return f.service.Apply(ctx, token, name, choices)
 }
