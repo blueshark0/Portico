@@ -76,10 +76,7 @@ const independent = computed(() => {
   }
   return Array.from(byName, ([name, configured]) => ({ name, configured }))
 })
-function refreshAfterLogin() {
-  void refresh()
-}
-onUnmounted(() => window.removeEventListener('focus', refreshAfterLogin))
+onUnmounted(() => window.removeEventListener('focus', refresh))
 function authorizeSaved(p: Plugin, r: Resource) {
   void run(async () => {
     try {
@@ -87,7 +84,7 @@ function authorizeSaved(p: Plugin, r: Resource) {
     } catch {
       throw Error('authFailed')
     }
-    window.addEventListener('focus', refreshAfterLogin, { once: true })
+    window.addEventListener('focus', refresh, { once: true })
     notes.value = [tr('authorizing')]
   })
 }
@@ -95,14 +92,15 @@ const rows = computed(() =>
   cat.value.plugins
     .flatMap((p) =>
       p.resources
-        .filter((r) => ['sync', 'detail'].includes(screen.value) || r.kind === screen.value)
+        .filter((r) => screen.value === 'detail' || r.kind === screen.value)
         .map((r) => ({ p, r })),
     )
     .filter(({ p }) => screen.value !== 'detail' || p.id === plugin.value?.id),
 )
 const draft = ref(new Draft()),
   manual = ref(false)
-const input = ref(new Import({ source: new Input({ kind: 'github' }) })),
+const newGithubImport = () => new Import({ source: new Input({ kind: 'github' }) })
+const input = ref(newGithubImport()),
   review = ref<Preview>(),
   targets = ref<Record<string, boolean>>({})
 const previousSource = computed(() => cat.value.plugins.find((p) => p.id === review.value?.plugin.id))
@@ -202,7 +200,7 @@ async function run(fn: () => Promise<void>) {
       error.value = tr(key) + ' · ' + location
       return
     }
-    error.value = te('plugins.' + key) ? tr(key) : key.endsWith(' · retry') ? explain(key) : tr('failed')
+    error.value = te('plugins.' + key) ? tr(key) : tr('failed')
   } finally {
     busy.value = false
   }
@@ -214,7 +212,7 @@ function navigate(view: string, id = '') {
   menu.value = ''
   error.value = ''
   notes.value = []
-  if (view === 'import') input.value = new Import({ source: new Input({ kind: 'github' }) })
+  if (view === 'import') input.value = newGithubImport()
 }
 function accept(result: Catalog, focus = false) {
   cat.value = result
@@ -344,7 +342,7 @@ const mixed = computed(() =>
 const actionable = computed(
   () =>
     !review.value?.update ||
-    review.value.plugin.resources.some((r) => ['add', 'update'].includes(r.change)) ||
+    changing.value > 0 ||
     previousSource.value?.source.branch !== review.value.plugin.source.branch,
 )
 const { pending, start, cancel } = useDraftAuthorization()

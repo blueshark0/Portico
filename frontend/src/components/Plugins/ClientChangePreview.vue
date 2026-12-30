@@ -37,9 +37,10 @@ const diffs = computed(() => {
   const before = (c: Client) => props.sections?.[c] ?? ''
   const shared =
     props.changed.length > 1 && props.changed.every((c) => before(c) === before(props.changed[0]))
+  const newLines = props.text.split('\n')
   return (shared ? props.changed.slice(0, 1) : props.changed).map((c) => {
-    const oldLines = before(c) ? before(c).split('\n') : []
-    const newLines = props.text.split('\n')
+    const oldText = before(c)
+    const oldLines = oldText ? oldText.split('\n') : []
     const limit = Math.min(oldLines.length, newLines.length)
     let start = 0
     let end = 0
