@@ -1,6 +1,7 @@
 import type { ModelMappingScheme } from '../../services/routing'
 import type { ProviderRecord } from '../../services/providers'
 import { normalizeWebUrl } from '../../utils/externalUrl'
+import { schemeMapping } from '../../utils/modelMapping'
 import {
   activeProviderAPIKey,
   createProviderAPIKey,
@@ -67,9 +68,7 @@ export const providerToForm = (provider: ProviderRecord): ProviderForm => {
     modelMappingSchemes: (provider.modelMappingSchemes ?? []).map((scheme) => ({
       ...scheme,
       name: scheme.name,
-      mapping: Object.fromEntries(
-        Object.entries(scheme.mapping ?? {}).map(([key, value]) => [key, value ?? '']),
-      ),
+      mapping: schemeMapping(scheme),
     })),
     activeModelMappingScheme: provider.activeModelMappingScheme ?? '',
     requestBodyReplacements: (provider.requestBodyReplacements ?? []).map((r) => ({

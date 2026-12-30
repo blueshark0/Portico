@@ -3,6 +3,7 @@ import { providerTabs, type ProviderTab } from '../../constants/platforms'
 import { fetchRouteProfile, type ProviderID, type ProviderRecord, type RouteProfile } from '../../services/routing'
 import { saveActiveProviderAPIKey } from '../../services/providers'
 import { activeProviderAPIKey } from '../Providers/providerAPIKeys'
+import { firstSupportedModel } from '../Providers/directoryEntry'
 import { disableProxy, enableProxy, fetchProxyStatus } from '../../services/claudeSettings'
 import { fetchRecentSessions } from '../../services/sessions'
 import {
@@ -37,11 +38,6 @@ export type RecentSession = {
   lastSuccessAt: unknown
 }
 
-const modelOf = (supported?: Partial<Record<string, boolean>>) => {
-  const models = Object.keys(supported ?? {}).filter((key) => supported?.[key] !== false)
-  return models[0] ?? ''
-}
-
 const providerFields = (profile: RouteProfile) => {
   const current = profile?.providers?.find((provider) => provider.id === profile.defaultProviderId)
   return {
@@ -49,7 +45,7 @@ const providerFields = (profile: RouteProfile) => {
     providerId: current?.id ?? '',
     provider: current ?? null,
     activeMappingScheme: current?.activeModelMappingScheme ?? '',
-    model: current ? modelOf(current.supportedModels) : '',
+    model: current ? firstSupportedModel(current) : '',
   }
 }
 
@@ -88,18 +84,15 @@ export const useDashboard = () => {
     }
   }
 
-  const enabledServerCount = computed(
-    () => mcpServers.value.filter((server) => server.enabled).length,
-  )
+  const enabledServers = computed(() => mcpServers.value.filter((server) => server.enabled))
+  const enabledServerCount = computed(() => enabledServers.value.length)
   const totalToolCount = computed(() =>
     mcpStatuses.value.reduce((sum, status) => sum + (status.toolCount || 0), 0),
   )
   // 健康检查只统计已上报状态的启用服务。
   const mcpHealth = computed<'ok' | 'error' | 'idle'>(() => {
     if (enabledServerCount.value === 0) return 'idle'
-    const enabledIds = new Set(
-      mcpServers.value.filter((server) => server.enabled).map((server) => server.id),
-    )
+    const enabledIds = new Set(enabledServers.value.map((server) => server.id))
     const states = mcpStatuses.value.filter((status) => enabledIds.has(status.serverId))
     if (states.some((status) => status.state === 'failed')) return 'error'
     if (states.length > 0 && states.every((status) => status.state === 'connected')) return 'ok'

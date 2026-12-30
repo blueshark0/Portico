@@ -81,13 +81,20 @@ export const formatAccountUsageWindow = (
   return t('accountUsage.windowValue', { duration: durationText, unit: unitText })
 }
 
+const ratioKeys: Record<string, string> = {
+  window_5h: 'window5h',
+  window_7d: 'window7d',
+  month_total: 'monthTotal',
+  month_code: 'monthCode',
+}
+
+const summaryKeys: Record<string, string> = {
+  ...ratioKeys,
+  request_count: 'requestCount',
+  legacy_count: 'legacyCount',
+}
+
 export const accountUsageMetricLabel = (metric: AccountUsageMetric, locale: string, t: TranslateFn) => {
-  const ratioKeys: Record<string, string> = {
-    window_5h: 'window5h',
-    window_7d: 'window7d',
-    month_total: 'monthTotal',
-    month_code: 'monthCode',
-  }
   const ratioKey = ratioKeys[metric.id]
   if (ratioKey) return t(`accountUsage.metrics.${ratioKey}`)
   if (metric.id === 'legacy_count') return t('accountUsage.metrics.legacyCount')
@@ -102,15 +109,7 @@ export const accountUsageMetricLabel = (metric: AccountUsageMetric, locale: stri
 }
 
 export const accountUsageSummaryLabel = (metric: AccountUsageMetric, locale: string, t: TranslateFn) => {
-  const keys: Record<string, string> = {
-    window_5h: 'window5h',
-    window_7d: 'window7d',
-    month_total: 'monthTotal',
-    month_code: 'monthCode',
-    request_count: 'requestCount',
-    legacy_count: 'legacyCount',
-  }
-  const key = keys[metric.id]
+  const key = summaryKeys[metric.id]
   return key ? t(`accountUsage.summaries.${key}`) : accountUsageMetricLabel(metric, locale, t)
 }
 

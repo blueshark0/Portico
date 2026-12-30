@@ -49,23 +49,19 @@ export const useProviderEditor = (t: TranslateFn, store: ProviderProfilesStore) 
   const validateForm = (): boolean => {
     const form = editorState.form
     const name = form.name.trim()
-    editorState.errors.name = ''
-    editorState.errors.apiUrl = ''
-    editorState.errors.officialSite = ''
-    editorState.errors.proxyUrl = ''
-    editorState.errors.apiKeys = ''
+    Object.assign(editorState.errors, emptyProviderErrors())
 
     let ok = true
     if (!name) {
       editorState.errors.name = t('providersPage.form.errors.nameRequired')
       ok = false
     } else {
-      const dup = (profiles[editorState.platform]?.providers ?? []).some(
+      const duplicateName = (profiles[editorState.platform]?.providers ?? []).some(
         (p) =>
           p.name.trim().toLowerCase() === name.toLowerCase() &&
           (!editorState.editing || p.id !== editorState.providerId),
       )
-      if (dup) {
+      if (duplicateName) {
         editorState.errors.name = t('providersPage.form.errors.duplicateName')
         ok = false
       }

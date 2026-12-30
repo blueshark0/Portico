@@ -40,10 +40,14 @@ export const useProviderLifecycle = (t: TranslateFn, store: ProviderProfilesStor
     }
   }
 
-  const closeArchive = () => {
-    if (archiveState.busy) return
+  const resetArchiveDialog = () => {
     archiveState.open = false
     archiveState.entryKey = ''
+  }
+
+  const closeArchive = () => {
+    if (archiveState.busy) return
+    resetArchiveDialog()
   }
 
   const requestArchive = (entry: DirectoryEntry) => {
@@ -57,36 +61,36 @@ export const useProviderLifecycle = (t: TranslateFn, store: ProviderProfilesStor
     archiveState.busy = false
   }
 
+  const saveProviderArchived = (entry: DirectoryEntry, archived: boolean) =>
+    withPlatformMutation(
+      entry.platform,
+      (providers) => {
+        const target = providers.find((p) => p.id === entry.provider.id)
+        if (!target) return false
+        target.archived = archived
+        target.archivedAt = null
+        return true
+      },
+      'providersPage.messages.saveFailed',
+    )
+
   const confirmArchive = async () => {
     const entry = findEntry(archiveState.entryKey)
     if (!entry || entry.provider.archived) {
-      archiveState.open = false
-      archiveState.entryKey = ''
+      resetArchiveDialog()
       return false
     }
     if (isDefault(entry)) {
       showToast(t('providersPage.messages.archiveBlockedBecauseDefault'), 'error')
-      archiveState.open = false
-      archiveState.entryKey = ''
+      resetArchiveDialog()
       return false
     }
     if (archiveState.busy) return false
     archiveState.busy = true
     try {
-      const ok = await withPlatformMutation(
-        entry.platform,
-        (providers) => {
-          const target = providers.find((p) => p.id === entry.provider.id)
-          if (!target) return false
-          target.archived = true
-          target.archivedAt = null
-          return true
-        },
-        'providersPage.messages.saveFailed',
-      )
+      const ok = await saveProviderArchived(entry, true)
       if (ok) {
-        archiveState.open = false
-        archiveState.entryKey = ''
+        resetArchiveDialog()
         showToast(t('providersPage.messages.archived', { name: entry.provider.name }))
       }
       return ok
@@ -99,17 +103,7 @@ export const useProviderLifecycle = (t: TranslateFn, store: ProviderProfilesStor
     if (!entry.provider.archived || restoringKey.value) return false
     restoringKey.value = entryKey(entry)
     try {
-      const ok = await withPlatformMutation(
-        entry.platform,
-        (providers) => {
-          const target = providers.find((p) => p.id === entry.provider.id)
-          if (!target) return false
-          target.archived = false
-          target.archivedAt = null
-          return true
-        },
-        'providersPage.messages.saveFailed',
-      )
+      const ok = await saveProviderArchived(entry, false)
       if (ok) {
         showToast(t('providersPage.messages.restored', { name: entry.provider.name }))
       }
