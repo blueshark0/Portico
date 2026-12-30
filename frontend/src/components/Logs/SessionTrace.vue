@@ -6,7 +6,7 @@ import { providerTabs } from '../../constants/platforms'
 import { formatLocalDateTime } from '../../utils/dateTime'
 import SessionTraceSide from './SessionTraceSide.vue'
 import SessionTraceTimeline from './SessionTraceTimeline.vue'
-import { useSessionTrace } from './useSessionTrace'
+import { requestDayKey, useSessionTrace } from './useSessionTrace'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -35,10 +35,10 @@ const {
 const platformLabel = computed(() => providerTabs.find((tab) => tab.id === platform.value)?.label ?? platform.value)
 const fullTime = (value?: string) => value ? formatLocalDateTime(value).replaceAll('-', '/') : '—'
 const shortDay = (day: string) => day ? day.slice(5).replace('-', '/') : '—'
-const successRate = computed(() => scopeMetrics.value.requests > 0 ? scopeMetrics.value.successful / scopeMetrics.value.requests * 100 : null)
-const failureRate = computed(() => scopeMetrics.value.requests > 0 ? scopeMetrics.value.failed / scopeMetrics.value.requests * 100 : null)
-const cacheShare = computed(() => scopeMetrics.value.requests > 0 ? scopeMetrics.value.cacheHits / scopeMetrics.value.requests * 100 : null)
-const percent = (value: number | null) => value === null ? '—' : `${value.toFixed(1)}%`
+const requestPercent = (count: number) => {
+  const total = scopeMetrics.value.requests
+  return total > 0 ? `${(count / total * 100).toFixed(1)}%` : '—'
+}
 
 const metrics = computed(() => [
   {
@@ -51,28 +51,28 @@ const metrics = computed(() => [
   {
     key: 'success',
     label: t('sessionTrace.metrics.successRate'),
-    value: percent(successRate.value),
+    value: requestPercent(scopeMetrics.value.successful),
     hint: t('sessionTrace.metrics.ratio', { part: scopeMetrics.value.successful, total: scopeMetrics.value.requests }),
     tone: 'success',
   },
   {
     key: 'failed',
     label: t('sessionTrace.metrics.failureRate'),
-    value: percent(failureRate.value),
+    value: requestPercent(scopeMetrics.value.failed),
     hint: t('sessionTrace.metrics.ratio', { part: scopeMetrics.value.failed, total: scopeMetrics.value.requests }),
     tone: 'danger',
   },
   {
     key: 'cache',
     label: t('sessionTrace.metrics.cacheShare'),
-    value: percent(cacheShare.value),
+    value: requestPercent(scopeMetrics.value.cacheHits),
     hint: t('sessionTrace.metrics.cacheHint', { hits: scopeMetrics.value.cacheHits, total: scopeMetrics.value.requests }),
     tone: 'reasoning',
   },
 ])
 
-const coverageStart = computed(() => shortDay(oldestRequest.value ? formatLocalDateTime(oldestRequest.value.created_at).slice(0, 10) : ''))
-const coverageEnd = computed(() => shortDay(latestRequest.value ? formatLocalDateTime(latestRequest.value.created_at).slice(0, 10) : ''))
+const coverageStart = computed(() => shortDay(requestDayKey(oldestRequest.value)))
+const coverageEnd = computed(() => shortDay(requestDayKey(latestRequest.value)))
 const rangeSummary = computed(() => {
   if (range.value === 'day') {
     return t('sessionTrace.range.daySummary', { date: shortDay(referenceDay.value), count: scopeMetrics.value.requests })

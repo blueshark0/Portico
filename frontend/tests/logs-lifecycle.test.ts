@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { useLogsDashboard } from '../src/components/Logs/useLogsDashboard'
+import * as toast from '../src/utils/toast'
 
 const api = vi.hoisted(() => ({ list: vi.fn(), exportLogs: vi.fn(), stats: vi.fn(), providers: vi.fn() }))
 vi.mock('../src/services/logs', () => ({
@@ -143,5 +144,59 @@ describe('request-log provider filter', () => {
     await flushPromises()
     expect(state.filters.providerId).toBe('')
     wrapper.unmount()
+  })
+})
+
+describe('request-log refresh and filters', () => {
+  it('coalesces refreshes while pending and uses the latest filters for the page, summary and export', async () => {
+    const pending = deferred<typeof emptyPage>()
+    api.list.mockReturnValueOnce(pending.promise)
+    api.providers.mockResolvedValue([{ provider_id: 'p-1', platform: 'claude' }])
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const notify = vi.spyOn(toast, 'showToast').mockImplementation(() => {})
+    const { state, wrapper } = harness()
+    try {
+      state.filters.platform = 'claude'
+      await flushPromises()
+      state.manualRefresh()
+      state.updatePageSize()
+      const filters = { platform: 'claude', providerId: 'p-1', rangeKey: 'last7days', costTier: 'high', httpStatus: 'failed' }
+      Object.assign(state.filters, filters)
+      const applied = state.applyFilters()
+      expect(api.list).toHaveBeenCalledTimes(1)
+      pending.resolve(emptyPage)
+      await applied
+      expect(api.list).toHaveBeenCalledTimes(2)
+      expect(api.list).toHaveBeenLastCalledWith({ ...filters, page: 1, pageSize: 15 })
+      expect(api.stats).toHaveBeenLastCalledWith(filters)
+      await state.exportCsv()
+      expect(api.exportLogs).toHaveBeenCalledExactlyOnceWith(filters)
+      expect(notify).toHaveBeenCalledExactlyOnceWith('logsPage.messages.exported')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('skips polling during a request and reloads the last page if the result shrinks', async () => {
+    api.list.mockResolvedValueOnce({ ...emptyPage, total: 45 })
+    const { state, wrapper } = harness()
+    try {
+      await flushPromises()
+      const pending = deferred<typeof emptyPage>()
+      api.list.mockReturnValueOnce(pending.promise)
+      state.nextPage()
+      await vi.advanceTimersByTimeAsync(30000)
+      pending.resolve({ ...emptyPage, page: 2, total: 45 })
+      await flushPromises()
+      expect(api.list).toHaveBeenCalledTimes(2)
+      api.list.mockResolvedValue({ ...emptyPage, total: 12 })
+      state.manualRefresh()
+      await flushPromises()
+      expect(api.list.mock.calls.map(([query]) => query.page)).toEqual([1, 2, 2, 1])
+      expect(state.page.value).toBe(1)
+      expect(state.totalPages.value).toBe(1)
+    } finally {
+      wrapper.unmount()
+    }
   })
 })

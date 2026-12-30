@@ -3,11 +3,11 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { providerTabs } from '../../constants/platforms'
 import { formatLocalDate, formatLocalDateTime, formatLocalTime } from '../../utils/dateTime'
-import { formatUsdPrecise } from '../../utils/currency'
 import type { RequestLog } from '../../services/logs'
 import RequestModelCell from './RequestModelCell.vue'
 import { getCostValueClass } from './costTier'
 import { pricingBadgeKind, pricingBadgeTitle } from './pricingBadge'
+import { formatCost, formatDuration, isSuccess } from './requestLogDisplay'
 
 // 表头和数据行共用列宽，空态提示由父组件放在滚动区域外。
 const props = withDefaults(defineProps<{
@@ -34,9 +34,6 @@ const pageDate = computed(() => {
 })
 const formatRowTime = (value: string) => pageDate.value ? (formatLocalTime(value) || '—') : formatFullTime(value)
 const timeCellLabel = (log: RequestLog) => `${formatFullTime(log.created_at)} · ${platformLabel(log.platform)}`
-const formatDuration = (value: number) => value > 0 ? `${value >= 10 ? value.toFixed(1) : value.toFixed(2)} s` : '—'
-const formatCost = (log: RequestLog) => log.has_pricing ? formatUsdPrecise(log.total_cost) : '—'
-const isSuccess = (log: RequestLog) => log.http_code >= 200 && log.http_code < 300
 const badgeTitle = (log: RequestLog) => {
   const kind = pricingBadgeKind(log)
   return kind ? pricingBadgeTitle(t, kind, log, props.customPriceModels.has(log.model.trim().toLowerCase())) : ''

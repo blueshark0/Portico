@@ -85,11 +85,17 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
     countdown.value = REFRESH_INTERVAL
   }
 
-  const loadDashboard = (options: { skipIfLoading?: boolean } = {}) => {
+  const requestLogFilters = () => ({
+    platform: filters.platform,
+    providerId: filters.providerId,
+    rangeKey: normalizeLogRangeKey(filters.rangeKey),
+    costTier: filters.costTier,
+    httpStatus: filters.httpStatus,
+  })
+
+  const loadDashboard = () => {
     if (disposed) return null
-    if (dashboardLoadPromise) {
-      return options.skipIfLoading ? null : dashboardLoadPromise
-    }
+    if (dashboardLoadPromise) return dashboardLoadPromise
 
     dashboardLoadPromise = (async () => {
       loading.value = true
@@ -98,14 +104,8 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
           queuedDashboardReload = false
           const requestedPage = Math.max(1, Math.floor(page.value))
           const requestedPageSize = normalizeLogPageSize(pageSize.value)
-          const filterQuery = {
-            platform: filters.platform,
-            providerId: filters.providerId,
-            rangeKey: normalizeLogRangeKey(filters.rangeKey),
-            costTier: filters.costTier,
-            httpStatus: filters.httpStatus,
-          }
-          const [logData, statsData] = await Promise.all([
+          const filterQuery = requestLogFilters()
+          const [logPage, stats] = await Promise.all([
             fetchRequestLogs({
               ...filterQuery,
               page: requestedPage,
@@ -118,17 +118,15 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
             }),
           ])
           if (disposed) return
-          summaryStats.value = statsData ?? null
-          const nextLogs = logData?.items ?? []
-          logs.value = nextLogs
-          totalLogs.value = logData?.total ?? 0
-          pageSize.value = normalizeLogPageSize(logData?.page_size ?? requestedPageSize)
-          const nextTotalPages = Math.max(1, Math.ceil(totalLogs.value / pageSize.value))
-          if (requestedPage > nextTotalPages) {
-            page.value = nextTotalPages
+          summaryStats.value = stats ?? null
+          logs.value = logPage?.items ?? []
+          totalLogs.value = logPage?.total ?? 0
+          pageSize.value = normalizeLogPageSize(logPage?.page_size ?? requestedPageSize)
+          if (requestedPage > totalPages.value) {
+            page.value = totalPages.value
             queuedDashboardReload = true
           } else {
-            page.value = logData?.page ?? requestedPage
+            page.value = logPage?.page ?? requestedPage
           }
         } while (queuedDashboardReload && !disposed)
       } catch (error) {
@@ -142,12 +140,17 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
     return dashboardLoadPromise
   }
 
+  const reloadDashboard = () => {
+    if (dashboardLoadPromise) queuedDashboardReload = true
+    return loadDashboard()
+  }
+
   const loadProviderOptions = async () => {
     if (disposed) return
     try {
-      const list = await fetchLogProviders(filters.platform)
+      const providers = await fetchLogProviders(filters.platform)
       if (disposed) return
-      providerOptions.value = list ?? []
+      providerOptions.value = providers ?? []
       if (filters.providerId && !providerOptions.value.some((option) => option.provider_id === filters.providerId)) {
         filters.providerId = ''
       }
@@ -168,8 +171,8 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
     if (disposed || document.hidden) return
     timer = window.setInterval(() => {
       if (countdown.value <= 1) {
-        countdown.value = REFRESH_INTERVAL
-        void loadDashboard({ skipIfLoading: true })
+        resetTimer()
+        void loadDashboard()
       } else {
         countdown.value -= 1
       }
@@ -186,19 +189,13 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
 
   const applyFilters = async () => {
     page.value = 1
-    if (dashboardLoadPromise) {
-      queuedDashboardReload = true
-    }
-    await loadDashboard()
+    await reloadDashboard()
     resetTimer()
   }
 
   const manualRefresh = () => {
     resetTimer()
-    if (dashboardLoadPromise) {
-      queuedDashboardReload = true
-    }
-    void loadDashboard()
+    void reloadDashboard()
   }
 
   const nextPage = () => {
@@ -218,10 +215,7 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
   const updatePageSize = () => {
     pageSize.value = normalizeLogPageSize(Number(pageSize.value))
     page.value = 1
-    if (dashboardLoadPromise) {
-      queuedDashboardReload = true
-    }
-    void loadDashboard()
+    void reloadDashboard()
   }
 
   const csvEscape = (value: unknown) => {
@@ -234,16 +228,10 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
     if (exporting.value) return
     exporting.value = true
     try {
-      const all = await fetchRequestLogsForExport({
-        platform: filters.platform,
-        providerId: filters.providerId,
-        rangeKey: normalizeLogRangeKey(filters.rangeKey),
-        costTier: filters.costTier,
-        httpStatus: filters.httpStatus,
-      })
+      const exportedLogs = await fetchRequestLogsForExport(requestLogFilters())
 
       const header = 'id,created_at,platform,provider,model,session_id,http_code,ttft_sec,duration_sec,input_tokens,output_tokens,cache_create_tokens,cache_read_tokens,reasoning_tokens,total_cost,has_pricing,pricing_kind,pricing_key'
-      const lines = all.map((log) =>
+      const lines = exportedLogs.map((log) =>
         [
           log.id,
           formatLocalDateTime(log.created_at),
@@ -276,7 +264,7 @@ export const useLogsDashboard = ({ t }: UseLogsDashboardOptions) => {
       anchor.download = `portico-logs-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`
       anchor.click()
       URL.revokeObjectURL(url)
-      showToast(t('logsPage.messages.exported', { count: all.length }))
+      showToast(t('logsPage.messages.exported', { count: exportedLogs.length }))
     } catch (error) {
       console.error('export logs failed', error)
       showToast(t('logsPage.messages.exportFailed'), 'error')
