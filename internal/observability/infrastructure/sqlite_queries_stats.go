@@ -128,18 +128,7 @@ func (q *SQLiteQueries) StatsSince(platform string, providerID kernel.ProviderID
 	}
 
 	args := []any{rangeSpec.startUTCString(), rangeSpec.endUTCString()}
-	filterClause := ""
-	if platform != "" {
-		filterClause += " AND platform = ?"
-		args = append(args, platform)
-	}
-	if !providerID.IsZero() {
-		filterClause += " AND provider_id = ?"
-		args = append(args, providerID.String())
-	}
-	tierClause, tierArgs := costTierSQLClause(normalizedCostTier)
-	filterClause += tierClause
-	args = append(args, tierArgs...)
+	filterClause, args := appendRequestLogFilters("", args, platform, providerID, normalizedCostTier)
 	// 失败数、缓存命中数和平均耗时忽略状态筛选，否则只看成功请求时失败数恒为零。
 	metricClause := filterClause
 	metricArgs := append([]any(nil), args...)

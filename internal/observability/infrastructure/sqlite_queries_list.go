@@ -91,6 +91,14 @@ func requestLogListWhere(platform string, providerID kernel.ProviderID, rangeKey
 	rangeSpec := buildLogRangeSpec(rangeKey, timeNow())
 	where := " WHERE created_at >= ? AND created_at < ?"
 	args := []any{rangeSpec.startUTCString(), rangeSpec.endUTCString()}
+	where, args = appendRequestLogFilters(where, args, platform, providerID, normalizeRequestLogCostTier(costTier))
+	statusClause, statusArgs := httpStatusSQLClause(normalizeRequestLogHTTPStatus(httpStatus))
+	where += statusClause
+	args = append(args, statusArgs...)
+	return where, args
+}
+
+func appendRequestLogFilters(where string, args []any, platform string, providerID kernel.ProviderID, normalizedCostTier string) (string, []any) {
 	if platform != "" {
 		where += " AND platform = ?"
 		args = append(args, platform)
@@ -99,12 +107,9 @@ func requestLogListWhere(platform string, providerID kernel.ProviderID, rangeKey
 		where += " AND provider_id = ?"
 		args = append(args, providerID.String())
 	}
-	costClause, costArgs := costTierSQLClause(normalizeRequestLogCostTier(costTier))
+	costClause, costArgs := costTierSQLClause(normalizedCostTier)
 	where += costClause
 	args = append(args, costArgs...)
-	statusClause, statusArgs := httpStatusSQLClause(normalizeRequestLogHTTPStatus(httpStatus))
-	where += statusClause
-	args = append(args, statusArgs...)
 	return where, args
 }
 

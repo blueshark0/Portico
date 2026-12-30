@@ -21,7 +21,6 @@ type logRangeSpec struct {
 	key               LogRangeKey
 	startLocal        time.Time
 	queryEndLocal     time.Time
-	seriesEndLocal    time.Time
 	seriesCount       int
 	bucketGranularity logRangeGranularity
 }
@@ -45,22 +44,18 @@ func buildLogRangeSpec(rangeKey string, now time.Time) logRangeSpec {
 
 	switch normalizeLogRangeKey(rangeKey) {
 	case LogRangeLast3Days:
-		startLocal := startToday.AddDate(0, 0, -2)
 		return logRangeSpec{
 			key:               LogRangeLast3Days,
-			startLocal:        startLocal,
+			startLocal:        startToday.AddDate(0, 0, -2),
 			queryEndLocal:     nowLocal,
-			seriesEndLocal:    startLocal.AddDate(0, 0, 3),
 			seriesCount:       3,
 			bucketGranularity: logRangeDaily,
 		}
 	case LogRangeLast7Days:
-		startLocal := startToday.AddDate(0, 0, -6)
 		return logRangeSpec{
 			key:               LogRangeLast7Days,
-			startLocal:        startLocal,
+			startLocal:        startToday.AddDate(0, 0, -6),
 			queryEndLocal:     nowLocal,
-			seriesEndLocal:    startLocal.AddDate(0, 0, 7),
 			seriesCount:       7,
 			bucketGranularity: logRangeDaily,
 		}
@@ -69,7 +64,6 @@ func buildLogRangeSpec(rangeKey string, now time.Time) logRangeSpec {
 			key:               LogRangeToday,
 			startLocal:        startToday,
 			queryEndLocal:     nowLocal,
-			seriesEndLocal:    startToday.Add(24 * time.Hour),
 			seriesCount:       24,
 			bucketGranularity: logRangeHourly,
 		}
