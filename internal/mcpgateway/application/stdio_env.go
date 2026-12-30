@@ -2,6 +2,7 @@ package application
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -28,11 +29,7 @@ func stdioEnvironment(inherited []string, overrides map[string]string) []string 
 		switch key {
 		case "PYTHONHOME":
 			// PYTHONHOME 可以同时指定 prefix 和 exec_prefix。
-			remove := false
-			for _, path := range filepath.SplitList(value) {
-				remove = remove || insideAppDir(path)
-			}
-			if remove {
+			if slices.ContainsFunc(filepath.SplitList(value), insideAppDir) {
 				continue
 			}
 		case "PYTHONPATH":
@@ -53,5 +50,8 @@ func stdioEnvironment(inherited []string, overrides map[string]string) []string 
 		}
 		env = append(env, entry)
 	}
-	return append(env, envPairs(overrides)...)
+	for k, v := range overrides {
+		env = append(env, k+"="+v)
+	}
+	return env
 }

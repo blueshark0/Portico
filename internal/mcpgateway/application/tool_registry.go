@@ -25,7 +25,8 @@ func (a *Aggregator) registerToolsLocked(up *upstream, tools []*mcp.Tool) {
 			continue
 		}
 		seen[public] = true
-		if ref, taken := a.tools[a.registryKey(up.cfg.ID, public)]; taken && ref.serverID != up.cfg.ID {
+		key := a.registryKey(up.cfg.ID, public)
+		if ref, taken := a.tools[key]; taken && ref.serverID != up.cfg.ID {
 			log.Printf("mcpgateway: 公共工具名 %q 已被上游 #%d 占用，跳过上游 %q 的工具 %q",
 				public, ref.serverID, up.cfg.Name, tool.Name)
 			continue
@@ -41,7 +42,7 @@ func (a *Aggregator) registerToolsLocked(up *upstream, tools []*mcp.Tool) {
 		a.serverLocked(up.cfg.ID).AddTool(published, a.makeCallHandler(ref))
 		up.toolNames = append(up.toolNames, public)
 		up.toolDetails = append(up.toolDetails, newToolInfo(up, tool, public, schema))
-		a.tools[a.registryKey(up.cfg.ID, public)] = ref
+		a.tools[key] = ref
 	}
 }
 

@@ -106,10 +106,8 @@ func (s *McpServer) Validate() error {
 		if s.Command == "" {
 			return fmt.Errorf("stdio 类型必须填写 command")
 		}
-		for k := range s.Env {
-			if k == "" {
-				return fmt.Errorf("环境变量名不能为空")
-			}
+		if _, exists := s.Env[""]; exists {
+			return fmt.Errorf("环境变量名不能为空")
 		}
 	case ServerTypeHTTP:
 		if s.URL == "" {
@@ -119,10 +117,8 @@ func (s *McpServer) Validate() error {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Errorf("url 必须是合法的 http/https 地址：%q", s.URL)
 		}
-		for k := range s.Headers {
-			if k == "" {
-				return fmt.Errorf("请求头名称不能为空")
-			}
+		if _, exists := s.Headers[""]; exists {
+			return fmt.Errorf("请求头名称不能为空")
 		}
 		if err := s.validateAuth(u); err != nil {
 			return err

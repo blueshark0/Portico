@@ -57,14 +57,6 @@ func defaultConnector(appVersion string, onToolsChanged func(serverID int64), oa
 	}
 }
 
-func envPairs(env map[string]string) []string {
-	pairs := make([]string, 0, len(env))
-	for k, v := range env {
-		pairs = append(pairs, k+"="+v)
-	}
-	return pairs
-}
-
 // Go 在调用 transport 前已处理重定向凭证。静态请求头只能注入到配置的主机和端口，
 // 否则会把已剥离的凭证重新发往重定向目标。
 type staticHeaderRoundTripper struct {
