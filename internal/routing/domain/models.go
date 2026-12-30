@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -166,7 +167,7 @@ func (p RouteProfile) Normalize() RouteProfile {
 			archivedAt := next.ArchivedAt.UTC()
 			next.ArchivedAt = &archivedAt
 		}
-		next.SupportedModels = cloneBoolMap(next.SupportedModels)
+		next.SupportedModels = cloneModelMap(next.SupportedModels)
 		normalizeAPIKeys(&next)
 		normalizeModelMappingSchemes(&next)
 		next.RequestBodyReplacements = normalizeRequestBodyReplacements(next.RequestBodyReplacements)
@@ -188,19 +189,9 @@ func (p RouteProfile) Normalize() RouteProfile {
 	return cloned
 }
 
-func cloneBoolMap(input map[string]bool) map[string]bool {
-	cloned := make(map[string]bool, len(input))
-	for key, value := range input {
-		cloned[key] = value
-	}
-	return cloned
-}
-
-func cloneModelMapping(input map[string]string) map[string]string {
-	cloned := make(map[string]string, len(input))
-	for key, value := range input {
-		cloned[key] = value
-	}
+func cloneModelMap[V any](input map[string]V) map[string]V {
+	cloned := make(map[string]V, len(input))
+	maps.Copy(cloned, input)
 	return cloned
 }
 
@@ -247,7 +238,7 @@ func normalizeModelMappingSchemes(provider *Provider) {
 		if len(provider.ModelMapping) > 0 {
 			provider.ModelMappingSchemes = append(provider.ModelMappingSchemes, ModelMappingScheme{
 				Name:    DefaultModelMappingSchemeName,
-				Mapping: cloneModelMapping(provider.ModelMapping),
+				Mapping: cloneModelMap(provider.ModelMapping),
 			})
 			if strings.TrimSpace(provider.ActiveModelMappingScheme) == "" {
 				provider.ActiveModelMappingScheme = DefaultModelMappingSchemeName
@@ -257,7 +248,7 @@ func normalizeModelMappingSchemes(provider *Provider) {
 		schemes := make([]ModelMappingScheme, 0, len(provider.ModelMappingSchemes))
 		for _, scheme := range provider.ModelMappingSchemes {
 			scheme.Name = strings.TrimSpace(scheme.Name)
-			scheme.Mapping = cloneModelMapping(scheme.Mapping)
+			scheme.Mapping = cloneModelMap(scheme.Mapping)
 			schemes = append(schemes, scheme)
 		}
 		provider.ModelMappingSchemes = schemes
@@ -270,7 +261,7 @@ func normalizeModelMappingSchemes(provider *Provider) {
 	}
 	for _, scheme := range provider.ModelMappingSchemes {
 		if scheme.Name == provider.ActiveModelMappingScheme {
-			provider.ModelMapping = cloneModelMapping(scheme.Mapping)
+			provider.ModelMapping = cloneModelMap(scheme.Mapping)
 			return
 		}
 	}
@@ -376,29 +367,30 @@ func (p *RouteProfile) SetDefaultProvider(id *kernel.ProviderID) error {
 }
 
 func (p *Provider) IsModelSupported(modelName string) bool {
-	if (p.SupportedModels == nil || len(p.SupportedModels) == 0) &&
-		(p.ModelMapping == nil || len(p.ModelMapping) == 0) {
+	if len(p.SupportedModels) == 0 && len(p.ModelMapping) == 0 {
 		return true
 	}
-	if p.SupportedModels != nil && p.SupportedModels[modelName] {
+	if p.matchesModelWhitelist(modelName) {
+		return true
+	}
+	if _, exists := p.ModelMapping[modelName]; exists {
+		return true
+	}
+	for pattern := range p.ModelMapping {
+		if matchWildcard(pattern, modelName) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Provider) matchesModelWhitelist(modelName string) bool {
+	if p.SupportedModels[modelName] {
 		return true
 	}
 	for supportedModel, enabled := range p.SupportedModels {
-		if !enabled {
-			continue
-		}
-		if matchWildcard(supportedModel, modelName) {
+		if enabled && matchWildcard(supportedModel, modelName) {
 			return true
-		}
-	}
-	if p.ModelMapping != nil {
-		if _, exists := p.ModelMapping[modelName]; exists {
-			return true
-		}
-		for pattern := range p.ModelMapping {
-			if matchWildcard(pattern, modelName) {
-				return true
-			}
 		}
 	}
 	return false
@@ -496,32 +488,15 @@ func (p *Provider) ValidateConfiguration() []string {
 	if !activeSchemeFound {
 		errors = append(errors, fmt.Sprintf("当前模型映射方案不存在：%s", p.ActiveModelMappingScheme))
 	}
-	if p.ModelMapping != nil && len(p.ModelMapping) > 0 &&
-		p.SupportedModels != nil && len(p.SupportedModels) > 0 {
+	if len(p.ModelMapping) > 0 && len(p.SupportedModels) > 0 {
 		for externalModel, internalModel := range p.ModelMapping {
-			if strings.Contains(internalModel, "*") {
+			if strings.Contains(internalModel, "*") || p.matchesModelWhitelist(internalModel) {
 				continue
 			}
-			supported := false
-			if p.SupportedModels[internalModel] {
-				supported = true
-			} else {
-				for supportedPattern, enabled := range p.SupportedModels {
-					if !enabled {
-						continue
-					}
-					if matchWildcard(supportedPattern, internalModel) {
-						supported = true
-						break
-					}
-				}
-			}
-			if !supported {
-				errors = append(errors, fmt.Sprintf(
-					"模型映射无效：'%s' -> '%s'，目标模型 '%s' 不在 supportedModels 中",
-					externalModel, internalModel, internalModel,
-				))
-			}
+			errors = append(errors, fmt.Sprintf(
+				"模型映射无效：'%s' -> '%s'，目标模型 '%s' 不在 supportedModels 中",
+				externalModel, internalModel, internalModel,
+			))
 		}
 	}
 	return errors

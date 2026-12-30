@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 
@@ -168,7 +169,7 @@ func (s *Service) CopyModelMappingScheme(
 		sourceScheme := source.ModelMappingSchemes[sourceIndex]
 		target.ModelMappingSchemes = append(target.ModelMappingSchemes, domain.ModelMappingScheme{
 			Name:                   targetSchemeName,
-			Mapping:                cloneStringMap(sourceScheme.Mapping),
+			Mapping:                cloneModelMap(sourceScheme.Mapping),
 			CopiedFromProviderID:   source.ID,
 			CopiedFromProviderName: source.Name,
 			CopiedFromSchemeName:   sourceScheme.Name,
@@ -453,9 +454,9 @@ func cloneRouteProfile(profile domain.RouteProfile) domain.RouteProfile {
 			archivedAt := *provider.ArchivedAt
 			next.ArchivedAt = &archivedAt
 		}
-		next.SupportedModels = cloneBoolMap(provider.SupportedModels)
+		next.SupportedModels = cloneModelMap(provider.SupportedModels)
 		next.APIKeys = cloneProviderAPIKeys(provider.APIKeys)
-		next.ModelMapping = cloneStringMap(provider.ModelMapping)
+		next.ModelMapping = cloneModelMap(provider.ModelMapping)
 		next.ModelMappingSchemes = cloneModelMappingSchemes(provider.ModelMappingSchemes)
 		next.RequestBodyReplacements = cloneRequestBodyReplacements(provider.RequestBodyReplacements)
 		cloned.Providers = append(cloned.Providers, next)
@@ -463,25 +464,9 @@ func cloneRouteProfile(profile domain.RouteProfile) domain.RouteProfile {
 	return cloned
 }
 
-func cloneBoolMap(input map[string]bool) map[string]bool {
-	if input == nil {
-		return map[string]bool{}
-	}
-	cloned := make(map[string]bool, len(input))
-	for key, value := range input {
-		cloned[key] = value
-	}
-	return cloned
-}
-
-func cloneStringMap(input map[string]string) map[string]string {
-	if input == nil {
-		return map[string]string{}
-	}
-	cloned := make(map[string]string, len(input))
-	for key, value := range input {
-		cloned[key] = value
-	}
+func cloneModelMap[V any](input map[string]V) map[string]V {
+	cloned := make(map[string]V, len(input))
+	maps.Copy(cloned, input)
 	return cloned
 }
 
@@ -500,7 +485,7 @@ func cloneModelMappingSchemes(input []domain.ModelMappingScheme) []domain.ModelM
 	}
 	cloned := make([]domain.ModelMappingScheme, 0, len(input))
 	for _, scheme := range input {
-		scheme.Mapping = cloneStringMap(scheme.Mapping)
+		scheme.Mapping = cloneModelMap(scheme.Mapping)
 		cloned = append(cloned, scheme)
 	}
 	return cloned

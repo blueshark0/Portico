@@ -164,3 +164,22 @@ func TestParseKimiAccountUsageEmptyAndInvalidResponse(t *testing.T) {
 		t.Fatalf("error = %T %v", err, err)
 	}
 }
+
+func TestParseKimiAccountUsageQuotedTimestamps(t *testing.T) {
+	snapshot, err := parseKimiAccountUsage([]byte(`{
+		"usages": {
+			"limit_5h": {"used_ratio": 0, "reset_time": " 1704067200.75 "},
+			"limit_7d": {"used_ratio": 0, "reset_time": "1704067200123"},
+			"limit_month_total": {"used_ratio": 0, "reset_time": "1e20"},
+			"limit_month_code": {"used_ratio": 0, "reset_time": " "}
+		}
+	}`))
+	if err != nil || len(snapshot.Ratios) != 4 {
+		t.Fatalf("ratios = %+v, err = %v", snapshot.Ratios, err)
+	}
+	for i, want := range []string{"2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z", "", ""} {
+		if got := snapshot.Ratios[i].ResetAt; got != want {
+			t.Fatalf("ratio %d reset time = %q, want %q", i, got, want)
+		}
+	}
+}

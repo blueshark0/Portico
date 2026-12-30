@@ -507,3 +507,25 @@ func TestRouteProfileValidateAPIKeys(t *testing.T) {
 		t.Fatalf("empty-credential provider should remain valid: %v", err)
 	}
 }
+
+func TestValidateConfigurationMappingTargets(t *testing.T) {
+	provider := Provider{
+		SupportedModels: map[string]bool{"exact": true, "vendor-*": true, "disabled-*": false},
+		ModelMapping: map[string]string{
+			"direct":     "exact",
+			"wildcard":   "vendor-a",
+			"dynamic-*":  "other-*",
+			"alias":      "disabled-a",
+			"disabled-a": "exact",
+		},
+	}
+	errs := provider.ValidateConfiguration()
+	if len(errs) != 1 || errs[0] != "模型映射无效：'alias' -> 'disabled-a'，目标模型 'disabled-a' 不在 supportedModels 中" {
+		t.Fatalf("only the disabled target should fail, even when it is also a mapping key: %v", errs)
+	}
+
+	provider.SupportedModels = nil
+	if errs := provider.ValidateConfiguration(); len(errs) != 0 {
+		t.Fatalf("an empty whitelist should not restrict mapping targets: %v", errs)
+	}
+}

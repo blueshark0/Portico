@@ -631,3 +631,26 @@ func TestServiceSaveProfileAllowsRenaming(t *testing.T) {
 		t.Fatalf("expected duplicate name to be rejected, got %v", err)
 	}
 }
+
+func TestCloneRouteProfileCopiesModelMaps(t *testing.T) {
+	profile := domain.RouteProfile{Providers: []domain.Provider{
+		{SupportedModels: map[string]bool{"allowed": true, "disabled": false}, ModelMapping: map[string]string{"alias": "allowed"}},
+		{},
+	}}
+	cloned := cloneRouteProfile(profile)
+	provider := cloned.Providers[0]
+	if enabled, ok := provider.SupportedModels["disabled"]; !ok || enabled {
+		t.Fatalf("disabled model missing or enabled: %+v", provider.SupportedModels)
+	}
+	if !provider.SupportedModels["allowed"] || provider.ModelMapping["alias"] != "allowed" {
+		t.Fatalf("cloned model settings changed: %+v", provider)
+	}
+	delete(provider.SupportedModels, "allowed")
+	provider.ModelMapping["alias"] = "changed"
+	if !profile.Providers[0].SupportedModels["allowed"] || profile.Providers[0].ModelMapping["alias"] != "allowed" {
+		t.Fatal("cloned model settings alias the source")
+	}
+	if cloned.Providers[1].SupportedModels == nil || cloned.Providers[1].ModelMapping == nil {
+		t.Fatal("missing model settings must become writable maps")
+	}
+}

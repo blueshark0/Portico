@@ -111,26 +111,22 @@ func (sc *Cache) GetSessionProviderSnapshot(platform, sessionID string) (kernel.
 }
 
 func (sc *Cache) cachedProviderLocked(platform, sessionID string) (kernel.ProviderID, uint64, bool) {
-	if sc.cache != nil {
-		if entry, ok := sc.cache.Get(sc.cacheKey(platform, sessionID)); ok {
-			if !sc.isExpired(platform, entry.lastSuccessAt) {
-				return entry.providerID, entry.generation, true
-			}
-			entry.providerID = ""
-			entry.lastSuccessAt = time.Time{}
-			entry.lastPersistedAt = time.Time{}
-			entry.pendingPersistAt = time.Time{}
-			entry.visibility = sessionVisibilityUnknown
-			return "", entry.generation, false
-		}
+	if sc.cache == nil {
+		return "", 0, false
 	}
-	return "", 0, false
+	entry, ok := sc.cache.Get(sc.cacheKey(platform, sessionID))
+	if !ok {
+		return "", 0, false
+	}
+	if !isExpired(platform, entry.lastSuccessAt) {
+		return entry.providerID, entry.generation, true
+	}
+	clearBindingLocked(entry)
+	return "", entry.generation, false
 }
 
 func (sc *Cache) BindSessionToProvider(platform, sessionID string, providerID kernel.ProviderID) error {
-	sc.mu.Lock()
-	generation := sc.sessionGenerationLocked(platform, sessionID)
-	sc.mu.Unlock()
+	generation := sc.SessionGeneration(platform, sessionID)
 	return sc.BindSessionToProviderGeneration(platform, sessionID, providerID, generation)
 }
 
@@ -171,9 +167,7 @@ func (sc *Cache) BindSessionToProviderGeneration(platform, sessionID string, pro
 }
 
 func (sc *Cache) UpdateSessionSuccess(platform, sessionID string) error {
-	sc.mu.Lock()
-	generation := sc.sessionGenerationLocked(platform, sessionID)
-	sc.mu.Unlock()
+	generation := sc.SessionGeneration(platform, sessionID)
 	return sc.UpdateSessionSuccessGeneration(platform, sessionID, generation)
 }
 
@@ -213,9 +207,7 @@ func (sc *Cache) UpdateSessionSuccessGeneration(platform, sessionID string, gene
 }
 
 func (sc *Cache) RecordSessionSuccess(platform, sessionID string, providerID kernel.ProviderID) bool {
-	sc.mu.Lock()
-	generation := sc.sessionGenerationLocked(platform, sessionID)
-	sc.mu.Unlock()
+	generation := sc.SessionGeneration(platform, sessionID)
 	_, persist := sc.RecordSessionSuccessGeneration(platform, sessionID, providerID, generation)
 	return persist
 }
@@ -305,7 +297,7 @@ func (sc *Cache) visibilityLocked(platform, sessionID string, generation uint64)
 		return sessionVisibilityUnknown, true
 	}
 	entry, ok := sc.cache.Get(sc.cacheKey(platform, sessionID))
-	if !ok || entry == nil || entry.providerID == "" || sc.isExpired(platform, entry.lastSuccessAt) {
+	if !ok || entry == nil || entry.providerID == "" || isExpired(platform, entry.lastSuccessAt) {
 		return sessionVisibilityUnknown, true
 	}
 	return entry.visibility, true
@@ -356,16 +348,15 @@ func (sc *Cache) InvalidateSession(platform, sessionID string) {
 
 func invalidateEntryLocked(entry *sessionCacheEntry) {
 	entry.generation++
+	clearBindingLocked(entry)
+}
+
+func clearBindingLocked(entry *sessionCacheEntry) {
 	entry.providerID = ""
 	entry.lastSuccessAt = time.Time{}
 	entry.lastPersistedAt = time.Time{}
 	entry.pendingPersistAt = time.Time{}
 	entry.visibility = sessionVisibilityUnknown
-}
-
-func (sc *Cache) isExpired(platform string, lastSuccessAt time.Time) bool {
-	timeout := kernel.Platform(platform).SessionTimeout()
-	return time.Since(lastSuccessAt) > timeout
 }
 
 func (sc *Cache) ClearPendingSessionSuccess(platform, sessionID string) {
