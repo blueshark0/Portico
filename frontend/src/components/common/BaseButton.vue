@@ -5,7 +5,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, useAttrs } from 'vue'
+import { computed } from 'vue'
 
 const props = withDefaults(
   defineProps<{
@@ -17,8 +17,6 @@ const props = withDefaults(
     type: 'button',
   },
 )
-
-useAttrs()
 
 const variantClass = computed(() => {
   switch (props.variant) {
