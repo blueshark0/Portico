@@ -10,9 +10,8 @@ import (
 )
 
 type relayRouteOptions struct {
-	endpointMutator    func(endpoint, requestedModel, effectiveModel string) (string, error)
-	queryMutator       func(query map[string]string, provider routingdomain.Provider) map[string]string
-	headerMutator      func(headers map[string]string, provider routingdomain.Provider) map[string]string
+	endpointMutator    func(endpoint, effectiveModel string) string
+	queryMutator       func(query map[string]string)
 	bodyModelFormatter func(model string) string
 	forceBodyRewrite   bool
 }

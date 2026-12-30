@@ -29,7 +29,7 @@ func (s *Server) routeToManualProvider(ctx *RelayContext) (bool, error) {
 	sessionID := ctx.RequestMeta.SessionID
 	relayDebugf("session=%s platform=%s", sessionID, kind)
 
-	if provider, sessionAlreadyBound, sessionGeneration, ok := s.resolveBoundProvider(ctx, kind, sessionID); ok {
+	if provider, sessionGeneration, sessionAlreadyBound := s.resolveBoundProvider(ctx, kind, sessionID); sessionAlreadyBound {
 		s.recordSessionActivity(kind, sessionID, provider.ID, sessionGeneration)
 		fwdCtx, err := s.prepareForwardContext(ctx, provider)
 		if err != nil {
@@ -54,30 +54,30 @@ func (s *Server) resolveBoundProvider(
 	ctx *RelayContext,
 	kind string,
 	sessionID string,
-) (*routingdomain.Provider, bool, uint64, bool) {
+) (*routingdomain.Provider, uint64, bool) {
 	if sessionID == "" || s.sessionCache == nil {
-		return nil, false, 0, false
+		return nil, 0, false
 	}
 
 	boundProviderID, generation, err := s.sessionCache.GetSessionProviderSnapshot(kind, sessionID)
 	if err != nil {
 		relayWarnf("查询会话绑定失败: %v", err)
-		return nil, false, generation, false
+		return nil, generation, false
 	}
 	if boundProviderID.IsZero() {
-		return nil, false, generation, false
+		return nil, generation, false
 	}
 
 	relayDebugf("session already bound: %s", boundProviderID)
 	provider, err := ctx.Profile.ResolveBoundProvider(boundProviderID, ctx.RequestMeta.RequestedModel)
 	if err == nil {
-		return provider, true, generation, true
+		return provider, generation, true
 	}
 
 	// 即使只是当前模型不受支持，也要解除原绑定。
 	relayWarnf("检测到失效会话绑定，session=%s provider=%s error=%v", sessionID, boundProviderID, err)
 	s.clearInvalidSessionBinding(kind, sessionID)
-	return nil, false, generation, false
+	return nil, generation, false
 }
 
 func (s *Server) sessionGeneration(kind, sessionID string) uint64 {
@@ -135,23 +135,17 @@ func (s *Server) prepareForwardContext(ctx *RelayContext, provider *routingdomai
 	}
 	targetEndpoint := ctx.RequestMeta.Endpoint
 	if opts.endpointMutator != nil {
-		newEndpoint, err := opts.endpointMutator(targetEndpoint, requestedModel, rewrite.EffectiveModel)
-		if err != nil {
-			return nil, err
-		}
-		targetEndpoint = newEndpoint
+		targetEndpoint = opts.endpointMutator(targetEndpoint, rewrite.EffectiveModel)
 	}
 	targetQuery := ctx.Query
 	if opts.queryMutator != nil {
-		targetQuery = opts.queryMutator(cloneMap(ctx.Query), *provider)
+		targetQuery = cloneMap(ctx.Query)
+		opts.queryMutator(targetQuery)
 	}
 	if targetQuery == nil {
 		targetQuery = make(map[string]string)
 	}
 	targetHeaders := ctx.Headers
-	if opts.headerMutator != nil {
-		targetHeaders = opts.headerMutator(cloneMap(ctx.Headers), *provider)
-	}
 	if targetHeaders == nil {
 		targetHeaders = make(map[string]string)
 	}

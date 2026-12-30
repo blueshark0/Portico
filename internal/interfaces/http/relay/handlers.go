@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
-	routingdomain "portico/internal/routing/domain"
 	"portico/internal/shared/kernel"
 )
 
@@ -85,7 +84,6 @@ func NewGeminiHandler() *GeminiHandler {
 
 func (h *GeminiHandler) ExtractRequestMeta(path string, bodyBytes []byte, query, headers map[string]string) RequestMeta {
 	endpoint := strings.TrimPrefix(path, "/gemini")
-	var bodyModel string
 	requestedModel, bodyModel := extractGeminiModel(endpoint, bodyBytes)
 	sessionID := headerValue(headers, "x-gemini-api-privileged-user-id")
 	if sessionID == "" {
@@ -103,19 +101,10 @@ func (h *GeminiHandler) ExtractRequestMeta(path string, bodyBytes []byte, query,
 
 func (h *GeminiHandler) createRouteOptions(forceBodyRewrite bool) *relayRouteOptions {
 	return &relayRouteOptions{
-		endpointMutator: func(endpoint, _, effectiveModel string) (string, error) {
-			if effectiveModel == "" {
-				return endpoint, nil
-			}
-			return replaceGeminiModelInPath(endpoint, effectiveModel), nil
-		},
-		queryMutator: func(q map[string]string, provider routingdomain.Provider) map[string]string {
-			if q == nil {
-				return nil
-			}
+		endpointMutator: replaceGeminiModelInPath,
+		queryMutator: func(q map[string]string) {
 			// Gemini 改用请求头认证，避免密钥随 URL 写入上游访问日志。
 			delete(q, "key")
-			return q
 		},
 		bodyModelFormatter: formatGeminiModelForBody,
 		forceBodyRewrite:   forceBodyRewrite,

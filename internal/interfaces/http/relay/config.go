@@ -84,15 +84,6 @@ func (s *Server) SetProxyConfig(enabled bool, url string) {
 	s.ResetUpstreamConnections()
 }
 
-func (s *Server) getProxyURL() string {
-	s.proxyMu.RLock()
-	defer s.proxyMu.RUnlock()
-	if s.proxyEnabled && s.proxyURL != "" {
-		return s.proxyURL
-	}
-	return ""
-}
-
 func (s *Server) getProxyURLForProvider(provider *routingdomain.Provider) string {
 	s.proxyMu.RLock()
 	enabled := s.proxyEnabled
