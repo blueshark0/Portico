@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '../src/utils/i18n'
 import { showToast } from '../src/utils/toast'
 
-// 测试未加载样式表，提示的实际可见性需在浏览器中核对。
+// 模拟 DOM 不播放 CSS 过渡，提示的实际可见性需在浏览器中核对。
 const toasts = () => Array.from(document.querySelectorAll<HTMLElement>('.cs-toast'))
 const container = () => document.querySelector('.cs-toast-container')
 
@@ -97,4 +99,31 @@ describe('showToast', () => {
     showToast('')
     expect(container()).toBeNull()
   })
+})
+
+it('keeps the toast mounted through its longest CSS transition when no event fires', () => {
+  const style = document.createElement('style')
+  style.textContent = readFileSync(resolve(import.meta.dirname, '../src/styles/cs.css'), 'utf8')
+  document.head.appendChild(style)
+  try {
+    showToast('配置已保存')
+    const [toast] = toasts()
+    vi.advanceTimersToNextFrame()
+    vi.advanceTimersToNextTimer()
+    expect(toast.classList.contains('cs-toast-hide')).toBe(true)
+
+    const transitions = getComputedStyle(toast).transition.split(',')
+    const endTimes = transitions.map((transition) =>
+      Array.from(transition.matchAll(/([\d.]+)(ms|s)\b/g), ([, value, unit]) => Number(value) * (unit === 's' ? 1000 : 1))
+        .reduce((duration, delay) => duration + delay, 0),
+    )
+    const longest = Math.max(...endTimes)
+    expect(longest).toBeGreaterThan(0)
+    vi.advanceTimersByTime(Math.ceil(longest))
+    expect(toast.isConnected).toBe(true)
+    vi.advanceTimersToNextTimer()
+    expect(toast.isConnected).toBe(false)
+  } finally {
+    style.remove()
+  }
 })
