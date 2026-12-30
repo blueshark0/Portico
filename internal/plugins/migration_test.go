@@ -191,8 +191,7 @@ func TestMigrationBindingReceipt(t *testing.T) {
 					st.Written[key(r.ID, c)] = rec
 					return nil
 				}))
-				st.Schema = 1
-				check(t, s.persist(st))
+				put(t, s.path(), legacyCatalogJSON(t, s, st, 1))
 				before := readFile(t, s.path())
 				original, err := entry.Digest()
 				check(t, err)

@@ -110,7 +110,7 @@ func TestUpdateSkipsLibraryEditsOnBothClients(t *testing.T) {
 	rid := cat.Plugins[0].Resources[0].ID
 	st, err := s.load()
 	check(t, err)
-	st.Data[rid].Bundle["SKILL.md"] = d.File{Data: []byte(skill("notes").Source + " library edit")}
+	editStoredSkill(t, s, st, rid, skill("notes").Source+" library edit")
 	st.Failures[key(rid, "codex")] = "ioError"
 	check(t, s.persist(st))
 	put(t, filepath.Join(src, "SKILL.md"), skill("notes").Source+" remote")

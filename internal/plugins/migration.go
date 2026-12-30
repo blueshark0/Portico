@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	m "portico/internal/mcpgateway/domain"
 	d "portico/internal/skills/domain"
+	skills "portico/internal/skills/infrastructure"
 )
 
 // SQLite 仍是旧服务的唯一配置源。插件库仅引用正 ID 并保存核对用的摘要。
@@ -190,14 +191,13 @@ func (s *Service) editLegacy(st *library, p *Plugin, prev *Resource, r Resource,
 }
 
 // 只转换两个已知的选择字段，保留原始载荷、授权标识与历史写入回执。
-// 第一次实际修改才落盘，读取损坏或未来版本时不尝试重建。
 func decodeCatalog(data []byte, st *library) error {
 	invalid := errors.New("invalid_catalog")
 	var envelope struct {
 		Schema  int
 		Plugins []json.RawMessage
 	}
-	if json.Unmarshal(data, &envelope) != nil || (envelope.Schema != 1 && envelope.Schema != 2) {
+	if json.Unmarshal(data, &envelope) != nil || envelope.Schema < 1 || envelope.Schema > catalogSchema {
 		return invalid
 	}
 	if envelope.Schema == 1 {
@@ -239,10 +239,9 @@ func decodeCatalog(data []byte, st *library) error {
 		delete(root, "plugins")
 		data, _ = json.Marshal(root)
 	}
-	if json.Unmarshal(data, st) != nil || st.Next > 0 {
+	if json.Unmarshal(data, st) != nil || st.Next > 0 || st.Plugins == nil {
 		return invalid
 	}
-	st.Schema = 2
 	ids := map[string]bool{}
 	servers := map[int64]bool{}
 	for _, p := range st.Plugins {
@@ -258,6 +257,9 @@ func decodeCatalog(data []byte, st *library) error {
 			ids[r.ID] = true
 			switch r.Kind {
 			case "mcp":
+				if v.Bundle != nil || v.BundleDigest != "" {
+					return invalid
+				}
 				id := r.LegacyID
 				if id == 0 {
 					if v.Server == nil || v.Server.ID >= 0 || v.Server.ID < st.Next || v.Server.Name != r.Name || v.Server.Validate() != nil {
@@ -281,10 +283,20 @@ func decodeCatalog(data []byte, st *library) error {
 				if !d.ValidName(r.Name) || v.Server != nil || r.LegacyID != 0 {
 					return invalid
 				}
+				if st.Schema == catalogSchema {
+					if v.Bundle != nil || !skills.ValidBundleDigest(v.BundleDigest) {
+						return invalid
+					}
+				} else if v.BundleDigest != "" {
+					return invalid
+				}
 			default:
 				return invalid
 			}
 		}
+	}
+	if len(st.Data) != len(ids)-len(st.Plugins) {
+		return invalid
 	}
 	return nil
 }

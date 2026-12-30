@@ -323,7 +323,7 @@ func TestStaleTargetsAndPartialFiles(t *testing.T) {
 		case "library":
 			st, e := s.load()
 			check(t, e)
-			st.Data[st.find(id).Resources[0].ID].Bundle["SKILL.md"] = d.File{Data: []byte(skill("docs").Source + " local")}
+			editStoredSkill(t, s, st, st.find(id).Resources[0].ID, skill("docs").Source+" local")
 			check(t, s.persist(st))
 		case "source":
 			put(t, filepath.Join(src, "SKILL.md"), skill("docs").Source+" remote")
@@ -343,9 +343,9 @@ func TestStaleTargetsAndPartialFiles(t *testing.T) {
 	if readFile(t, filepath.Join(target, "a")) != "mine" || readFile(t, filepath.Join(target, "b")) != "b2" {
 		t.Fatal("mixed update")
 	}
-	st, e := s.load()
+	body, e := s.Inspect(id, cat.Plugins[0].Resources[0].ID)
 	check(t, e)
-	if !strings.HasSuffix(string(st.Data[cat.Plugins[0].Resources[0].ID].Bundle["SKILL.md"].Data), " local") {
+	if !strings.HasSuffix(body, " local") {
 		t.Fatal("lost local source")
 	}
 	_, e = s.Switch(id, "", false)

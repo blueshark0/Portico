@@ -134,6 +134,15 @@ func (s *Service) Start() error {
 	if err != nil {
 		return err
 	}
+	if st.Schema == 2 {
+		if err = s.persist(st); err != nil {
+			return err
+		}
+	} else if st.Schema == catalogSchema {
+		if _, err = os.Stat(s.path()); err == nil {
+			s.pruneBundles(st)
+		}
+	}
 	// 仅撤回与回执相符的旧连接。共享范围待确认时保留各端原有的连接。
 	for _, p := range st.Plugins {
 		for _, r := range p.Resources {
@@ -253,7 +262,6 @@ func (s *Service) deliver(st *library, r Resource, c string, want bool) error {
 		if want {
 			next.Digest = digest
 			next.Server = st.Data[r.ID].effectiveServer()
-			next.Files = fingerprints(st.Data[r.ID].Bundle)
 			st.Written[k] = next
 		} else {
 			delete(st.Written, k)
@@ -289,8 +297,13 @@ func (s *Service) deliver(st *library, r Resource, c string, want bool) error {
 	desired := map[string]string{}
 	if want {
 		v := st.Data[r.ID]
+		b, err := s.bundle(v)
+		if err != nil {
+			return err
+		}
 		desired[dest] = v.digest()
-		state.Bundles[desired[dest]] = v.Bundle
+		state.Bundles[desired[dest]] = b
+		next.Files = fingerprints(b)
 	}
 	return store.CommitFiles(&state, d.Instructions{}, desired, func() error {
 		actual, e := store.SkillDigest(dest)
@@ -314,6 +327,8 @@ func (s *Service) attempt(st *library, r Resource, c string, want bool) error {
 			reason = "conflict"
 		} else if errors.Is(err, os.ErrPermission) {
 			reason = "permission"
+		} else if errors.Is(err, skills.ErrInvalidSnapshot) {
+			reason = "invalid_skill_snapshot"
 		}
 		st.Failures[k] = reason
 	}
@@ -324,6 +339,8 @@ func deliveryNotice(client, name string, err error) string {
 	reason := "failed"
 	if errors.Is(err, proxy.ErrEntryConflict) {
 		reason = "conflict"
+	} else if errors.Is(err, skills.ErrInvalidSnapshot) {
+		reason = "invalid_skill_snapshot"
 	}
 	return fmt.Sprintf("%s/%s · %s", client, name, reason)
 }

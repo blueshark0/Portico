@@ -2,7 +2,6 @@ package plugins
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -108,9 +107,8 @@ func TestConfirmOldScope(t *testing.T) {
 			st.Written[key(mc.ID, "claude")] = receipt{ID: mc.ID, Key: "claude/docs", Digest: digest, Binding: "legacy", Server: st.Data[mc.ID].Server}
 			return nil
 		}))
-		st.Schema = 1
-		raw, _ := json.Marshal(st)
-		old := strings.ReplaceAll(strings.ReplaceAll(string(raw), `"enabled":true,"resources"`, `"enabled":{"claude":true,"codex":false},"resources"`), `"selected":true`, `"selected":{"claude":true,"codex":false}`)
+		raw := legacyCatalogJSON(t, s, st, 1)
+		old := strings.ReplaceAll(strings.ReplaceAll(raw, `"enabled":true,"resources"`, `"enabled":{"claude":true,"codex":false},"resources"`), `"selected":true`, `"selected":{"claude":true,"codex":false}`)
 		put(t, s.path(), old)
 		for range 2 {
 			s = New(s.home, endpoint, nil)
@@ -127,6 +125,11 @@ func TestConfirmOldScope(t *testing.T) {
 		}
 		cat, e = s.ConfirmScope(id, "", share)
 		check(t, e)
+		backups, e := filepath.Glob(filepath.Join(s.home, ".portico", "backups", "plugins-v1-*.json"))
+		check(t, e)
+		if len(backups) != 1 || readFile(t, backups[0]) != old || !strings.Contains(readFile(t, s.path()), `"Schema":3`) {
+			t.Fatal("missing original scope backup or migrated index")
+		}
 		if cat.Plugins[0].Resources[0].Written.Codex || cat.Plugins[0].Resources[0].Pending == nil || cat.Plugins[0].Resources[1].Pending == nil {
 			t.Fatal("implicit expansion")
 		}

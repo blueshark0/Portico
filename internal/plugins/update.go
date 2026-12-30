@@ -70,8 +70,7 @@ func (s *Service) snapshot(p Plugin) string {
 }
 
 // 预览与确认共用合并规则，差异列表只展示路径和变更标记。
-func (s *Service) compareSkill(st *library, p *Plugin, r *Resource, in payload) (payload, d.Bundle) {
-	old := st.Data[r.ID]
+func (s *Service) compareSkill(st *library, p *Plugin, r *Resource, old, in payload) (payload, d.Bundle) {
 	base := old.Files
 	if base == nil {
 		if old.digest() != old.Baseline {

@@ -128,6 +128,7 @@ func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 	if err = s.persist(st); err != nil {
 		return Catalog{}, err
 	}
+	s.pruneBundles(st)
 	if s.OAuth != nil {
 		for _, sid := range retired {
 			if err = s.OAuth.Clear(context.Background(), sid); err != nil {

@@ -340,7 +340,12 @@ func (s *Service) review(st *library, in Import, pub publication, selected map[s
 				r.Status = map[string]string{}
 				r.Change = "keep"
 			case kind == "skill":
-				s.compareSkill(st, st.find(out.Plugin.ID), &r, data)
+				b, err := s.bundle(saved)
+				if err != nil {
+					return Preview{}, err
+				}
+				saved.Bundle = b
+				s.compareSkill(st, st.find(out.Plugin.ID), &r, saved, data)
 			case saved.digest() != saved.Baseline:
 				r.Change = "skip"
 			case saved.Baseline == data.Baseline && saved.ManifestClient == data.ManifestClient:
@@ -517,8 +522,12 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 				}
 			} else {
 				old := st.Data[r.ID]
+				old.Bundle, err = s.bundle(old)
+				if err != nil {
+					return Catalog{}, err
+				}
 				var changes d.Bundle
-				data, changes = s.compareSkill(st, p, &r, data)
+				data, changes = s.compareSkill(st, p, &r, old, data)
 				localEdits := !maps.Equal(data.Files, fingerprints(data.Bundle))
 				for _, c := range clients {
 					k := key(r.ID, c)

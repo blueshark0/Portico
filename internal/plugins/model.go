@@ -2,7 +2,6 @@
 package plugins
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,7 +12,6 @@ import (
 	"github.com/google/uuid"
 	gateway "portico/internal/mcpgateway/application"
 	m "portico/internal/mcpgateway/domain"
-	"portico/internal/shared/storage"
 	d "portico/internal/skills/domain"
 	skills "portico/internal/skills/infrastructure"
 )
@@ -89,7 +87,8 @@ type payload struct {
 	LegacySyncing bool `json:",omitempty"`
 	Files         map[string]string
 	Server        *m.McpServer
-	Bundle        d.Bundle
+	Bundle        d.Bundle `json:",omitempty"`
+	BundleDigest  string   `json:",omitempty"`
 	Baseline      string
 
 	Override       *ServerOverride `json:",omitempty"`
@@ -100,6 +99,9 @@ type payload struct {
 func (v payload) digest() string {
 	if v.Server != nil {
 		return v.Server.Fingerprint()
+	}
+	if v.BundleDigest != "" {
+		return v.BundleDigest
 	}
 	return v.Bundle.Digest()
 }
@@ -112,6 +114,7 @@ type receipt struct {
 type library struct {
 	Unmanaged    map[int64]bool `json:",omitempty"`
 	legacy       map[int64]m.McpServer
+	original     []byte
 	Sections     map[string]string
 	Failures     map[string]string
 	Schema       int
@@ -135,16 +138,6 @@ func New(home, endpoint string, agg *gateway.Aggregator) *Service {
 	return &Service{home: home, endpoint: endpoint, agg: agg}
 }
 func (s *Service) path() string { return filepath.Join(s.home, ".portico", "plugins.json") }
-func (s *Service) persist(st *library) error {
-	data, err := json.Marshal(st)
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(filepath.Dir(s.path()), 0700); err != nil {
-		return err
-	}
-	return storage.AtomicWriteFile(s.path(), data, 0600)
-}
 
 func (st *library) find(id string) *Plugin {
 	for i := range st.Plugins {
@@ -218,6 +211,9 @@ func (s *Service) readCatalog() (*library, error) {
 		if decodeCatalog(data, &st) != nil || st.Data == nil || st.Written == nil || !s.validReceipts(&st) {
 			return nil, errors.New("invalid_catalog")
 		}
+		if st.Schema < catalogSchema {
+			st.original = data
+		}
 		st.defaults()
 		return &st, nil
 	}
@@ -229,7 +225,7 @@ func (s *Service) readCatalog() (*library, error) {
 	if err != nil {
 		return nil, err
 	}
-	st = library{Schema: 2, Plugins: []Plugin{}, Instructions: old.Instructions, Data: map[string]payload{}, Written: map[string]receipt{}}
+	st = library{Schema: catalogSchema, Plugins: []Plugin{}, Instructions: old.Instructions, Data: map[string]payload{}, Written: map[string]receipt{}}
 	st.defaults()
 	claimed := map[string]string{}
 	for _, src := range old.Sources {

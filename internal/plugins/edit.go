@@ -164,10 +164,17 @@ func (s *Service) Draft(id, rid string) (Draft, error) {
 		data.Server = &srv
 	}
 	v := Draft{ResourceID: rid, Title: r.Title, Selected: r.Selected, Server: data.Server, Assets: map[string]string{}}
-	if data.Server != nil && s.OAuth != nil {
-		v.Authorized = s.OAuth.HasCredential(data.Server.ID)
+	if data.Server != nil {
+		if s.OAuth != nil {
+			v.Authorized = s.OAuth.HasCredential(data.Server.ID)
+		}
+		return v, nil
 	}
-	for path, f := range data.Bundle {
+	b, err := s.bundle(data)
+	if err != nil {
+		return Draft{}, err
+	}
+	for path, f := range b {
 		if path == "SKILL.md" {
 			if !utf8.Valid(f.Data) {
 				return Draft{}, errors.New("invalid_skill")
@@ -332,7 +339,11 @@ func (s *Service) Inspect(id, rid string) (string, error) {
 	if v.Server != nil {
 		return endpointHint(v), nil
 	}
-	return string(v.Bundle["SKILL.md"].Data), nil
+	b, err := s.bundle(v)
+	if err != nil {
+		return "", err
+	}
+	return string(b["SKILL.md"].Data), nil
 }
 
 func (s *Service) CheckDraft(id string, v Draft) (map[string]string, error) {

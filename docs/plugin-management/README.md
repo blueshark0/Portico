@@ -1,5 +1,17 @@
 # Portico 插件管理改版与验收记录
 
+## 本地存储与恢复（Schema 3）
+
+插件索引保存在 `~/.portico/plugins.json`。每个技能的正文和附件按原目录结构存入 `~/.portico/plugins/bundles/<BundleDigest>/`，保留文件的可执行权限。内容相同的技能共用一个目录。索引保留插件来源、资源选择、MCP 配置、用户覆盖项、更新基线和客户端写入回执。`BundleDigest` 标识当前副本，合并时保留的本地修改可能使它与上游基线 `Baseline` 不同。
+
+应用启动时自动迁移 Schema 2。Schema 1 沿用只读兼容流程，首次实际写入时迁移，保留原有分端选择。迁移先把旧索引原样备份到 `~/.portico/backups/plugins-v<版本>-<原文件摘要>.json`，再写入并校验技能目录，最后原子替换索引。中途失败时原索引仍可用，重试会复用已校验的目录和相同的备份。旧版 `~/.portico/skills/library.json` 仍保留原件。
+
+列表和 MCP 操作无需读取库内技能正文。查看、编辑、更新或分发技能时，应用按需加载对应目录并核对摘要。请通过插件管理编辑技能，直接修改摘要目录会导致校验失败。停用会保留库内副本。更新、卸载和启动时，应用只清理索引不再引用且内容与目录摘要一致的技能目录。
+
+日常备份请同时保存 `plugins.json` 和 `plugins/bundles/`。索引及其备份可能包含请求头和环境变量，请妥善保管。回退到旧版应用前先退出 Portico，恢复升级前的原版索引。如果升级后变更了配置或分发状态，还需按[恢复说明](verification/2026-12-29/README.md)恢复同一时间点的数据库和客户端文件。
+
+## 历史验收
+
 本轮交付见 [2026-12-29 统一网关、共享开关与 V01–V21 验收记录](verification/2026-12-29/README.md)。保留 [12 月 28 日版](verification/README.md) 和下文 12 月 24 日的历史基线。旧版分端示例和绑定配置仅供追溯。
 
 2026-12-24 · [Notion 清单](https://app.notion.com/p/440b924aaaab811e81b6c14272a212f9) · [Figma 关键状态](https://www.figma.com/design/tTvxpX6kIPGe0FoJBUhp1m/Portico?node-id=569-11811)
