@@ -189,8 +189,8 @@ func (m *CodexManager) DisableProxy() error {
 		return err
 	}
 
-	// 先恢复 auth，再恢复决定 ProxyStatus 的 config。任一失败都保留 active
-	// 快照供重试；config 失败时把 auth 补偿回本次关闭前的内容。
+	// 配置文件决定代理状态，须在认证文件之后恢复。任一失败都保留快照供重试。
+	// 恢复配置失败时，尝试把已改动的认证文件回滚到本次关闭前的内容。
 	if err := authUpdate.apply(); err != nil {
 		return err
 	}

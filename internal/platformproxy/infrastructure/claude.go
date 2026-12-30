@@ -36,10 +36,7 @@ func NewClaudeManager(relayAddr string) *ClaudeManager {
 func (m *ClaudeManager) ProxyStatus() (platformproxydomain.Status, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.proxyStatus()
-}
 
-func (m *ClaudeManager) proxyStatus() (platformproxydomain.Status, error) {
 	status := platformproxydomain.Status{Enabled: false, BaseURL: m.baseURL()}
 	state, exists, err := m.stateStore.load()
 	if err != nil {
@@ -124,7 +121,7 @@ func (m *ClaudeManager) DisableProxy() error {
 		return nil
 	}
 	if !exists {
-		// 旧版本没有字段快照：当前 CLI 文件就是用户要求的原状，不做任何读写。
+		// 旧版没有字段快照，只记录关闭状态，保留现有 CLI 配置。
 		return m.stateStore.save(proxyState{Active: false})
 	}
 	snapshot, err := m.claudeSnapshot(state)

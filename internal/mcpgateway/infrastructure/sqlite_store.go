@@ -12,7 +12,6 @@ import (
 	"portico/internal/shared/storage"
 )
 
-// SQLiteStore mcp_servers 表的 SQLite 实现，落在 app.db（storage.CoreDBName）。
 type SQLiteStore struct {
 	dbName string
 }
@@ -59,7 +58,7 @@ func (s *SQLiteStore) EnsureSchema() error {
 	}); err != nil {
 		return err
 	}
-	// 令牌与 headers_json 中的静态凭证同级：明文落在 app.db，不参与 configsync。
+	// OAuth 令牌和静态凭证一样，以明文保存在本地数据库中，不参与配置同步。
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS mcp_oauth_credentials (
 		server_id INTEGER PRIMARY KEY,
 		client_id TEXT NOT NULL DEFAULT '',
@@ -82,7 +81,7 @@ func (s *SQLiteStore) db() (*sql.DB, error) {
 	return storage.DB(s.dbName)
 }
 
-// List 按 position 升序返回全部 MCP 服务配置。
+// List 按位置升序返回服务，位置相同时按 ID 升序排列。
 func (s *SQLiteStore) List(ctx context.Context) ([]domain.McpServer, error) {
 	db, err := s.db()
 	if err != nil {
@@ -190,7 +189,7 @@ func (s *SQLiteStore) Delete(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	// 服务与其 OAuth 凭证同生共灭：留下孤儿令牌既无用又是多余的敏感数据。
+	// 服务与 OAuth 凭证在同一事务中删除，避免残留令牌。
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -205,7 +204,7 @@ func (s *SQLiteStore) Delete(ctx context.Context, id int64) error {
 	return tx.Commit()
 }
 
-// GetOAuthCredential 读取某个服务的 OAuth 凭证；不存在时返回 (nil, nil)。
+// GetOAuthCredential 找不到凭证时返回 (nil, nil)。
 func (s *SQLiteStore) GetOAuthCredential(ctx context.Context, serverID int64) (*domain.OAuthCredential, error) {
 	db, err := s.db()
 	if err != nil {
@@ -234,7 +233,6 @@ func (s *SQLiteStore) GetOAuthCredential(ctx context.Context, serverID int64) (*
 	return &cred, nil
 }
 
-// SaveOAuthCredential 写入（覆盖）某个服务的 OAuth 凭证。
 func (s *SQLiteStore) SaveOAuthCredential(ctx context.Context, cred domain.OAuthCredential) error {
 	db, err := s.db()
 	if err != nil {
@@ -264,7 +262,7 @@ func (s *SQLiteStore) SaveOAuthCredential(ctx context.Context, cred domain.OAuth
 	return err
 }
 
-// DeleteOAuthCredential 删除某个服务的 OAuth 凭证（幂等）。
+// DeleteOAuthCredential 可重复调用。
 func (s *SQLiteStore) DeleteOAuthCredential(ctx context.Context, serverID int64) error {
 	db, err := s.db()
 	if err != nil {

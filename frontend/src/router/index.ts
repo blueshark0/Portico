@@ -54,6 +54,6 @@ const routes: RouteRecordRaw[] = [
 ]
 
 export default createRouter({
-  history: createWebHashHistory(), // Use createWebHashHistory for hash-based routing
+  history: createWebHashHistory(),
   routes
 })

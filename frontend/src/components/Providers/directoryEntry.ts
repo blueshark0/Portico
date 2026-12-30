@@ -18,12 +18,14 @@ export const hostOf = (apiUrl: string) => {
   }
 }
 
-export const modelOf = (entry: DirectoryEntry) => {
-  const models = Object.keys(entry.provider.supportedModels ?? {}).filter(
-    (key) => entry.provider.supportedModels?.[key] !== false,
+export const firstSupportedModel = (provider: ProviderRecord) => {
+  const models = Object.keys(provider.supportedModels ?? {}).filter(
+    (key) => provider.supportedModels?.[key] !== false,
   )
   return models[0] ?? ''
 }
+
+export const modelOf = (entry: DirectoryEntry) => firstSupportedModel(entry.provider)
 
 export const entrySubtitle = (entry: DirectoryEntry) =>
   [entry.platformLabel, modelOf(entry) || hostOf(entry.provider.apiUrl)].filter(Boolean).join(' · ')

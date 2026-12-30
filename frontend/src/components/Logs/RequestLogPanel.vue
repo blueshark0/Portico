@@ -35,7 +35,7 @@ const {
   exportCsv,
 } = useLogsDashboard({ t })
 
-// 选项按供应商标识区分：不同平台的同名供应商、改名前后的同一供应商都不会混淆。
+// 供应商可能改名，也可能在不同平台重名。
 const providerSelectOptions = computed(() =>
   providerOptions.value.map((option) => {
     const name = option.removed ? t('logsPage.filters.providerRemoved', { name: option.name }) : option.name
@@ -58,7 +58,7 @@ const costTierOptions = computed<Array<{ value: LogCostTier; label: string }>>((
 const pageStart = computed(() => totalLogs.value === 0 ? 0 : (page.value - 1) * pageSize.value + 1)
 const pageEnd = computed(() => totalLogs.value === 0 ? 0 : Math.min(totalLogs.value, pageStart.value + pagedLogs.value.length - 1))
 
-// 计价标记点开「设置模型价格」。价格只影响之后的新请求，已加载的日志不需要刷新。
+// 新价格只影响后续请求，保存后无需重载历史日志。
 const customPrices = ref<CustomPrice[]>([])
 const customPriceModels = computed(() => new Set(customPrices.value.map((price) => price.model.trim().toLowerCase())))
 const loadCustomPrices = async () => {

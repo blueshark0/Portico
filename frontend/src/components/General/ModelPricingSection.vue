@@ -8,8 +8,6 @@ import { findCustomPrice, type CustomPrice, type PricingAttentionModel } from '.
 import { formatLocalDateTime } from '../../utils/dateTime'
 import { useModelPricing } from './useModelPricing'
 
-// 设置页「模型价格」：价格表来源与手动更新、自定义价格、近 30 天待补价的模型。
-// 价格变化只影响之后写入的请求。
 const { t } = useI18n()
 const route = useRoute()
 const {
@@ -40,10 +38,10 @@ const sourceLabel = (url: string) => {
 }
 
 const tableText = computed(() => {
-  const data = info.value
-  if (!data) return '—'
-  const builtin = data.builtin_entries.toLocaleString()
-  const table = data.downloaded
+  const pricingInfo = info.value
+  if (!pricingInfo) return '—'
+  const builtin = pricingInfo.builtin_entries.toLocaleString()
+  const table = pricingInfo.downloaded
   if (!table) return t('modelPricing.section.builtin', { count: builtin })
   if (table.stale) return t('modelPricing.section.staleInfo', { count: builtin })
   return t('modelPricing.section.downloaded', {
@@ -64,24 +62,21 @@ const refreshLabel = computed(() => {
   return stale.value ? t('modelPricing.section.refreshAgain') : t('modelPricing.section.refresh')
 })
 
-const money = (value: number) => `$${roundPrice(value)}`
+const cachePriceText = (value: number | null, factor: number) =>
+  value === null ? t('modelPricing.section.derived', { factor }) : `$${roundPrice(value)}`
 const isZeroPlan = (price: CustomPrice) =>
   price.input_per_mtok === 0 && price.output_per_mtok === 0 && price.cache_read_per_mtok === 0 && price.cache_write_per_mtok === 0
 const priceText = (price: CustomPrice) =>
   t('modelPricing.section.customPrices', {
     input: roundPrice(price.input_per_mtok),
     output: roundPrice(price.output_per_mtok),
-    cacheRead: price.cache_read_per_mtok === null
-      ? t('modelPricing.section.derived', { factor: CACHE_READ_FACTOR })
-      : money(price.cache_read_per_mtok),
-    cacheWrite: price.cache_write_per_mtok === null
-      ? t('modelPricing.section.derived', { factor: CACHE_WRITE_FACTOR })
-      : money(price.cache_write_per_mtok),
+    cacheRead: cachePriceText(price.cache_read_per_mtok, CACHE_READ_FACTOR),
+    cacheWrite: cachePriceText(price.cache_write_per_mtok, CACHE_WRITE_FACTOR),
   })
 const updatedAt = (price: CustomPrice) =>
   price.updated_at ? t('modelPricing.section.updatedAt', { time: formatLocalDateTime(price.updated_at) || price.updated_at }) : ''
 
-// 这些记录写入时未定价或估算；现在的新请求已有价格（设了自定义价或价格表已收录）时提示已生效。
+// 调价只影响新请求。调价前后都按估算计价时，仍显示原来的估算依据。
 const hasPriceNow = (item: PricingAttentionModel) => item.current_kind === 'custom' || (item.current_kind !== 'none' && item.current_kind !== item.kind)
 const attentionMeta = (item: PricingAttentionModel) =>
   t('modelPricing.section.requests', {
@@ -292,7 +287,7 @@ onMounted(async () => {
 
 .mp-row {
   display: grid;
-  /* 每行各自是一个 grid：操作列固定宽度，各行的列才能对齐。 */
+  /* 各行独立布局，固定操作列宽度可让其他列对齐。 */
   grid-template-columns: minmax(140px, 1.1fr) minmax(0, 1.8fr) minmax(120px, 1fr) 96px;
   align-items: center;
   gap: 12px;

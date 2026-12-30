@@ -11,27 +11,24 @@ import (
 	"portico/internal/mcpgateway/domain"
 )
 
-// ErrAuthorizationRequired 上游要求 OAuth 授权而网关手里没有可用令牌。
-// 聚合器据此把上游置为 needs_auth：等用户授权，而不是按故障退避重连。
+// ErrAuthorizationRequired 让聚合器暂停重连，等待用户授权。
 var ErrAuthorizationRequired = errors.New("需要完成 OAuth 授权")
 
 const (
-	// oauthFlowTimeout 用户在浏览器里完成登录的最长等待时间。
+	// 授权流程从探测开始计时，包含浏览器登录和换取令牌。
 	oauthFlowTimeout = 5 * time.Minute
-	// oauthPrepareTimeout 拿到授权 URL 之前（探测、发现、注册）的总时限。
+	// 上游探测完成后，等待授权地址的时限。
 	oauthPrepareTimeout = 45 * time.Second
-	// oauthHTTPTimeout 单次发现/注册/换令牌请求的时限。
+	// 探测上游和访问授权服务时单次 HTTP 请求的时限。
 	oauthHTTPTimeout = 30 * time.Second
-	// oauthCallbackWait 回调页等待换令牌结果的时限，超时则只告知“已收到”。
+	// 回调页等待换取令牌的时限，超时只确认收到回调。
 	oauthCallbackWait = 20 * time.Second
-	// oauthMessageLimit 展示授权服务器回传的错误文本时的截断长度。
+	// 授权错误信息的显示长度上限。
 	oauthMessageLimit = 200
-	// oauthFreshTokenWindow 刚签发的访问令牌在这段时间内仍被上游拒绝，说明问题
-	// 不在令牌过期，再刷新也无济于事（还会白白消耗轮换的刷新令牌）。
+	// 新令牌立即被拒时暂停刷新，避免反复消耗会轮换的刷新令牌。
 	oauthFreshTokenWindow = time.Minute
 )
 
-// CredentialStore OAuth 凭证的存储接口，infrastructure.SQLiteStore 结构性满足。
 type CredentialStore interface {
 	// GetOAuthCredential 不存在时返回 (nil, nil)。
 	GetOAuthCredential(ctx context.Context, serverID int64) (*domain.OAuthCredential, error)
@@ -39,19 +36,16 @@ type CredentialStore interface {
 	DeleteOAuthCredential(ctx context.Context, serverID int64) error
 }
 
-// OAuthManagerOptions OAuth 管理器选项。
 type OAuthManagerOptions struct {
 	// RedirectURL 注册给授权服务器的回调地址，须指向 CallbackHandler 的挂载点。
 	RedirectURL string
 	AppVersion  string
-	// Transport 发现、注册、换令牌及探测请求使用的底层传输；nil → http.DefaultTransport。
+	// 探测、发现、注册与换取令牌共用的 HTTP 传输层。
 	Transport http.RoundTripper
 }
 
-// OAuthManager 代持上游 MCP 服务的 OAuth 凭证，并驱动交互式授权。
-//
-// 两条路径严格分开：后台连接（reconciler）只使用已保存的令牌，绝不发起注册
-// 或等待用户；只有用户显式触发的 Begin 才走完整的授权码流程。
+// OAuthManager 只在用户发起授权时注册客户端或等待浏览器回调。
+// 后台连接可使用已有凭证或在自动模式下探测授权要求。
 type OAuthManager struct {
 	drafts        map[string]*draftGrant
 	draftSequence int64
@@ -62,9 +56,9 @@ type OAuthManager struct {
 	httpClient    *http.Client
 
 	mu      sync.Mutex
-	sources map[int64]*storedTokenSource // 每个服务唯一：刷新令牌会轮换，不能各持一份
-	flows   map[string]*oauthFlow        // state → 进行中的授权
-	active  map[int64]*oauthFlow         // serverID → 进行中的授权
+	sources map[int64]*storedTokenSource // 同一服务共享令牌源，避免并发使用轮换前的刷新令牌
+	flows   map[string]*oauthFlow        // 按 state 匹配回调
+	active  map[int64]*oauthFlow         // 按服务 ID 取消旧授权
 	notify  func(serverID int64, err error)
 }
 
@@ -93,15 +87,13 @@ func NewOAuthManager(store CredentialStore, opts OAuthManagerOptions) *OAuthMana
 // RedirectURL 注册给授权服务器的回调地址，供 UI 展示（预注册客户端需在第三方后台登记）。
 func (m *OAuthManager) RedirectURL() string { return m.redirectURL }
 
-// setNotifier 注册授权结果回调（由聚合器在构造时设置）。err 为 nil 表示授权成功。
 func (m *OAuthManager) setNotifier(fn func(serverID int64, err error)) {
 	m.mu.Lock()
 	m.notify = fn
 	m.mu.Unlock()
 }
 
-// authorizationRequiredDetail 取出 ErrAuthorizationRequired 之后附带的原因；
-// 单纯“还没授权过”时返回空串，UI 不需要为此展示一条错误。
+// 首次等待授权时没有失败原因，UI 无需显示错误。
 func authorizationRequiredDetail(err error) string {
 	msg := err.Error()
 	idx := strings.Index(msg, ErrAuthorizationRequired.Error())
@@ -118,7 +110,7 @@ func (m *OAuthManager) Clear(ctx context.Context, serverID int64) error {
 	return m.store.DeleteOAuthCredential(ctx, serverID)
 }
 
-// Forget 丢弃某个服务的内存态（缓存的 token source、进行中的授权），不动数据库。
+// Forget 清除内存中的令牌源并取消授权，保留数据库中的凭证。
 func (m *OAuthManager) Forget(serverID int64) {
 	m.mu.Lock()
 	delete(m.sources, serverID)

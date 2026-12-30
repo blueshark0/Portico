@@ -121,7 +121,7 @@ func TestPausedEditsAndEmptySelection(t *testing.T) {
 		t.Fatal("row reactivated paused client")
 	}
 	v := skill("analysis")
-	v.Selected = true // 停用时即使旧表单提交开启也不能改意图
+	v.Selected = true // 模拟插件暂停后旧表单仍请求启用新技能。
 	_, e = s.Save(id, "", v)
 	check(t, e)
 	edit, e := s.Draft(id, rid)

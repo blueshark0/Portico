@@ -237,8 +237,7 @@ func TestGetEffectiveModelPrefersMostSpecificWildcardDeterministically(t *testin
 		"claude-*":        "generic/*",
 		"claude-sonnet-*": "sonnet/*",
 	}}
-	// 多个通配符同时命中时必须确定性地选最特异的一条，
-	// 不能随 map 遍历序漂移；重复多次以捕捉随机性回归。
+	// 重复匹配以检测结果是否依赖 map 遍历顺序。
 	for i := 0; i < 100; i++ {
 		if got := provider.GetEffectiveModel("claude-sonnet-4.5"); got != "sonnet/4.5" {
 			t.Fatalf("iteration %d: GetEffectiveModel = %q, want %q", i, got, "sonnet/4.5")
@@ -506,5 +505,27 @@ func TestRouteProfileValidateAPIKeys(t *testing.T) {
 	}}}
 	if err := emptyCredentialProfile.Normalize().Validate(); err != nil {
 		t.Fatalf("empty-credential provider should remain valid: %v", err)
+	}
+}
+
+func TestValidateConfigurationMappingTargets(t *testing.T) {
+	provider := Provider{
+		SupportedModels: map[string]bool{"exact": true, "vendor-*": true, "disabled-*": false},
+		ModelMapping: map[string]string{
+			"direct":     "exact",
+			"wildcard":   "vendor-a",
+			"dynamic-*":  "other-*",
+			"alias":      "disabled-a",
+			"disabled-a": "exact",
+		},
+	}
+	errs := provider.ValidateConfiguration()
+	if len(errs) != 1 || errs[0] != "模型映射无效：'alias' -> 'disabled-a'，目标模型 'disabled-a' 不在 supportedModels 中" {
+		t.Fatalf("only the disabled target should fail, even when it is also a mapping key: %v", errs)
+	}
+
+	provider.SupportedModels = nil
+	if errs := provider.ValidateConfiguration(); len(errs) != 0 {
+		t.Fatalf("an empty whitelist should not restrict mapping targets: %v", errs)
 	}
 }

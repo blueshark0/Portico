@@ -46,8 +46,7 @@ func (s *SQLiteStore) SaveAppPreferences(ctx context.Context, preferences domain
 	return s.GetAppPreferences(ctx)
 }
 
-// execer 抽象 *sql.DB 与 *sql.Tx 的公共执行面，让偏好写入既可独立执行
-// 也可参与 ReplaceAll 的单事务。
+// 偏好可独立保存，恢复快照时须与路由配置共用事务。
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }

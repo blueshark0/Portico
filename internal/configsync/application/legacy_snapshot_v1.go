@@ -8,13 +8,6 @@ import (
 	"portico/internal/shared/kernel"
 )
 
-// v1 快照（v1.0.0 写入）的供应商标识是前端按 max+1 生成的整数，不同设备上同一个
-// 整数可能指向不同供应商，不能直接采用。这里按 kernel.LegacyProviderID(平台, 名称)
-// 换算，与本地库迁移得到同一标识；默认供应商与方案来源在同一 profile 内按旧整数翻译。
-//
-// 解码结构内嵌当前领域结构，只用同名的浅层字段遮蔽 id、defaultProviderId 与方案列表：
-// encoding/json 取层级更浅的字段，其余字段原样沿用当前定义。
-
 type snapshotV1 struct {
 	Backend backendSnapshotV1              `json:"backend"`
 	UI      configsyncdomain.UIPreferences `json:"ui"`
@@ -33,6 +26,7 @@ type routeProfileV1 struct {
 	Providers         []providerV1    `json:"providers"`
 }
 
+// encoding/json 优先使用浅层同名字段，旧版整数标识和方案列表以外的字段沿用当前定义。
 type providerV1 struct {
 	routingdomain.Provider
 	ID                  int                    `json:"id"`
@@ -60,6 +54,8 @@ func decodeSnapshotV1(plaintext []byte) (configsyncdomain.ConfigSnapshot, error)
 	}, nil
 }
 
+// v1 整数标识可能跨设备重号。按平台和名称生成与本地迁移一致的标识，
+// 只在同一份平台配置内用旧标识查找默认供应商和方案来源。
 func (p routeProfileV1) toCurrent() routingdomain.RouteProfile {
 	newIDs := make(map[int]kernel.ProviderID, len(p.Providers))
 	for _, legacy := range p.Providers {
@@ -79,7 +75,7 @@ func (p routeProfileV1) toCurrent() routingdomain.RouteProfile {
 	for _, legacy := range p.Providers {
 		provider := legacy.Provider
 		provider.ID = kernel.LegacyProviderID(p.Platform, legacy.Name)
-		// nil 与空切片语义不同（nil 表示需要从兼容字段生成默认方案），必须原样保留。
+		// 仅 nil 触发从兼容字段生成默认方案，空切片须保留。
 		provider.ModelMappingSchemes = nil
 		if legacy.ModelMappingSchemes != nil {
 			provider.ModelMappingSchemes = make([]routingdomain.ModelMappingScheme, 0, len(legacy.ModelMappingSchemes))

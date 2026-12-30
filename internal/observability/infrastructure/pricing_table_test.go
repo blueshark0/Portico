@@ -17,7 +17,6 @@ import (
 	modelpricing "portico/resources/model-pricing"
 )
 
-// syntheticPricingTable 生成 n 个合成条目，外加只在下载表里出现的 zz-downloaded-only。
 func syntheticPricingTable(t *testing.T, n int) []byte {
 	t.Helper()
 	table := map[string]map[string]any{
@@ -90,7 +89,6 @@ func TestPricingTableRefreshFallsBackAndAppliesImmediately(t *testing.T) {
 		t.Fatalf("元数据不完整: %+v err=%v", meta, err)
 	}
 
-	// 再次启动：从磁盘加载，结果一致。
 	reloaded, reloadedPricing, _ := newTestTableManager(t)
 	reloaded.dir = dir
 	if err := reloaded.Load(); err != nil {

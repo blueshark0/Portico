@@ -33,7 +33,7 @@ const statuses = ref<UpstreamStatus[]>([])
 const tools = ref<ToolInfo[]>([])
 const endpoint = ref('')
 const injections = ref<Record<string, boolean>>({ claude: false, codex: false })
-// 单上游重新诊断结果（会话内保留）：serverId → 探测结果
+// 各上游的探测结果只保留到离开诊断页。
 const probes = ref<Record<number, { latencyMs: number; toolCount: number; at: number; ok: boolean }>>({})
 const probingId = ref(0)
 const rediagnosing = ref(false)
@@ -83,7 +83,6 @@ const go = (query: Record<string, string>) => {
   void router.push({ path: '/mcp/diagnostics', query })
 }
 
-// 网关级重新诊断：刷新状态与工具目录。
 const rediagnoseGateway = async () => {
   if (rediagnosing.value) return
   rediagnosing.value = true
@@ -99,7 +98,7 @@ const rediagnoseGateway = async () => {
   }
 }
 
-// 上游级重新诊断：对该上游做一次真实连接探测（延迟 + 工具数）。
+// 负 ID 对应已脱敏的插件条目，探测时由后端读取完整配置。
 const rediagnoseUpstream = async (server: McpServerRecord) => {
   if (probingId.value) return
   probingId.value = server.id
@@ -126,7 +125,7 @@ const rediagnoseUpstream = async (server: McpServerRecord) => {
   }
 }
 
-// ---- 工具视图：筛选条件与选中项留在页面里，切换视图后仍然保留 ----
+// 切换视图会卸载工具列表，筛选条件和选中项由诊断页保留。
 const toolKeyword = ref('')
 const toolSource = ref('')
 const selectedTool = ref<ToolInfo | null>(null)

@@ -87,7 +87,7 @@ func TestWriteUpstreamResponseSSEFlushesSmallEventAtBoundary(t *testing.T) {
 		done <- err
 	}()
 
-	// 首行远小于 xrequest 原来的 1024 字节 Peek 窗口；只到 data 行还不能 Flush。
+	// 短事件的首行应立即写出，等到分隔空行再刷新。
 	firstLine := "data: {\"type\":\"message_start\"}\n"
 	if _, err := io.WriteString(writer, firstLine); err != nil {
 		t.Fatalf("写首行: %v", err)
@@ -169,8 +169,6 @@ func TestWriteBufferedUpstreamResponseKeepsJSONHookWhole(t *testing.T) {
 	}
 }
 
-// 非流式响应边读边转发：上游还没发完时客户端已经收到前半段，
-// hook 仍在结束后一次性拿到完整 body。
 func TestWriteBufferedUpstreamResponseForwardsBeforeUpstreamFinishes(t *testing.T) {
 	pr, pw := io.Pipe()
 	resp := &http.Response{

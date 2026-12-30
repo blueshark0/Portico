@@ -21,18 +21,15 @@ var (
 	nameReplacer   = strings.NewReplacer("-", "", "_", "", ".", "", ":", "", "/", "", " ", "")
 )
 
-// Service 提供模型价格相关的计算能力。
-//
-// 价格分层合并，后者覆盖前者：内置表 < 下载表 < 覆盖文件 < 自定义价格。
-// 内置表与下载表会剔除输入、输出单价都不大于 0 的条目（多为按次计费或占位条目，
-// 拿来计 token 费用只会得到误导性的 $0）；覆盖文件与自定义价格里的 0 价按原样生效。
+// Service 先查自定义价格。其余三张表的同名条目按覆盖文件、下载表、内置表的顺序取价。
+// 内置表和下载表只保留输入或输出单价为正的条目，避免把占位条目当成免费模型。
 type Service struct {
 	builtin    map[string]*PricingEntry
 	downloaded map[string]*PricingEntry
 	override   map[string]*PricingEntry
-	custom     map[string]*PricingEntry // 键为 customKey(model)
+	custom     map[string]*PricingEntry
 
-	pricingMap  map[string]*PricingEntry // builtin < downloaded < override 合并结果
+	pricingMap  map[string]*PricingEntry // 不含自定义价格
 	normalized  map[string]string
 	byTail      map[string][]string
 	byStem      map[string][]string
@@ -43,7 +40,6 @@ type Service struct {
 	mu           sync.RWMutex
 }
 
-// PricingEntry 映射 JSON 内的字段。
 type PricingEntry struct {
 	InputCostPerToken                   float64 `json:"input_cost_per_token"`
 	OutputCostPerToken                  float64 `json:"output_cost_per_token"`
@@ -59,7 +55,6 @@ type PricingEntry struct {
 	customModel string // 自定义价格的原始模型名，仅自定义层使用
 }
 
-// UsageSnapshot 描述一次请求的 token 用量。
 type UsageSnapshot struct {
 	InputTokens       int
 	OutputTokens      int
@@ -69,13 +64,11 @@ type UsageSnapshot struct {
 	IsFast            bool
 }
 
-// CacheCreationDetail 细分缓存创建 tokens。
 type CacheCreationDetail struct {
 	Ephemeral5mTokens int
 	Ephemeral1hTokens int
 }
 
-// CostBreakdown 表示一次费用计算的结果。
 type CostBreakdown struct {
 	InputCost       float64 `json:"input_cost"`
 	OutputCost      float64 `json:"output_cost"`
@@ -91,7 +84,6 @@ type CostBreakdown struct {
 	MatchedKey string    `json:"matched_key"`
 }
 
-// LongContextPricing 描述 1M 上下文模型的单价。
 type LongContextPricing struct {
 	Input  float64
 	Output float64
@@ -105,7 +97,6 @@ func DefaultService() (*Service, error) {
 	return defaultService, defaultErr
 }
 
-// NewService 从嵌入的 JSON 创建服务实例。
 func NewService() (*Service, error) {
 	builtin, err := parseTable(pricingFile, true)
 	if err != nil {
@@ -122,8 +113,7 @@ func NewService() (*Service, error) {
 	return svc, nil
 }
 
-// parseTable 解析 LiteLLM 格式的价格表。dropUnpriced 时剔除输入、输出单价都不大于 0 的条目。
-// LiteLLM 表里还有 sample_spec 等非价格条目，字段对不上时按缺省值处理，不会报错。
+// LiteLLM 也包含非价格条目。单条记录解码失败时跳过该条，整表 JSON 无效时返回错误。
 func parseTable(data []byte, dropUnpriced bool) (map[string]*PricingEntry, error) {
 	raw := make(map[string]json.RawMessage)
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -144,7 +134,7 @@ func parseTable(data []byte, dropUnpriced bool) (map[string]*PricingEntry, error
 	return table, nil
 }
 
-// rebuildLocked 合并各层价格表并重建索引。调用方必须持有 s.mu 的写锁。
+// 实例对外可见后，合并价格表和重建索引须持有写锁。
 func (s *Service) rebuildLocked() {
 	merged := make(map[string]*PricingEntry, len(s.builtin)+len(s.downloaded)+len(s.override))
 	for _, layer := range []map[string]*PricingEntry{s.builtin, s.downloaded, s.override} {
@@ -171,7 +161,7 @@ func (s *Service) CalculateCost(model string, usage UsageSnapshot) CostBreakdown
 			breakdown.MatchedKey = ""
 			return breakdown
 		}
-		// 价格表里没有这个 [1m] 模型，但长上下文单价可用：按长上下文价估算。
+		// 未匹配到模型时仍可按长上下文单价估算。
 		breakdown.MatchKind = MatchEstimated
 		breakdown.MatchedKey = longKey
 		entry = &PricingEntry{}
@@ -273,15 +263,20 @@ func (s *Service) getEphemeral1hPricing(model string) float64 {
 	}
 }
 
+const (
+	cacheReadFactor  = 0.1
+	cacheWriteFactor = 1.25
+)
+
 func ensureCachePricing(entry *PricingEntry) {
 	if entry == nil {
 		return
 	}
 	if entry.CacheCreationInputTokenCost == 0 && entry.InputCostPerToken > 0 {
-		entry.CacheCreationInputTokenCost = entry.InputCostPerToken * 1.25
+		entry.CacheCreationInputTokenCost = entry.InputCostPerToken * cacheWriteFactor
 	}
 	if entry.CacheReadInputTokenCost == 0 && entry.InputCostPerToken > 0 {
-		entry.CacheReadInputTokenCost = entry.InputCostPerToken * 0.1
+		entry.CacheReadInputTokenCost = entry.InputCostPerToken * cacheReadFactor
 	}
 }
 
@@ -356,8 +351,7 @@ func buildLongContextPricing() map[string]LongContextPricing {
 	}
 }
 
-// NewServiceWithFile 创建服务并尝试加载外部定价文件。
-// 先加载内置默认值，再从指定路径加载外部定价（外部优先级更高）。
+// NewServiceWithFile 用外部价格覆盖同名内置条目，文件不可用时仍返回内置价格。
 func NewServiceWithFile(path string) (*Service, error) {
 	svc, err := NewService()
 	if err != nil {
@@ -366,8 +360,7 @@ func NewServiceWithFile(path string) (*Service, error) {
 
 	data, readErr := os.ReadFile(path)
 	if readErr != nil {
-		// 外部定价文件是可选的：不存在时静默用内置价；但权限等其他
-		// 读取错误必须告警，否则用户自定义价格无声失效、极难排查。
+		// 覆盖文件可选。除文件不存在外，读取错误都应告警，避免用户覆盖的价格悄然失效。
 		if !os.IsNotExist(readErr) {
 			log.Printf("[model-pricing] 读取外部定价文件失败 (%s): %v\n", path, readErr)
 		}
@@ -382,7 +375,6 @@ func NewServiceWithFile(path string) (*Service, error) {
 	return svc, nil
 }
 
-// mergeExternal 把外部条目并入覆盖层（同名覆盖），然后重建索引。
 func (s *Service) mergeExternal(external map[string]PricingEntry) {
 	entries := make(map[string]*PricingEntry, len(external))
 	for key, item := range external {
@@ -401,7 +393,6 @@ func (s *Service) mergeExternal(external map[string]PricingEntry) {
 	s.rebuildLocked()
 }
 
-// setOverride 用外部文件的全部条目替换覆盖层。
 func (s *Service) setOverride(entries map[string]*PricingEntry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

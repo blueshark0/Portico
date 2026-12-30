@@ -12,7 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Start 启动 reconciler goroutine；连接异步进行，不阻塞应用启动。
+// Start 在后台建立上游连接，避免阻塞应用启动。
 func (a *Aggregator) Start(ctx context.Context) {
 	a.wg.Add(1)
 	go func() {
@@ -22,7 +22,7 @@ func (a *Aggregator) Start(ctx context.Context) {
 	a.NotifyChanged()
 }
 
-// NotifyChanged 配置变更后触发一次同步（非阻塞，连续变更自动合并）。
+// NotifyChanged 不阻塞写入方，连续通知可合并。
 func (a *Aggregator) NotifyChanged() {
 	select {
 	case a.syncCh <- struct{}{}:
@@ -30,7 +30,7 @@ func (a *Aggregator) NotifyChanged() {
 	}
 }
 
-// Sync 同步执行一次 reconciling，供测试直接调用。
+// Sync 等待本轮配置同步完成，新连接仍在后台建立。
 func (a *Aggregator) Sync(ctx context.Context) error {
 	return a.syncOnce(ctx)
 }
@@ -52,12 +52,12 @@ func (a *Aggregator) reconcileLoop(ctx context.Context) {
 		case <-a.stopCh:
 			return
 		case <-a.syncCh:
-		case <-retryC: // 仅失败重连或同步失败重试时启用
+		case <-retryC:
 		}
 
 		if err := a.syncOnce(ctx); err != nil {
 			log.Printf("mcpgateway: sync: %v", err)
-			// 数据库暂时不可用不能热循环，也不能永久睡着；成功后清零退避。
+			// 数据库暂时不可用时退避重试，避免空转。
 			if syncErrorDelay == 0 {
 				syncErrorDelay = reconcileErrorInitialDelay
 			} else {
@@ -79,8 +79,7 @@ func (a *Aggregator) reconcileLoop(ctx context.Context) {
 	}
 }
 
-// nextRetryDelay 返回最早一个失败上游的等待时间；没有失败重试时返回 false。
-// 只读内存状态，不访问 repo。
+// 调度最早的重试只需读取内存状态，空闲时不轮询数据库。
 func (a *Aggregator) nextRetryDelay() (time.Duration, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -104,7 +103,7 @@ func (a *Aggregator) nextRetryDelay() (time.Duration, bool) {
 	return delay, true
 }
 
-// resetReconcileTimer 只由 reconciler goroutine 调用，避免并发 Reset 和 stale tick。
+// 只有同步循环可以重置计时器，以免并发消费旧信号。
 func resetReconcileTimer(timer **time.Timer, delay time.Duration) <-chan time.Time {
 	if delay < 0 {
 		delay = 0
@@ -133,9 +132,7 @@ func stopReconcileTimer(timer **time.Timer) <-chan time.Time {
 	return nil
 }
 
-// syncOnce 以 repo 当前配置为基准做 diff：
-// 消失 → 删除记录；禁用 → 保留记录置为 disabled 并摘除连接；
-// 新增/指纹变化/disabled 重新启用/失败到期 → 发起连接。
+// 合并数据库、共享插件与独立绑定的配置。已禁用的上游仍需出现在状态列表中。
 func (a *Aggregator) syncOnce(ctx context.Context) error {
 	a.mu.Lock()
 	revision := a.configRevision
@@ -163,7 +160,7 @@ func (a *Aggregator) syncOnce(ctx context.Context) error {
 	a.mu.Lock()
 	if a.closed || revision != a.configRevision {
 		a.mu.Unlock()
-		return nil // invalidate 已唤醒下一轮，不能再发布旧配置
+		return nil // 配置已失效时不能恢复旧连接
 	}
 	for id, cfg := range a.shared {
 		desired[id] = cfg
@@ -175,7 +172,7 @@ func (a *Aggregator) syncOnce(ctx context.Context) error {
 		cfg, ok := desired[id]
 		if ok {
 			if up.fingerprint != cfg.Fingerprint() {
-				a.teardownLocked(id) // 配置变更：整段重建
+				a.teardownLocked(id)
 			}
 			continue
 		}
@@ -185,7 +182,7 @@ func (a *Aggregator) syncOnce(ctx context.Context) error {
 			up.fingerprint = cfg.Fingerprint()
 			continue
 		}
-		a.teardownLocked(id) // 已删除
+		a.teardownLocked(id)
 	}
 	a.flushCatalogLocked()
 	for id, cfg := range desired {
@@ -203,8 +200,7 @@ func (a *Aggregator) syncOnce(ctx context.Context) error {
 		}
 		a.genSeq++
 		up.generation = a.genSeq
-		// wg.Add 收敛进锁内：Close 置 closed 后才会 wg.Wait，此后不再有新 Add，
-		// 避免 WaitGroup "Add 与 Wait 并发" 的误用。
+		// 持锁登记任务，避免 Close 开始等待后再添加任务。
 		a.wg.Add(1)
 		jobs = append(jobs, connectJob{cfg, up.generation})
 	}
@@ -219,7 +215,6 @@ func (a *Aggregator) syncOnce(ctx context.Context) error {
 	return nil
 }
 
-// connectAndRegister 连接上游并注册其全部工具；结果经锁内代际校验后落账。
 func (a *Aggregator) connectAndRegister(cfg domain.McpServer, gen int64) {
 	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
 	defer cancel()
@@ -245,7 +240,7 @@ func (a *Aggregator) finishConnect(id int64, gen int64, session UpstreamSession,
 	a.mu.Lock()
 	up, ok := a.ups[id]
 	if !ok || up.generation != gen || a.closed {
-		// 连接期间配置已变更/禁用/删除，或网关正在关闭，这批结果作废
+		// 丢弃配置变更或关闭前发起的过期连接。
 		a.mu.Unlock()
 		if session != nil {
 			_ = session.Close()
@@ -254,8 +249,6 @@ func (a *Aggregator) finishConnect(id int64, gen int64, session UpstreamSession,
 	}
 	connErr = diagnosticError(id, connErr)
 	if errors.Is(connErr, ErrAuthorizationRequired) {
-		// 不设 nextRetry：reconciler 只重试 failed 态，这里会一直停到用户授权
-		// （Reconnect）或配置变更为止。
 		up.state = StateNeedsAuth
 		up.err = authorizationRequiredDetail(connErr)
 		up.backoffIdx = 0
@@ -273,8 +266,7 @@ func (a *Aggregator) finishConnect(id int64, gen int64, session UpstreamSession,
 		name := up.cfg.Name
 		a.mu.Unlock()
 		log.Printf("mcpgateway: 上游 %q 连接失败: %v", name, connErr)
-		// connect 是异步的；本轮 syncOnce 可能早已结束，必须唤醒 loop
-		// 让它根据刚落账的 nextRetry 安装重试 timer。
+		// 连接可能在本轮同步结束后才失败，需要唤醒同步循环安排重试。
 		a.NotifyChanged()
 		return
 	}
@@ -295,7 +287,7 @@ func (a *Aggregator) finishConnect(id int64, gen int64, session UpstreamSession,
 	log.Printf("mcpgateway: 上游 %q 已连接，注册 %d 个工具", name, registered)
 }
 
-// markFailed 调用失败时把上游置为 failed 并摘除工具；仅当会话未被替换时生效。
+// 只处理当前会话的错误。授权失效时等待用户，其余故障安排重连。
 func (a *Aggregator) markFailed(serverID int64, session UpstreamSession, callErr error) {
 	a.mu.Lock()
 	up, ok := a.ups[serverID]
@@ -310,7 +302,6 @@ func (a *Aggregator) markFailed(serverID int64, session UpstreamSession, callErr
 	name := cfg.Name
 	callErr = diagnosticError(serverID, callErr)
 	if errors.Is(callErr, ErrAuthorizationRequired) {
-		// 令牌中途失效且无法刷新：重连也只会得到同样的结果，直接等用户授权。
 		up.state = StateNeedsAuth
 		up.err = authorizationRequiredDetail(callErr)
 		up.nextRetry = time.Time{}
@@ -326,7 +317,7 @@ func (a *Aggregator) markFailed(serverID int64, session UpstreamSession, callErr
 	a.NotifyChanged()
 }
 
-// Reconnect 丢弃某个上游的当前连接并立即重新连接（授权完成或凭证被清除后调用）。
+// Reconnect 撤回当前工具并通知后台重新同步上游。
 func (a *Aggregator) Reconnect(id int64) {
 	a.invalidate(id, false)
 }
@@ -359,8 +350,6 @@ func (a *Aggregator) invalidate(id int64, disabled bool) {
 	a.NotifyChanged()
 }
 
-// onOAuthResult 交互授权结束时由 OAuthManager 回调：成功则重连，
-// 失败则把原因挂到待授权的上游上供 UI 展示。
 func (a *Aggregator) onOAuthResult(id int64, authErr error) {
 	if authErr == nil {
 		a.Reconnect(id)

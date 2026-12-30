@@ -12,8 +12,7 @@ import (
 
 const proxyStateVersion = 1
 
-// proxyState 只保存一次接入周期内受管字段的原值，不保存 CLI 整文件。
-// Files 的 key 是平台内固定的逻辑文件名（settings/config/auth/env）。
+// 快照按平台内的逻辑文件名保存本次接入前受管字段的原值，重复启用时沿用同一份。
 type proxyState struct {
 	Version int                          `json:"version"`
 	Active  bool                         `json:"active"`
@@ -38,8 +37,7 @@ func (s proxyStateStore) path() (string, error) {
 	return storage.AppDataPath(filepath.Join("platformproxy", s.platform+".json"))
 }
 
-// load 的第二个返回值表示状态文件是否存在。只有 os.ErrNotExist 才表示
-// 没有快照；损坏或未知版本必须报错，避免覆盖仍可恢复的原值。
+// 只有文件不存在才算没有快照。损坏或未知版本必须报错，避免覆盖仍可恢复的原值。
 func (s proxyStateStore) load() (proxyState, bool, error) {
 	path, err := s.path()
 	if err != nil {

@@ -6,13 +6,8 @@ import (
 	"time"
 )
 
-// ---- 浏览器回调 ----
-
-// CallbackHandler 授权服务器重定向回来的入口。
-//
-// 该路由无法携带 relay 的入站凭证（它由浏览器跳转触发），因此防护完全依赖
-// 一次性的随机 state：未知或已用过的 state 一律拒绝，并且页面内容固定，
-// 不回显任何查询参数。
+// CallbackHandler 接收不带中继凭证的浏览器回调，只接受有效的一次性随机 state。
+// 失败页可能包含授权服务器的错误信息，由 HTML 模板转义。
 func (m *OAuthManager) CallbackHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -64,7 +59,7 @@ func (m *OAuthManager) CallbackHandler() http.Handler {
 	})
 }
 
-// takeFlow 取出并注销 state 对应的授权：每个 state 只能被回调使用一次。
+// 在锁内移除 state，防止并发回调重复消费。
 func (m *OAuthManager) takeFlow(state string) *oauthFlow {
 	if state == "" {
 		return nil

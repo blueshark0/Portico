@@ -165,7 +165,6 @@ func (s Store) Status(st d.State, desired map[string]string) (map[string]string,
 	return synced, issues
 }
 
-// 变更只作用于内容仍与安装记录相符的目录。先构建临时目录，所有文件和状态保存成功后才清理旧版。
 func (s Store) Commit(st *d.State, old d.Instructions, desired map[string]string, advance func() error) (err error) {
 	return s.CommitFiles(st, old, desired, func() error {
 		if advance != nil {
@@ -177,7 +176,7 @@ func (s Store) Commit(st *d.State, old d.Instructions, desired map[string]string
 	})
 }
 
-// CommitFiles 允许插件目录按资源独立提交。若回执无法保存，文件仍可回退。
+// CommitFiles 只替换与安装记录相符的目录，保存回执前保留旧版以便回滚。
 func (s Store) CommitFiles(st *d.State, old d.Instructions, desired map[string]string, save func() error) (err error) {
 	var undo, cleanup []func()
 	defer func() {
@@ -313,7 +312,7 @@ func (s Store) CommitFiles(st *d.State, old d.Instructions, desired map[string]s
 	return save()
 }
 
-// InstalledBundle 复用目标路径检查，目录异常时不允许将其作为合并基线。
+// InstalledBundle 复核摘要，防止合并时使用检查后又被修改的目录。
 func (s Store) InstalledBundle(key string) (d.Bundle, error) {
 	dir, digest, err := s.inspect(key)
 	if err != nil {

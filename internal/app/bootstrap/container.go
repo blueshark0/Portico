@@ -35,8 +35,7 @@ import (
 
 const defaultSessionCleanupInterval = 5 * time.Minute
 
-// relayListenAddr 仅监听回环地址：绑定 0.0.0.0 会让同一局域网任意主机免费使用
-// 已配置的付费 API key。端口固定，CLI 配置与 MCP OAuth 回调地址都依赖它。
+// 只监听回环地址，避免向局域网开放付费代理。CLI 配置和 MCP OAuth 回调都依赖固定端口。
 const relayListenAddr = "127.0.0.1:18100"
 
 type Container struct {
@@ -75,16 +74,13 @@ func Initialize(appVersion string) (*Container, error) {
 		kernel.PlatformCodex:  sessioninfra.ReadCodexSessionMetadataBatch,
 	}
 	routingService := routingapp.NewService(routinginfra.NewSQLiteStore())
-	// 供应商被删除或归档并落库后（含 configsync 快照恢复），解除指向它们的会话绑定。
+	// 恢复快照也要解除指向已删除或已归档供应商的会话绑定。
 	routingService.RegisterProviderLifecycleSink(sessionService)
 	accountUsageService := routingapp.NewAccountUsageService(
 		routingService,
 		routinginfra.NewKimiAccountUsageAdapter(),
 	)
-	// MCP 聚合网关需在 relay 之前构造，经 Options 注入并由 relay 挂载 /mcp。
 	mcpStore := mcpgatewayinfra.NewSQLiteStore()
-	// 上游 MCP 服务的 OAuth 回调落在 relay 上：端口固定，注册给授权服务器的
-	// redirect_uri 才能保持稳定。
 	mcpOAuth := mcpgatewayapp.NewOAuthManager(mcpStore, mcpgatewayapp.OAuthManagerOptions{
 		RedirectURL: "http://" + relayListenAddr + relayhttp.MCPOAuthCallbackPath,
 		AppVersion:  appVersion,
@@ -94,17 +90,16 @@ func Initialize(appVersion string) (*Container, error) {
 		OAuth:      mcpOAuth,
 	})
 	mcpService := mcpgatewayapp.NewService(mcpStore, mcpAggregator, mcpOAuth)
-	// 唯一的定价服务：写入时计价、启动回填与自定义价格共用，费用随行冻结。
-	// 会话页需要 request_log 的会话级聚合，与观测 facade、待补价模型列表共用同一查询实例。
+	// 日志写入和历史费用回填共用定价服务，已计价的记录不会随价格调整重算。
 	pricing := observabilityinfra.NewPricingService()
-	// 手动更新过的价格表（下载层）同样要在第一条请求前装好；过期或损坏时只用内置表。
+	// 下载表过期或损坏时，用户的价格覆盖文件仍然有效。
 	pricingTables := observabilityinfra.NewPricingTableManager(pricing)
 	if err := pricingTables.Load(); err != nil {
 		log.Printf("加载下载的价格表失败，改用内置价格表: %v", err)
 	}
 	obsQueries := observabilityinfra.NewSQLiteQueries()
 	pricingService := observabilityapp.NewPricingService(pricing, observabilityinfra.NewCustomPriceStore(), obsQueries, pricingTables)
-	// 自定义价格必须在 relay 写入第一条日志、启动回填之前装好，否则这些请求会按价格表计价。
+	// 首次写入和启动回填前都要先加载自定义价格。
 	if err := pricingService.LoadCustomPrices(context.Background()); err != nil {
 		log.Printf("加载自定义模型价格失败: %v", err)
 	}
@@ -120,7 +115,7 @@ func Initialize(appVersion string) (*Container, error) {
 		MCPGateway:       mcpAggregator,
 		MCPOAuthCallback: mcpOAuth.CallbackHandler(),
 	})
-	// 偏好保存（含 configsync 快照恢复）后由 application 层统一推送代理配置到 relay。
+	// 保存偏好和恢复快照都会刷新代理配置。
 	routingService.RegisterProxyConfigSink(relayServer)
 	platformProxyService := platformproxyapp.NewService(map[kernel.Platform]platformproxyapp.Manager{
 		kernel.PlatformClaude: platformproxyinfra.NewClaudeManager(relayServer.Addr()),
@@ -142,7 +137,7 @@ func Initialize(appVersion string) (*Container, error) {
 		appVersion,
 	)
 
-	// 路径失败时留空即可：reader 对不存在的文件返回空日志而非报错。
+	// 无法定位文件时，读取器按空日志处理。
 	appLogPath, _ := storage.AppDataPath("app.log")
 
 	startStartupMaintenance(pricing)
@@ -208,8 +203,7 @@ func (c *Container) StartBackground() error {
 	if c.cleanupRunner != nil {
 		c.cleanupRunner.Start()
 	}
-	// relay 起监听后再启动 MCP 聚合器：Start 只起 reconciler goroutine，
-	// 上游连接异步进行，不拖慢启动。
+	// 代理开始监听后异步连接 MCP 上游，避免阻塞启动。
 	if c.mcpAggregator != nil {
 		c.mcpAggregator.Start(context.Background())
 	}

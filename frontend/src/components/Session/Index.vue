@@ -91,7 +91,7 @@ const formatTime = (value: unknown) => {
   }).format(date)
 }
 
-// 会话只记供应商标识，名称由后端按当前配置回填；供应商已被删除时显示提示。
+// 后端按供应商标识查找当前名称。
 const providerLabel = (row: SessionRow) =>
   row.provider_removed ? t('sessionsPage.providerRemoved') : row.provider_name
 
@@ -107,7 +107,7 @@ const usageLabel = (row: SessionRow) =>
     count: row.requests,
     input: formatTokenCount(row.input_tokens),
     output: formatTokenCount(row.output_tokens),
-    // 会话内没有任何已定价请求时金额显示「—」，不显示误导性的 $0.0000。
+    // 区分尚未定价的会话和费用为零的会话。
     cost: row.priced_requests === 0 ? '—' : formatUsd(row.total_cost),
   })
 

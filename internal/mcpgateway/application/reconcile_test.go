@@ -34,7 +34,7 @@ func TestReconcileLoopDoesNotPollIdleRepository(t *testing.T) {
 	agg.Start(ctx)
 	waitForRepoLists(t, repo, 1)
 
-	// 超过旧的 1s ticker 周期；没有失败上游时不应再访问 repo。
+	// 等待时间需超过旧版的轮询周期，才能发现空闲读库回归。
 	time.Sleep(1300 * time.Millisecond)
 	if got := repo.listCalls.Load(); got != 1 {
 		t.Fatalf("空闲期间 repo.List 被调用 %d 次，want 1", got)
@@ -75,12 +75,12 @@ func TestReconcileLoopRetriesLateConnectFailure(t *testing.T) {
 		t.Fatal("首次连接未开始")
 	}
 	waitForRepoLists(t, repo, 1)
-	// 让首轮 syncOnce 在连接仍处 connecting 时完成，确保后续失败是异步落账。
+	// 让首次连接延迟到首轮同步后再报错。
 	time.Sleep(100 * time.Millisecond)
 	released = true
 	close(releaseFirst)
 
-	// 不再人工调用 Sync/NotifyChanged；失败分支必须自己唤醒重试调度。
+	// 失败分支必须自行唤醒重试调度。
 	waitForState(t, agg, 1, StateConnected)
 	if got := attempts.Load(); got < 2 {
 		t.Fatalf("自动重连次数 = %d, want >= 2", got)
@@ -98,7 +98,6 @@ func TestReconcileLoopRetriesAfterRepositoryRecovery(t *testing.T) {
 	repo.mu.Lock()
 	repo.listErr = nil
 	repo.mu.Unlock()
-	// 首次同步失败后应按退避再次尝试，而不是永久等待下一次配置变更。
 	waitForRepoLists(t, repo, 2)
 }
 

@@ -76,7 +76,6 @@ func TestCRUDRoundTrip(t *testing.T) {
 	if len(list) != 2 {
 		t.Fatalf("List 数量: %d", len(list))
 	}
-	// 按 position 排序：remote(1) 在 fs(2) 前
 	if list[0].Name != "remote" || list[1].Name != "fs" {
 		t.Fatalf("排序错误: %+v", list)
 	}
@@ -89,13 +88,11 @@ func TestCRUDRoundTrip(t *testing.T) {
 		t.Fatalf("http 往返失真: %+v", list[0])
 	}
 
-	// Update
 	got.Name = "fs2"
 	got.Enabled = false
 	if err := store.Update(ctx, got); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	// SetEnabled
 	if err := store.SetEnabled(ctx, remote.ID, true); err != nil {
 		t.Fatalf("SetEnabled: %v", err)
 	}
@@ -114,7 +111,6 @@ func TestCRUDRoundTrip(t *testing.T) {
 		t.Fatalf("SetEnabled 未生效: %+v", byID[remote.ID])
 	}
 
-	// Delete
 	if err := store.Delete(ctx, got.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
@@ -140,7 +136,6 @@ func TestNameUniqueConstraint(t *testing.T) {
 func TestNullJSONDefaults(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
-	// nil Args/Env/Headers 应落库为默认值且读回不报错
 	srv := domain.McpServer{Name: "bare", Type: domain.ServerTypeHTTP, URL: "http://x/mcp"}
 	if err := store.Create(ctx, &srv); err != nil {
 		t.Fatalf("Create: %v", err)
@@ -187,7 +182,6 @@ func TestOAuthFieldsRoundTrip(t *testing.T) {
 	}
 }
 
-// 老版本建的表没有 OAuth 列：EnsureSchema 补列后既有数据照常可读。
 func TestEnsureSchemaUpgradesLegacyTable(t *testing.T) {
 	dbName := "mcpgateway_test_" + strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
 	if err := storage.OpenConnection(storage.ConnectionConfig{
@@ -259,7 +253,6 @@ func TestOAuthCredentialCRUD(t *testing.T) {
 		t.Fatalf("凭证往返失真:\n got %+v\nwant %+v", *got, want)
 	}
 
-	// 覆盖写：刷新后的令牌替换旧值；零值有效期往返后仍是零值。
 	want.AccessToken, want.RefreshToken, want.Expiry, want.Scopes = "at2", "rt2", time.Time{}, nil
 	if err := store.SaveOAuthCredential(ctx, want); err != nil {
 		t.Fatalf("Save 覆盖: %v", err)
@@ -280,7 +273,6 @@ func TestOAuthCredentialCRUD(t *testing.T) {
 	}
 }
 
-// 删除服务必须连带删除它的令牌，不留孤儿凭证。
 func TestDeleteServerRemovesOAuthCredential(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()

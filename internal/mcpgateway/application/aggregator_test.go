@@ -17,8 +17,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// ---- 假存储 ----
-
 type fakeRepo struct {
 	mu        sync.Mutex
 	servers   []domain.McpServer
@@ -84,8 +82,6 @@ func (r *fakeRepo) SetEnabled(_ context.Context, id int64, enabled bool) error {
 	return errors.New("not found")
 }
 
-// ---- 假上游会话 ----
-
 type fakeSession struct {
 	tools        []*mcp.Tool
 	callFn       func(ctx context.Context, params *mcp.CallToolParams) (*mcp.CallToolResult, error)
@@ -143,7 +139,7 @@ func echoCall(params *mcp.CallToolParams) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}
 }
 
-// 全链路：假上游 → 聚合器 → streamable HTTP → 真实 MCP 客户端。
+// 下游通过 Streamable HTTP 使用真实 MCP 客户端。
 func TestAggregatorEndToEnd(t *testing.T) {
 	repo := &fakeRepo{}
 	srv := domain.McpServer{ID: 1, Name: "fs", Type: domain.ServerTypeStdio, Command: "x", Enabled: true, TimeoutSec: 5}
@@ -165,7 +161,6 @@ func TestAggregatorEndToEnd(t *testing.T) {
 	if err := agg.Sync(context.Background()); err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	// connect 是异步的，等待 connected
 	waitForState(t, agg, 1, StateConnected)
 
 	ts := httptest.NewServer(agg.Handler())
@@ -194,7 +189,6 @@ func TestAggregatorEndToEnd(t *testing.T) {
 		t.Fatalf("命名空间化失败: %v", names)
 	}
 
-	// 调用透传：参数原样到达假上游
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name: "fs__read_file", Arguments: json.RawMessage(`{"path":"/tmp/x"}`),
 	})
@@ -206,7 +200,6 @@ func TestAggregatorEndToEnd(t *testing.T) {
 		t.Fatalf("参数透传失真: %s", got)
 	}
 
-	// 禁用 → 工具摘除 + 状态 disabled
 	if err := repo.SetEnabled(ctx, 1, false); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +215,6 @@ func TestAggregatorEndToEnd(t *testing.T) {
 		t.Fatalf("禁用后工具应清空: %d", len(tools.Tools))
 	}
 
-	// 删除 → 状态消失
 	if err := repo.Delete(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +228,6 @@ func TestAggregatorEndToEnd(t *testing.T) {
 	}
 }
 
-// 工具级 IsError 原样透传，不判离线。
 func TestToolLevelErrorPassthrough(t *testing.T) {
 	repo := &fakeRepo{servers: []domain.McpServer{{ID: 1, Name: "fs", Type: domain.ServerTypeStdio, Command: "x", Enabled: true}}}
 	fake := &fakeSession{
@@ -258,7 +249,6 @@ func TestToolLevelErrorPassthrough(t *testing.T) {
 	}
 }
 
-// 传输层错误 → 判 failed + 摘除工具 + 退避重连。
 func TestTransportErrorTriggersReconnect(t *testing.T) {
 	repo := &fakeRepo{servers: []domain.McpServer{{ID: 1, Name: "fs", Type: domain.ServerTypeStdio, Command: "x", Enabled: true}}}
 	var mu sync.Mutex
@@ -291,7 +281,7 @@ func TestTransportErrorTriggersReconnect(t *testing.T) {
 	if st := statusOf(agg, 1); st.State != StateFailed {
 		t.Fatalf("应判 failed: %+v", st)
 	}
-	// 旧会话异步关闭，轮询等待
+	// 旧会话在后台关闭。
 	deadline := time.Now().Add(2 * time.Second)
 	for closeCount.Load() == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -300,7 +290,6 @@ func TestTransportErrorTriggersReconnect(t *testing.T) {
 		t.Fatal("failed 后应关闭旧会话")
 	}
 
-	// 修复后到期重连
 	mu.Lock()
 	broken = false
 	mu.Unlock()
@@ -311,7 +300,6 @@ func TestTransportErrorTriggersReconnect(t *testing.T) {
 	waitForState(t, agg, 1, StateConnected)
 }
 
-// 连接失败 → failed 态 + 错误信息。
 func TestConnectFailure(t *testing.T) {
 	repo := &fakeRepo{servers: []domain.McpServer{{ID: 1, Name: "bad", Type: domain.ServerTypeHTTP, URL: "http://x", Enabled: true}}}
 	agg := newTestAggregator(t, repo, func(context.Context, domain.McpServer) (UpstreamSession, error) {
@@ -324,7 +312,6 @@ func TestConnectFailure(t *testing.T) {
 	}
 }
 
-// 配置指纹变化 → 旧工具摘除、新工具注册。
 func TestConfigChangeReconnect(t *testing.T) {
 	repo := &fakeRepo{servers: []domain.McpServer{{ID: 1, Name: "fs", Type: domain.ServerTypeStdio, Command: "x", Enabled: true}}}
 	version := 1
@@ -355,7 +342,7 @@ func TestConfigChangeReconnect(t *testing.T) {
 	}
 }
 
-// 并发调用与重配置交错，依赖 -race 检测。
+// 让工具调用与配置同步并发执行，依赖 -race 检测数据竞争。
 func TestConcurrentCallAndSync(t *testing.T) {
 	repo := &fakeRepo{servers: []domain.McpServer{{ID: 1, Name: "fs", Type: domain.ServerTypeStdio, Command: "x", Enabled: true}}}
 	fake := &fakeSession{
@@ -409,7 +396,7 @@ func TestTestConnection(t *testing.T) {
 	}
 }
 
-// 真实 stdio 链路：helper 进程跑一个真 MCP server，验证 CommandTransport 与进程回收。
+// 复用测试二进制启动 stdio 服务，子进程同时检查 AppImage 环境是否已清理。
 func TestStdioConnectorHelperProcess(t *testing.T) {
 	if os.Getenv("GO_WANT_HELPER_PROCESS") == "1" {
 		if os.Getenv("PYTHONHOME") != "" || os.Getenv("PYTHONPATH") != "" {
@@ -449,13 +436,11 @@ func TestStdioConnectorHelperProcess(t *testing.T) {
 	if got := res.Content[0].(*mcp.TextContent).Text; got != "pong" {
 		t.Fatalf("got %q", got)
 	}
+	// SDK 会等待子进程退出，超时后才尝试发送终止信号。
 	if err := session.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-	// Close 返回即完成 stdin→SIGTERM→SIGKILL 序列，无需额外断言进程退出
 }
-
-// ---- 工具函数 ----
 
 func waitForState(t *testing.T, agg *Aggregator, id int64, want string) {
 	t.Helper()
@@ -504,8 +489,7 @@ func callThrough(t *testing.T, agg *Aggregator, publicName, args string) *mcp.Ca
 	return res
 }
 
-// 跨上游公共名冲突：后者不得覆盖前者的注册（防御无校验进入存储的历史数据；
-// 新数据由 domain.Validate 的禁 "__" 规则在入口拦截）。
+// 历史数据可能绕过服务名校验，公共名冲突时必须保留先注册的工具。
 func TestCrossServerCollisionSkipped(t *testing.T) {
 	repo := &fakeRepo{}
 	agg := newTestAggregator(t, repo, nil)
@@ -524,19 +508,17 @@ func TestCrossServerCollisionSkipped(t *testing.T) {
 	if !ok || ref.serverID != 1 {
 		t.Fatalf("冲突名应保留先注册者: %+v ok=%v", ref, ok)
 	}
-	// 后者的同名工具被跳过，不影响其状态
 	if len(up2.toolNames) != 0 {
 		t.Fatalf("冲突工具不应计入后者: %v", up2.toolNames)
 	}
 }
 
-// 调用方取消/本工具超时不应判离线：健康上游的工具与会话必须保留。
 func TestCallerCancelDoesNotMarkFailed(t *testing.T) {
 	repo := &fakeRepo{servers: []domain.McpServer{{ID: 1, Name: "fs", Type: domain.ServerTypeStdio, Command: "x", Enabled: true, TimeoutSec: 30}}}
 	fake := &fakeSession{
 		tools: []*mcp.Tool{{Name: "slow", InputSchema: objectSchema()}},
 		callFn: func(ctx context.Context, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
-			<-ctx.Done() // 模拟慢上游，直到调用方上下文结束
+			<-ctx.Done()
 			return nil, ctx.Err()
 		},
 	}
@@ -566,7 +548,6 @@ func TestCallerCancelDoesNotMarkFailed(t *testing.T) {
 	}
 }
 
-// Close 之后 Sync 不得再产生新连接（竞态窗口已由 closed 标志封死）。
 func TestSyncAfterCloseIsNoop(t *testing.T) {
 	repo := &fakeRepo{servers: []domain.McpServer{{ID: 1, Name: "fs", Type: domain.ServerTypeStdio, Command: "x", Enabled: true}}}
 	var connectCalls atomic.Int32
@@ -587,7 +568,6 @@ func TestSyncAfterCloseIsNoop(t *testing.T) {
 	}
 }
 
-// 初始化成功但 tools/list 失败：测试连接必须如实报失败，不能计成工具数。
 func TestTestConnectionReportsListError(t *testing.T) {
 	repo := &fakeRepo{}
 	agg := newTestAggregator(t, repo, func(context.Context, domain.McpServer) (UpstreamSession, error) {
@@ -605,7 +585,6 @@ func TestTestConnectionReportsListError(t *testing.T) {
 	}
 }
 
-// 上游 tools/list_changed → 不中断连接地刷新工具注册表（新增与删除都生效）。
 func TestRefreshToolsOnListChanged(t *testing.T) {
 	repo := &fakeRepo{servers: []domain.McpServer{{ID: 1, Name: "fs", Type: domain.ServerTypeStdio, Command: "x", Enabled: true}}}
 	fake := &fakeSession{
@@ -636,7 +615,6 @@ func TestRefreshToolsOnListChanged(t *testing.T) {
 		t.Fatal("调用证据未正确隔离", err)
 	}
 
-	// 上游新增 b、移除 a
 	fake.tools = []*mcp.Tool{{Name: "b", InputSchema: objectSchema()}}
 	agg.onUpstreamToolsChanged(1)
 	deadline := time.Now().Add(3 * time.Second)

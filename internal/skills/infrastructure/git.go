@@ -212,7 +212,7 @@ func exportTree(ctx context.Context, root, rev, dest string) error {
 			if h.Typeflag != tar.TypeReg || !filepath.IsLocal(h.Name) || strings.ContainsAny(h.Name, "\\:") {
 				return fmt.Errorf("unsupported archive entry: %s", h.Name)
 			}
-			// 仓库可以包含未发布的文档和测试文件，实际技能仍受 32 MiB / 3000 文件限制。
+			// 归档还包含未发布的文档和测试，扫描技能时另行限制总大小和文件数。
 			total += h.Size
 			files++
 			if h.Size < 0 || total > 128<<20 || files > 12000 {

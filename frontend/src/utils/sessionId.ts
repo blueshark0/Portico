@@ -1,6 +1,5 @@
-// 绑定和解绑仍使用原始值，这里只在展示时提取 Claude Code 的会话 UUID。
-// 新版 metadata.user_id 是含 session_id 的 JSON 对象，旧版则是
-// user_<hash>_account__session_<uuid>；Codex/Gemini 直接是 UUID。
+// Claude Code 的 metadata.user_id 可能包含 JSON 或旧版 user_<hash>_account__session_<uuid>。
+// 提取的会话 ID 仅供展示，绑定、解绑和追踪都用原值。
 const claudeSessionMarker = '_session_'
 
 export const displaySessionId = (sessionId: string): string => {

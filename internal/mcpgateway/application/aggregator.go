@@ -1,4 +1,4 @@
-// Package application MCP 聚合网关的应用层：上游连接池、工具注册表与转发。
+// Package application 管理 MCP 上游会话、工具注册和调用转发。
 package application
 
 import (
@@ -14,7 +14,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Repository 消费端定义的存储接口，infrastructure.SQLiteStore 结构性满足。
 type Repository interface {
 	List(ctx context.Context) ([]domain.McpServer, error)
 	Create(ctx context.Context, server *domain.McpServer) error
@@ -32,23 +31,20 @@ type UpstreamSession interface {
 	Close() error
 }
 
-// Connector 建立到上游的会话；测试可注入假实现。
 type Connector func(ctx context.Context, cfg domain.McpServer) (UpstreamSession, error)
 
-// 上游连接状态机。
 const (
 	StateConnecting = "connecting"
 	StateConnected  = "connected"
 	StateFailed     = "failed"
 	StateDisabled   = "disabled"
-	// StateNeedsAuth 上游要求 OAuth 授权：等用户在 UI 里发起授权，不做退避重连。
+	// StateNeedsAuth 等待用户授权，暂停退避重连。
 	StateNeedsAuth = "needs_auth"
 )
 
 const (
 	connectTimeout = 10 * time.Second
-	// sessionTimeout 与 Codex 从不 DELETE 会话（实测 1.8% 关闭率）的行为互补，
-	// 同时缓解 go-sdk #499 的 abandoned session goroutine 泄漏。
+	// 部分客户端未主动删除会话，超时回收可避免空闲会话长期占用 goroutine。
 	sessionTimeout = 30 * time.Minute
 	// 只有同步失败或存在失败上游时才需要定时唤醒；正常空闲不读数据库。
 	reconcileErrorInitialDelay = time.Second
@@ -56,11 +52,10 @@ const (
 	maxCallToolTools           = 2048 // Codex MAX_MCP_CATALOG_ITEMS，超过则该端点 tools/list 整体失败
 )
 
-// 重连退避：2s→5s→15s→30s 封顶，持续重试（上游可能只是慢启动）。
+// 上游可能启动较慢，退避到上限后仍定期重试。
 var backoffSteps = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second}
 
-// 收窄协议版本：2026-07-28 仅接受 stateless 传输，而 stateful 是
-// tools/list_changed 推送的前提；收窄后协商落在 2025-11-25，客户端无感。
+// 工具变更推送依赖有状态会话。SDK 对 2026-07-28 起的 HTTP 协议只支持无状态传输。
 var supportedProtocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 
 type upstream struct {
@@ -70,14 +65,14 @@ type upstream struct {
 	state               string
 	err                 string
 	toolNames           []string
-	toolDetails         []ToolInfo // 与 toolNames 同生共灭：注册时填充、摘除时清空
+	toolDetails         []ToolInfo // 与工具名同步注册和清空
 	backoffIdx          int
 	nextRetry           time.Time
 	discovered, invoked map[string]bool
 	generation          int64 // 全局代际号，防止迟到的连接结果落在已变更的记录上
 }
 
-// Aggregator MCP 聚合器：单例 mcp.Server + 上游连接池 + 工具注册表。
+// Aggregator 管理共享网关和待确认绑定的独立工具目录。
 type Aggregator struct {
 	repo      Repository
 	connect   Connector
@@ -96,9 +91,9 @@ type Aggregator struct {
 	configRevision  uint64 // 丢弃配置撤销前已在读取的 SQLite 快照
 	catalogRevision uint64
 	catalog         []ToolInfo
-	catalogDirty    bool          // 有工具被摘除、目录尚未重建，见 flushCatalogLocked
-	closed          bool          // Close 后置位，阻止一切新连接/注册
-	syncCh          chan struct{} // cap 1，合并连续变更
+	catalogDirty    bool          // 批量摘除工具后统一重建目录
+	closed          bool          // 拆除会话前置位，防止再安排连接任务
+	syncCh          chan struct{} // 合并连续的配置变更
 	stopCh          chan struct{}
 	wg              sync.WaitGroup
 
@@ -111,18 +106,17 @@ type toolRef struct {
 	published    *mcp.Tool // 每次注册独有，区分同名工具被撤销后重新发布
 }
 
-// AggregatorOptions 聚合器选项。
 type AggregatorOptions struct {
 	AppVersion string
-	Connector  Connector // nil → 默认 stdio/http connector
-	// OAuth 代持上游 OAuth 凭证；nil 时 authType=oauth 的上游无法连接。
+	Connector  Connector // 默认按配置选择 stdio 或 HTTP
+	// 默认连接器访问 OAuth 服务时需要凭证管理器。
 	OAuth *OAuthManager
 }
 
-// NewAggregator 创建聚合器；opts 零值可用（默认 connector、无版本号）。
+// NewAggregator 使用零值选项时启用默认连接器，不配置 OAuth 管理器。
 func NewAggregator(repo Repository, opts AggregatorOptions) *Aggregator {
 	a := &Aggregator{
-		called: map[string]bool{}, seen: map[string]bool{}, catalogRevision: 1, // 版本 0 留给“尚无快照”的调用方，保证首次轮询必定拿到目录
+		called: map[string]bool{}, seen: map[string]bool{}, catalogRevision: 1, // 预留零版本，首次轮询总能拿到目录
 		repo:   repo,
 		ups:    make(map[int64]*upstream),
 		tools:  make(map[string]toolRef),
@@ -172,7 +166,6 @@ func (a *Aggregator) TestConnection(ctx context.Context, cfg domain.McpServer) (
 	count := 0
 	for _, err := range session.Tools(ctx, nil) {
 		if err != nil {
-			// 初始化成功但 tools/list 失败：如实上报失败，不能计成工具数
 			return domain.TestResult{Success: false, Error: err.Error(), DurationMs: time.Since(start).Milliseconds()}, nil
 		}
 		count++
@@ -180,10 +173,8 @@ func (a *Aggregator) TestConnection(ctx context.Context, cfg domain.McpServer) (
 	return domain.TestResult{Success: true, ToolCount: count, DurationMs: time.Since(start).Milliseconds()}, nil
 }
 
-// Close 停止 reconciler 并关闭全部上游会话（含 stdio 子进程）。
-// closed 置位先于拆除：此后 syncOnce 不再产生新连接、finishConnect 丢弃
-// 迟到的结果并立即关会话，wg.Add 全部收敛在持锁区段内，因此 wg.Wait
-// 返回时不存在漏关的会话。
+// Close 等待上游会话关闭，包括正在建立的连接。
+// 等待超时时返回上下文错误，剩余清理仍在后台进行。
 func (a *Aggregator) Close(ctx context.Context) error {
 	select {
 	case <-a.stopCh:

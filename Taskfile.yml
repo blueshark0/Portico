@@ -6,7 +6,7 @@ includes:
   darwin: ./build/darwin/Taskfile.yml
   linux: ./build/linux/Taskfile.yml
 
-# Optional machine-local overrides; this file is intentionally not committed.
+# Optional local settings stay out of version control.
 dotenv: ['.env.local']
 
 vars:

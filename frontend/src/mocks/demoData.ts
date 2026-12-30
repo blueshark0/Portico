@@ -1,9 +1,6 @@
-// 浏览器直连开发（`pnpm dev`，无 Wails 运行时）时的演示数据。
-// 通过 mockTransport 按 methodID 分发给前端，保证各页面有真实感的数据可看。
-// 数据刻意做成「看起来真实」：同一批请求日志派生统计、会话聚合与热力图，互相一致。
+// 浏览器预览中的统计、会话聚合和热力图共用同一批请求日志。
 
 export type MockProvider = {
-  // 与后端一致：稳定标识是 UUID 文本，新建时为空、由（模拟的）后端分配。
   id: string
   name: string
   apiUrl: string
@@ -38,7 +35,7 @@ export type MockRequestLog = {
   platform: string
   model: string
   response_model: string
-  // provider 是写入时的名称快照；provider_id 是关联用的稳定标识。
+  // 名称保留写入时的快照，关联只用供应商 ID。
   provider: string
   provider_id: string
   session_id: string
@@ -53,7 +50,7 @@ export type MockRequestLog = {
   duration_sec: number
   ttft_sec: number
   created_at: string
-  // 费用在写入时冻结：pricing_kind 为 exact / estimated / custom / none。
+  // 费用和计价来源在写入时冻结。
   total_cost: number
   has_pricing: boolean
   pricing_kind: string
@@ -84,7 +81,6 @@ export type MockMcpServer = {
 const dayMs = 24 * 60 * 60 * 1000
 const now = new Date()
 
-// created_at 形如 2026-11-03T08:12:31.000Z（UTC 字符串）
 const utcString = (d: Date) =>
   `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}T${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}:${String(d.getUTCSeconds()).padStart(2, '0')}.000Z`
 
@@ -292,8 +288,6 @@ export const mockProxyStatus: Record<string, { enabled: boolean; base_url: strin
   gemini: { enabled: false, base_url: 'http://127.0.0.1:18100' },
 }
 
-// ---- 请求日志：确定性伪随机，7 天共 ~120 条 ----
-
 type Rng = () => number
 const mulberry32 = (seed: number): Rng => {
   let a = seed >>> 0
@@ -308,7 +302,6 @@ const mulberry32 = (seed: number): Rng => {
 
 const pick = <T>(rng: Rng, items: readonly T[]): T => items[Math.floor(rng() * items.length)]
 
-// 与后端一致：会话与日志只记标识，展示时按当前配置取名称；配置里已没有该标识即视为已删除。
 export const mockProviderView = (platform: string, providerID: string) => {
   const provider = mockProfiles.find((p) => p.platform === platform)?.providers.find((item) => item.id === providerID)
   return provider
@@ -331,7 +324,7 @@ const buildLogs = (): MockRequestLog[] => {
 
   const logs: MockRequestLog[] = []
   let id = 1
-  const weights = [3, 4, 6, 7, 9, 11, 14] // 越近越多
+  const weights = [3, 4, 6, 7, 9, 11, 14]
   weights.forEach((count, dayOffset) => {
     const day = new Date(now.getTime() - dayOffset * dayMs)
     for (let i = 0; i < count; i++) {
@@ -374,7 +367,7 @@ const buildLogs = (): MockRequestLog[] => {
       })
     }
   })
-  // 默认「今日 + 成功」首屏同时展示真实差异、日期版本别名和空上游模型。
+  // 用当天可用的日志演示上游模型不匹配和日期别名两种情况。
   const todayKey = now.toISOString().slice(0, 10)
   const todaySupported = logs.filter((log) =>
     log.created_at.slice(0, 10) === todayKey && (log.platform === 'claude' || log.platform === 'codex'))
@@ -391,8 +384,6 @@ const buildLogs = (): MockRequestLog[] => {
       ? `${datedAlias.model}-20250929`
       : `${datedAlias.model}-2025-08-07`
   }
-  // 计价演示（今天、Claude Code）：未定价的 kimi-for-coding、按基础条目估算的带日期模型、
-  // 自定义价的 glm-5.1。费用写入时冻结，pricing_kind 记录计价来源。
   const claudeSession = sessions.find((item) => item.platform === 'claude')
   if (claudeSession) {
     const demoLog = (minutesAgo: number, model: string, extra: Partial<MockRequestLog>): MockRequestLog => ({
@@ -478,7 +469,7 @@ export const mockSessions = (platform: string) => {
     .sort((a, b) => (a.last_success_at < b.last_success_at ? 1 : -1))
 }
 
-// 计价演示数据：自定义价格、已下载的价格表与可参照的价格表条目（价格均为示例）。
+// 以下价格仅供演示。
 export const mockCustomPrices: Array<{
   model: string
   input_per_mtok: number

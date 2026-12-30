@@ -10,8 +10,7 @@ import (
 
 const requestLogProviderBatchSize = 500
 
-// ensureRequestLogProviderPendingIndex 让待回填队列的读取只与待回填行数成正比：
-// 建索引时全表扫描一次，之后新写入总带 provider_id，不会再进入这个部分索引。
+// 部分索引只保留待回填的旧行，建好后无需反复扫描全表。
 func ensureRequestLogProviderPendingIndex(db *sql.DB) error {
 	requestLogWriteMu.Lock()
 	defer requestLogWriteMu.Unlock()
@@ -19,9 +18,8 @@ func ensureRequestLogProviderPendingIndex(db *sql.DB) error {
 	return err
 }
 
-// RunRequestLogProviderMaintenance 为升级前写入的日志回填供应商标识。耗时与历史行数
-// 成正比，所以放在启动后的后台维护里，不阻塞窗口出现；中途退出下次启动继续。
-// 回填完成前，这些旧行在按供应商筛选时暂时不可见，其余查询不受影响。
+// RunRequestLogProviderMaintenance 在后台分批回填供应商标识，中断后可在下次启动继续。
+// 待回填的记录暂时不会出现在按供应商筛选的结果中。
 func RunRequestLogProviderMaintenance() error {
 	db, err := storage.DB(storage.RequestLogDBName)
 	if err != nil {
@@ -33,10 +31,8 @@ func RunRequestLogProviderMaintenance() error {
 	return backfillRequestLogProviderIDs(db)
 }
 
-// backfillRequestLogProviderIDs 按 kernel.LegacyProviderID(平台, 名称快照) 换算旧行的标识：
-// 旧版本禁止改名，名称就是旧数据的事实标识，换算结果与 app.db、session.db 的迁移一致。
-// 名称对不上现存供应商的旧行也会得到标识，只是查不到对应供应商，筛选时显示为已删除。
-// 名称为空的行写入空字符串，离开待回填队列。
+// 旧版禁止改名，按平台和名称快照换算的标识须与配置和会话迁移一致。已删除的供应商也保留标识。
+// 没有名称的行写入空串，区别于待回填的 NULL。
 func backfillRequestLogProviderIDs(db *sql.DB) error {
 	var afterID int64
 	total := 0

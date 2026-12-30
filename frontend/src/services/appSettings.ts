@@ -1,7 +1,6 @@
 import { fetchAppPreferences, saveAppPreferences } from './routing'
 
-// 应用级偏好。默认供应商不在这里：它属于各平台的路由配置，按供应商标识
-// 在供应商页与快速切换中直接修改，保存偏好时不会触碰路由配置。
+// 默认供应商属于各平台的路由配置，保存应用偏好时不得改写。
 export type AppSettings = {
   show_heatmap: boolean
   show_home_title: boolean

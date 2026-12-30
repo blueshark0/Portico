@@ -10,12 +10,10 @@ import (
 	"strings"
 )
 
-// relayResponseHook 观察响应片段；返回 false 时仅对流式响应跳过写出。
-// 当前 relay 的 hook 都只观察并原样返回数据，不能用 parse→marshal 改写响应；
-// 非流式路径边读边转发，hook 在读完后才看到完整 body，其返回值被忽略。
+// hook 必须保留原始字节，重新序列化可能丢失未知字段。
+// 只有未压缩的 SSE 转发路径使用 hook 的返回值，返回 false 会跳过当前片段。
 type relayResponseHook func(data []byte) (bool, []byte)
 
-// bufferedCopyChunkSize 是非流式响应转发时单次读取的大小。
 const bufferedCopyChunkSize = 32 * 1024
 
 func copyUpstreamResponseHeaders(dst, src http.Header) {
@@ -31,7 +29,7 @@ func writeUpstreamResponseHeaders(w http.ResponseWriter, resp *http.Response) {
 	w.WriteHeader(resp.StatusCode)
 }
 
-// 只有成功的 SSE 响应按行观察，非流式 JSON 和错误体整体交给 hook。
+// 只有成功的 SSE 响应按行处理，标为 SSE 的错误响应仍按普通响应处理。
 func writeUpstreamResponse(w http.ResponseWriter, resp *http.Response, hook relayResponseHook) (int64, error) {
 	if resp.Body == nil {
 		writeUpstreamResponseHeaders(w, resp)
@@ -49,12 +47,8 @@ func writeUpstreamResponse(w http.ResponseWriter, resp *http.Response, hook rela
 	return writeBufferedUpstreamResponse(w, resp, hook)
 }
 
-// writeBufferedUpstreamResponse 也用于非 2xx：即使上游声明了 SSE，错误响应仍按
-// 原来的非流式路径透传，并让 collector 看到完整错误体。
-//
-// 字节一到就转发给客户端，不再先 io.ReadAll 读完整个 body 再写：大响应的
-// 首字节不必等上游发完。hook（usage 解析、首包计时、错误体收集）仍只在读完后
-// 拿到一份完整 body，保证非流式 JSON 不被切碎；无 hook 时不保留副本。
+// 边读边转发以降低首字节延迟。JSON 解析需要完整响应，故在结束时一次性交给 hook。
+// 读写中断时，hook 仍能拿到已读部分。
 func writeBufferedUpstreamResponse(w http.ResponseWriter, resp *http.Response, hook relayResponseHook) (int64, error) {
 	writeUpstreamResponseHeaders(w, resp)
 	if resp.Body == nil {
@@ -105,9 +99,7 @@ func observeBufferedResponse(hook relayResponseHook, body []byte) {
 	hook(body)
 }
 
-// writeSSEUpstreamResponse 使用小缓冲读取首行，但不等待凑满 1024 字节。
-// 首行只有在小于 1024 字节、EOF 且没有换行时才进入旧的伪 SSE 兼容分支；
-// 正常 SSE 首行收到后即可开始转发。
+// 读到首行换行符即可转发，等待缓冲区填满会阻塞短事件。
 func writeSSEUpstreamResponse(w http.ResponseWriter, resp *http.Response, hook relayResponseHook) (int64, error) {
 	reader := bufio.NewReaderSize(resp.Body, 1024)
 	firstLine, readErr := reader.ReadSlice('\n')
@@ -115,8 +107,7 @@ func writeSSEUpstreamResponse(w http.ResponseWriter, resp *http.Response, hook r
 		return 0, fmt.Errorf("read upstream SSE response: %w", readErr)
 	}
 	if errors.Is(readErr, io.EOF) && len(firstLine) < 1024 && !bytes.Contains(firstLine, []byte("\n")) {
-		// 某些中转站把普通 JSON 标成 text/event-stream。保留旧的 Content-Type
-		// 兼容行为，同时让 token hook 看到完整 JSON。
+		// 某些中转站把单行 JSON 标成 SSE，仅在短响应无换行结束时修正类型。
 		resp.Header.Set("Content-Type", "application/json")
 		writeUpstreamResponseHeaders(w, resp)
 		return writeResponseBytes(w, firstLine, hook, true)
@@ -124,8 +115,7 @@ func writeSSEUpstreamResponse(w http.ResponseWriter, resp *http.Response, hook r
 
 	writeUpstreamResponseHeaders(w, resp)
 	if errors.Is(readErr, bufio.ErrBufferFull) {
-		// ReadSlice 的片段指向 reader 内部缓冲；继续读之前先复制，且保留
-		// 完整行给 hook，不能把长行拆成多个 usage/事件片段。
+		// 继续读取会覆盖 ReadSlice 返回的缓冲区，先复制前缀再拼成完整事件行。
 		prefix := append([]byte(nil), firstLine...)
 		remainder, err := reader.ReadBytes('\n')
 		firstLine = append(prefix, remainder...)
@@ -145,7 +135,7 @@ func writeSSEUpstreamResponse(w http.ResponseWriter, resp *http.Response, hook r
 			}
 		}
 		if lineErr != nil {
-			// EOF 前可能有没有空行的最后一行；读错时也把已读到的片段交给客户端。
+			// 流可能在事件分隔空行之前结束或中断，仍需刷出已写的片段。
 			flushUpstreamResponse(w)
 			if errors.Is(lineErr, io.EOF) {
 				return total, nil
@@ -159,7 +149,7 @@ func writeSSEUpstreamResponse(w http.ResponseWriter, resp *http.Response, hook r
 func writeSSELine(w http.ResponseWriter, line []byte, hook relayResponseHook) (int64, error) {
 	trimmedLine := bytes.TrimRight(line, "\n")
 	if len(trimmedLine) == 0 {
-		// 与旧实现一致：纯换行的空行不经过 hook，但原样写出。
+		// 纯换行是事件分隔符，必须原样写出。
 		return writeResponseBytes(w, line, nil, false)
 	}
 

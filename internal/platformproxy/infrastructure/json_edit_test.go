@@ -103,8 +103,6 @@ func TestJSONFieldEditsRejectInvalidParentWithoutChangingInput(t *testing.T) {
 	}
 }
 
-// sjson 往根对象追加新键时会丢掉根对象之后的空白。新增再删除必须能逐字节
-// 还原，所以这段空白（通常是结尾换行）要原样保留。
 func TestJSONFieldEditsKeepTrailingWhitespace(t *testing.T) {
 	bodies := map[string]string{
 		"紧凑":  `{"a":1}`,

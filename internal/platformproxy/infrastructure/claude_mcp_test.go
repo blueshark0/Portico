@@ -91,8 +91,7 @@ func TestClaudeInjectIdempotentSkipsWrite(t *testing.T) {
 	if err := m.InjectMcp(); err != nil {
 		t.Fatal(err)
 	}
-	// 把 home 目录设为只读：若第二次注入仍尝试写盘（tmp+rename）会失败，
-	// 幂等跳过则安然无恙。
+	// 普通用户在只读目录中无法创建临时文件，重复写入会报错。
 	home, _ := os.UserHomeDir()
 	if err := os.Chmod(home, 0o555); err != nil {
 		t.Fatal(err)
@@ -123,7 +122,6 @@ func TestClaudeRemoveOnlyOwnEntry(t *testing.T) {
 	if _, ok := servers["user-own"]; !ok {
 		t.Fatal("用户条目应保留")
 	}
-	// 再移除用户条目后整个 mcpServers 键应消失
 	if err := m.RemoveMcp(); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +142,6 @@ func TestClaudeRemoveEmptiesServersKey(t *testing.T) {
 	if _, ok := raw["mcpServers"]; ok {
 		t.Fatal("mcpServers 空了应整键移除")
 	}
-	// 文件不存在时 Remove 为 no-op
 	_ = os.Remove(claudeConfigPath(t))
 	if err := m.RemoveMcp(); err != nil {
 		t.Fatalf("缺失文件 Remove 应无错误: %v", err)
@@ -173,8 +170,7 @@ func TestClaudeCorruptFileRefusesOverwrite(t *testing.T) {
 	}
 }
 
-// EnableProxy/DisableProxy（操作 ~/.claude/settings.json）不应触碰
-// ~/.claude.json 里的 MCP 条目——两者生命周期正交。
+// 代理设置和用户级 MCP 服务保存在不同的文件中。
 func TestClaudeProxyToggleKeepsMcpEntry(t *testing.T) {
 	m := newClaudeManager(t)
 	if err := m.InjectMcp(); err != nil {

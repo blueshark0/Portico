@@ -55,7 +55,6 @@ func TestVersionedTTLCacheRejectsResultComputedBeforeWrite(t *testing.T) {
 	var version uint64
 	cache := newVersionedTTLCache(time.Minute, func(input string) string { return input }, func() uint64 { return version })
 
-	// 查询开始前读到版本 0，查询期间发生写入，结果不能被当作最新缓存。
 	before := cache.Version()
 	version++
 	cache.SetVersion("key", "stale", before)

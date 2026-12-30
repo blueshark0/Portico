@@ -68,8 +68,7 @@ func TestApplyProviderCredentialsInjectsUnconditionally(t *testing.T) {
 		APIKeys: []routingdomain.ProviderAPIKey{{ID: "other", Value: "sk-other"}, {ID: "active", Value: "sk-provider"}},
 	}
 
-	// 客户端只带 x-api-key（未带 Authorization）时：旧实现既不注入供应商
-	// key、又把用户真实 key 透传给第三方——新实现必须两者都纠正。
+	// 客户端只发 API key 时，也不能把用户密钥透传给第三方。
 	claudeHeaders := map[string]string{"X-Api-Key": "sk-user-real"}
 	applyProviderCredentials(claudeHeaders, kernel.PlatformClaude, provider)
 	if claudeHeaders["Authorization"] != "Bearer sk-provider" {
@@ -79,8 +78,6 @@ func TestApplyProviderCredentialsInjectsUnconditionally(t *testing.T) {
 		t.Fatalf("X-Api-Key = %q, want provider key", claudeHeaders["X-Api-Key"])
 	}
 
-	// Gemini：只注入 canonical 的 X-Goog-Api-Key，客户端占位头必须被清除，
-	// 不能出现两个大小写不同、取值不同的认证头并存。
 	geminiHeaders := map[string]string{"X-Goog-Api-Key": "portico"}
 	applyProviderCredentials(geminiHeaders, kernel.PlatformGemini, provider)
 	if geminiHeaders["X-Goog-Api-Key"] != "sk-provider" {
@@ -90,7 +87,7 @@ func TestApplyProviderCredentialsInjectsUnconditionally(t *testing.T) {
 		t.Fatal("gemini must not receive Authorization header")
 	}
 
-	// 供应商未配置 key：仅剥离客户端凭证，不注入空值；显式空集合不能回退到旧镜像。
+	// 显式清空密钥列表后不能再使用旧的单密钥字段。
 	emptyProvider := &routingdomain.Provider{APIKey: "sk-stale", APIKeys: []routingdomain.ProviderAPIKey{}}
 	headers := map[string]string{"Authorization": "Bearer portico"}
 	applyProviderCredentials(headers, kernel.PlatformCodex, emptyProvider)

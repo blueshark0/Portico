@@ -10,22 +10,13 @@ import (
 	"portico/internal/shared/kernel"
 )
 
-// SessionUsageQuerier 返回指定平台有效会话的 request_log 聚合，见
-// observability/infrastructure.SessionUsageForSessions。
+// SessionUsageQuerier 只聚合当前有效绑定的请求日志。
 type SessionUsageQuerier interface {
 	SessionUsageForSessions(platform string, sessionIDs []string) (map[string]observabilitydomain.SessionUsage, error)
 }
 
-// SessionMetadataReader 读取本地 CLI 的展示信息；失败时列表仍返回绑定与用量。
+// SessionMetadataReader 可以在返回错误时保留部分会话的展示信息。
 type SessionMetadataReader func(sessionIDs []string) (map[string]sessiondomain.SessionMetadata, error)
-
-// sessionProvider 是会话绑定供应商的展示字段。removed 只在确认当前配置里
-// 没有这个标识时为 true；读取配置失败时名称为空、removed 为 false。
-type sessionProvider struct {
-	id      kernel.ProviderID
-	name    string
-	removed bool
-}
 
 // SessionSummary 是会话绑定 + 用量聚合的视图模型：前端用它把不可读的
 // 原始 session_id 换成请求数/tokens/费用/模型等可读字段。
@@ -87,23 +78,18 @@ func (f *SessionFacade) ListRecent(limit int) ([]RecentSession, error) {
 	catalog := loadProviderCatalog(f.providers)
 	items := make([]RecentSession, 0, len(bindings))
 	for _, binding := range bindings {
-		provider := sessionProviderFrom(catalog, binding.Platform, binding.ProviderID)
+		providerName, _, providerRemoved := catalog.resolve(binding.Platform, binding.ProviderID)
 		items = append(items, RecentSession{
 			Platform:        binding.Platform,
 			SessionID:       binding.SessionID,
-			ProviderID:      provider.id,
-			ProviderName:    provider.name,
-			ProviderRemoved: provider.removed,
+			ProviderID:      binding.ProviderID,
+			ProviderName:    providerName,
+			ProviderRemoved: providerRemoved,
 			LastSuccessAt:   binding.LastSuccessAt,
 			CreatedAt:       binding.CreatedAt,
 		})
 	}
 	return items, nil
-}
-
-func sessionProviderFrom(catalog providerCatalog, platform string, id kernel.ProviderID) sessionProvider {
-	name, _, removed := catalog.resolve(platform, id)
-	return sessionProvider{id: id, name: name, removed: removed}
 }
 
 func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error) {
@@ -146,13 +132,13 @@ func (f *SessionFacade) ListByPlatform(platform string) ([]SessionSummary, error
 			models = []string{}
 		}
 		metadata := metadataBySession[binding.SessionID]
-		provider := sessionProviderFrom(catalog, binding.Platform, binding.ProviderID)
+		providerName, _, providerRemoved := catalog.resolve(binding.Platform, binding.ProviderID)
 		summaries = append(summaries, SessionSummary{
 			Platform:         binding.Platform,
 			SessionID:        binding.SessionID,
-			ProviderID:       provider.id,
-			ProviderName:     provider.name,
-			ProviderRemoved:  provider.removed,
+			ProviderID:       binding.ProviderID,
+			ProviderName:     providerName,
+			ProviderRemoved:  providerRemoved,
 			LastSuccessAt:    binding.LastSuccessAt,
 			CreatedAt:        binding.CreatedAt,
 			Requests:         usage.Requests,

@@ -68,7 +68,7 @@ func TestFingerprint(t *testing.T) {
 	if a.Fingerprint() == b.Fingerprint() {
 		t.Fatal("配置变化指纹应变化")
 	}
-	// Enabled/Position 不影响连接，不应进入指纹
+	// 启停由同步逻辑单独处理，排序变化也无需重建会话。
 	c := a
 	c.Enabled = !a.Enabled
 	c.Position = a.Position + 1
@@ -91,7 +91,6 @@ func TestSanitizeToolSegment(t *testing.T) {
 			t.Errorf("SanitizeToolSegment(%q) = %q, want %q", in, got, want)
 		}
 	}
-	// 幂等
 	for in := range cases {
 		once := SanitizeToolSegment(in)
 		if twice := SanitizeToolSegment(once); twice != once {
@@ -104,7 +103,6 @@ func TestPublicToolName(t *testing.T) {
 	if got := PublicToolName("fs", "read file"); got != "fs__read_file" {
 		t.Fatalf("got %q", got)
 	}
-	// 超长：确定性 + 64 上限
 	longTool := strings.Repeat("t", 100)
 	got := PublicToolName("srv", longTool)
 	if len(got) != MaxPublicToolNameLen {
@@ -117,7 +115,6 @@ func TestPublicToolName(t *testing.T) {
 	if other == got {
 		t.Fatal("不同输入哈希后缀应不同")
 	}
-	// 恰好边界
 	exact := strings.Repeat("t", MaxPublicToolNameLen-len("srv")-2)
 	if got := PublicToolName("srv", exact); len(got) != MaxPublicToolNameLen || strings.Count(got, "_") > len(exact)+2 {
 		t.Fatalf("边界长度不应触发截断: %q", got)
@@ -157,14 +154,13 @@ func TestMcpServerValidateOAuth(t *testing.T) {
 }
 
 func TestMcpServerNormalizeOAuth(t *testing.T) {
-	// stdio 没有 OAuth：相关字段一律清空。
 	stdio := McpServer{Name: "a", Type: ServerTypeStdio, Command: "c", AuthType: AuthTypeOAuth, OAuthClientName: "x", OAuthClientID: "id"}
 	stdio.Normalize()
 	if stdio.AuthType != AuthTypeNone || stdio.OAuthClientName != "" || stdio.OAuthClientID != "" {
 		t.Fatalf("stdio 应清理 OAuth 字段: %+v", stdio)
 	}
 
-	// 认证方式不是 oauth 时不保留客户端身份，避免切换回来时带着过期的值。
+	// 离开显式 OAuth 模式时清除客户端身份，避免切回时复用旧值。
 	plain := McpServer{Name: "b", Type: ServerTypeHTTP, URL: "https://x/mcp", OAuthClientName: "x", OAuthClientID: "id", OAuthClientSecret: "s"}
 	plain.Normalize()
 	if plain.OAuthClientName != "" || plain.OAuthClientID != "" || plain.OAuthClientSecret != "" {
@@ -186,7 +182,6 @@ func TestMcpServerNormalizeOAuth(t *testing.T) {
 }
 
 func TestFingerprintOAuth(t *testing.T) {
-	// 未启用 OAuth 的既有配置：指纹与新增字段之前保持一致，升级不会触发重连。
 	legacy := McpServer{Name: "s", Type: ServerTypeHTTP, URL: "https://x/mcp", TimeoutSec: 30}
 	// 该值取自引入 OAuth 字段之前的实现。
 	const legacyFingerprint = "3b91a623590b28c419b987fe2088cd4d"

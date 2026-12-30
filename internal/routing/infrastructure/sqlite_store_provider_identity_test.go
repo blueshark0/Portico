@@ -162,7 +162,6 @@ func TestMigrateProviderIdentityConvertsV1Profiles(t *testing.T) {
 		t.Fatalf("default pointing to a missing row must become nil, got %v", *codex.DefaultProviderID)
 	}
 
-	// 新表的 UNIQUE(id) 让跨平台重复标识在落库时失败。
 	if _, err := db.Exec(`INSERT INTO providers(platform, id, name, position) VALUES ('gemini', ?, 'Dup', 1)`, alphaID.String()); err == nil {
 		t.Fatal("expected UNIQUE(id) to reject a duplicate id on another platform")
 	}
@@ -193,7 +192,6 @@ func TestMigrateProviderIdentityConvertsV1Profiles(t *testing.T) {
 	}
 	_ = storage.CloseConnection(backupName)
 
-	// 再次启动：形态已是新版，不重复迁移、不再备份、数据不变。
 	if err := store.EnsureSchema(); err != nil {
 		t.Fatalf("second EnsureSchema: %v", err)
 	}
@@ -209,7 +207,7 @@ func TestMigrateProviderIdentityConvertsV1Profiles(t *testing.T) {
 	}
 }
 
-// 迁移失败时整个事务回滚：库仍是旧版本可以打开的形态，启动中止而不是带着半成品继续。
+// 损坏的映射方案会在重建供应商表时触发错误，先前重建的路由配置表也要回滚。
 func TestMigrateProviderIdentityRollsBackOnFailure(t *testing.T) {
 	db, dbName, _ := openV1ProfileDB(t, `
 		INSERT INTO providers(platform, id, name, position, model_mapping_schemes_json) VALUES
@@ -262,7 +260,7 @@ func TestSQLiteStoreSaveProfileAllowsSwappingNames(t *testing.T) {
 		t.Fatalf("seed profile: %v", err)
 	}
 
-	// 互换 + 链式改名：每一步单独看都会撞上 UNIQUE(platform, name)。
+	// 轮换名称时，每个目标名称都已被同平台的另一家供应商占用。
 	profile.Providers[0].Name = "Beta"
 	profile.Providers[1].Name = "Gamma"
 	profile.Providers[2].Name = "Alpha"

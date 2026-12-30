@@ -1,6 +1,3 @@
-// 浏览器直连开发（`pnpm dev`）时 Wails 运行时不可用，
-// 这里通过 setTransport 拦截全部 binding 调用并按 methodID 返回演示数据。
-// `wails3 task dev` 走真实运行时，不会进入此分支（见 main.ts 的探测）。
 import { skillHandlers } from './skills'
 import { pluginHandlers } from './plugins'
 import { setTransport } from '@wailsio/runtime'
@@ -37,7 +34,7 @@ const inRange = (createdAt: string, rangeKey: string): boolean => {
   return key >= dayKey(cutoff.toISOString())
 }
 
-// 与后端一致：按供应商标识筛选，返回前把名称快照换成当前名称（已删除的保留快照）。
+// 供应商改名后显示新名称，删除后保留日志中的名称快照。
 const withCurrentProviderNames = (logs: typeof mockRequestLogs) =>
   clone(logs).map((log) => {
     const view = mockProviderView(log.platform, log.provider_id)
@@ -130,21 +127,20 @@ const syncMockActiveMapping = (provider: any) => {
 let catalogRevision = 1
 let catalogFingerprint = ''
 
-// 演示模式下已“授权”的 OAuth 服务。
 const mockMcpAuthorized = new Set<number>()
 
-// methodID → handler；未知 ID 返回 null（与真实运行时「方法存在但零值」行为接近）。
+// 键为 Wails 生成的绑定方法 ID。未模拟的方法返回 null。
 const handlers: Record<number, (...args: any[]) => any> = {
   ...skillHandlers,
   ...pluginHandlers,
-  // accountusagefacade：仅在显式点击查询/刷新时执行，不访问真实网络。
+  // accountusagefacade 只模拟配额查询，不访问供应商。
   3666572371: async (platform: string, providerID: string) => {
     const { provider } = mockProviderFor(platform, providerID)
     let official = false
     try {
       const parsed = new URL(provider.apiUrl)
       official = parsed.protocol === 'https:' && parsed.hostname === 'api.kimi.com'
-    } catch { /* 非官方演示配置不显示入口，也不会产生配额数据。 */ }
+    } catch { /* 无效地址按不支持查询处理。 */ }
     if (!official) return { errorCode: 'unsupported_provider' }
     const keys = provider.apiKeys !== undefined
       ? provider.apiKeys
@@ -170,7 +166,7 @@ const handlers: Record<number, (...args: any[]) => any> = {
     return clone(profile ?? { platform, defaultProviderId: null, providers: [] })
   },
   1086826521: (profile: any) => {
-    // 与后端 SaveProfile 一致：新建供应商提交空标识，由后端分配。
+    // 模拟后端在首次保存时分配供应商 ID。
     const saved = clone(profile)
     for (const provider of saved.providers ?? []) {
       if (!provider.id) provider.id = mockProviderID()
@@ -418,7 +414,7 @@ const handlers: Record<number, (...args: any[]) => any> = {
         toolCount: live ? mockMcpTools.filter((tool) => tool.serverId === server.id).length : 0,
       }
     }),
-  // StartOAuth：演示模式没有真实授权服务器，稍后直接视为授权完成。
+  // StartOAuth 在预览中模拟授权成功，无需等待浏览器回调。
   1330205088: async (id: number) => {
     await delay(300)
     window.setTimeout(() => mockMcpAuthorized.add(id), 3000)
@@ -483,7 +479,7 @@ const handlers: Record<number, (...args: any[]) => any> = {
     return { entries: clone(entries), next_offset: text, file_size: text, reset: offset === 0, truncated: false }
   },
 
-  // pricingfacade（内存版：价格变化只影响之后的新请求，演示日志不会被改写）
+  // pricingfacade 只更新内存中的价格，演示日志不重新计价。
   1191674103: () => pricingInfo(),
   318970384: () => clone(mockCustomPrices),
   3492803796: (price: (typeof mockCustomPrices)[number]) => {
@@ -553,7 +549,7 @@ export const installMockTransport = () => {
     call: async (objectID: number, method: number, _windowName: string, args: any) => {
       await delay(60)
       if (objectID === 10) return null // CancelCall
-      // Browser.OpenURL：预览时在新标签页打开，只放行 http(s)。
+      // 浏览器预览只允许 Browser.OpenURL 打开 HTTP(S) 链接。
       if (objectID === 9 && method === 0) {
         const url = typeof args?.url === 'string' ? args.url : ''
         if (/^https?:\/\//i.test(url)) window.open(url, '_blank', 'noopener,noreferrer')

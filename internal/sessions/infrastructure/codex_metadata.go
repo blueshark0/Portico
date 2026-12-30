@@ -139,7 +139,7 @@ func readCodexIndex(path string, wanted map[string]bool, result map[string]sessi
 		return err
 	}
 	defer f.Close()
-	// 改名会追加记录。只读取尾部，忽略不完整的行，同一 ID 以最后一次命名为准。
+	// 改名会追加记录，同一 ID 取索引尾部最后一条有效的非空标题。
 	info, err := f.Stat()
 	if err != nil {
 		return err

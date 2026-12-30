@@ -13,8 +13,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// 重定向往不同 host 时不得重放凭证头（Go 的跨域剥离发生在 transport 之前，
-// 只能靠 transport 自己判断目标 host）。
 func TestStaticHeaderRoundTripperRedirectSafety(t *testing.T) {
 	var targetSawAuth atomic.Value
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -28,7 +26,6 @@ func TestStaticHeaderRoundTripperRedirectSafety(t *testing.T) {
 			http.Redirect(w, r, target.URL, http.StatusFound)
 			return
 		}
-		// 同源路径：应带上注入的凭证
 		if r.Header.Get("Authorization") != "Bearer secret" {
 			t.Error("同源请求应注入 Authorization")
 		}
@@ -57,7 +54,6 @@ func TestStaticHeaderRoundTripperRedirectSafety(t *testing.T) {
 	}
 }
 
-// 上游发出 tools/list_changed 时，connector 的回调应携带正确的 serverID。
 func TestDefaultConnectorListChangedCallback(t *testing.T) {
 	server := mcp.NewServer(&mcp.Implementation{Name: "up", Version: "v0"}, &mcp.ServerOptions{HasTools: true})
 	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil))

@@ -149,7 +149,7 @@ func TestSQLiteStoreEnsureSchema_MigratesLegacyProviderColumns(t *testing.T) {
 		}
 	}
 
-	// 升级前已经归档的记录没有可靠时间，保持 NULL 而不是回填迁移时间。
+	// 模拟缺少归档时间的旧记录，读取时应保留未知状态。
 	if _, err := db.Exec(`INSERT INTO providers(platform, id, name, position, archived)
 		VALUES ('claude', 1, 'legacy-archived', 1, 1)`); err != nil {
 		t.Fatalf("seed legacy archived provider: %v", err)
@@ -208,8 +208,7 @@ func TestSQLiteStoreEnsureSchema_MigratesModelMappingSchemesOnce(t *testing.T) {
 		t.Fatalf("unexpected migrated mapping schemes: %+v", provider)
 	}
 
-	// Simulate deleting every scheme. Reopening the store must not backfill the
-	// compatibility mirror again after the one-time migration has completed.
+	// 清空所有方案后，再次初始化不能恢复已删除的方案。
 	if _, err := db.Exec(`UPDATE providers SET model_mapping_schemes_json = '[]',
 		active_model_mapping_scheme = '', model_mapping_json = '{}' WHERE platform = 'claude' AND name = 'legacy'`); err != nil {
 		t.Fatalf("clear migrated schemes: %v", err)
@@ -268,7 +267,7 @@ func TestSQLiteStoreEnsureSchema_MigratesAPIKeysOnce(t *testing.T) {
 		t.Fatalf("unexpected migrated API keys: %+v", provider)
 	}
 
-	// 模拟用户清空集合；兼容列即使残留旧值，完成标记也禁止再次回填。
+	// 清空密钥后，即使兼容列残留旧值，迁移完成标记也能阻止再次回填。
 	if _, err := db.Exec(`UPDATE providers SET api_keys_json = '[]', active_api_key_id = '',
 		api_key = 'deleted-secret' WHERE platform = 'claude' AND name = 'legacy'`); err != nil {
 		t.Fatalf("clear migrated API keys: %v", err)

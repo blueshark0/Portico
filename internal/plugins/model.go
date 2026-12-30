@@ -156,6 +156,17 @@ func (p *Plugin) item(id string) *Resource {
 	}
 	return nil
 }
+func (st *library) createPlugin(name string, p Plugin) (*Plugin, error) {
+	p.ID = uuid.NewString()
+	if name == "" {
+		name = p.Name
+	}
+	if err := st.rename(&p, name); err != nil {
+		return nil, err
+	}
+	st.Plugins = append(st.Plugins, p)
+	return st.find(p.ID), nil
+}
 func (st *library) rename(p *Plugin, name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {

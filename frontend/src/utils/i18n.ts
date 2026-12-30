@@ -1,4 +1,3 @@
-// src/i18n.ts
 import { createI18n } from 'vue-i18n'
 import { Locale, availableLocales, loadLocaleMessages } from '../locales'
 
@@ -7,8 +6,8 @@ const LOCALE_STORAGE_KEY = 'portico-locale'
 const isBrowser = typeof window !== 'undefined'
 
 export const i18n = createI18n({
-  legacy: false, // 使用 Composition API
-  locale: defaultLocale, // 默认语言
+  legacy: false,
+  locale: defaultLocale,
   fallbackLocale: 'en',
   messages: {},
 })

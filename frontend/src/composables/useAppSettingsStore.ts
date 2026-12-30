@@ -22,28 +22,24 @@ const normalizeAppSettings = (settings?: Partial<AppSettings> | null): AppSettin
   proxy_url: settings?.proxy_url ?? DEFAULT_APP_SETTINGS.proxy_url,
 })
 
-const cloneAppSettings = (settings: AppSettings): AppSettings => ({
-  ...normalizeAppSettings(settings),
-})
-
 const loadSettings = async (force = false): Promise<AppSettings> => {
   if (loadPromise) {
     return loadPromise
   }
   if (initialized.value && !force) {
-    return cloneAppSettings(appSettings.value)
+    return normalizeAppSettings(appSettings.value)
   }
 
-  const previous = cloneAppSettings(appSettings.value)
+  const previous = normalizeAppSettings(appSettings.value)
   loadPromise = (async () => {
     loading.value = true
     try {
       const settings = normalizeAppSettings(await fetchAppSettings())
       appSettings.value = settings
       initialized.value = true
-      return cloneAppSettings(settings)
+      return normalizeAppSettings(settings)
     } catch (error) {
-      appSettings.value = initialized.value ? previous : cloneAppSettings(DEFAULT_APP_SETTINGS)
+      appSettings.value = initialized.value ? previous : normalizeAppSettings(DEFAULT_APP_SETTINGS)
       throw error
     } finally {
       loading.value = false
@@ -55,7 +51,7 @@ const loadSettings = async (force = false): Promise<AppSettings> => {
 }
 
 const updateSettings = async (partial: Partial<AppSettings>): Promise<AppSettings> => {
-  const previous = cloneAppSettings(appSettings.value)
+  const previous = normalizeAppSettings(appSettings.value)
   const nextSettings = normalizeAppSettings({
     ...appSettings.value,
     ...partial,
@@ -67,7 +63,7 @@ const updateSettings = async (partial: Partial<AppSettings>): Promise<AppSetting
     const saved = normalizeAppSettings(await saveAppSettings(nextSettings))
     appSettings.value = saved
     initialized.value = true
-    return cloneAppSettings(saved)
+    return normalizeAppSettings(saved)
   } catch (error) {
     appSettings.value = previous
     throw error

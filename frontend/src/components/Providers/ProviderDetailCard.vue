@@ -54,13 +54,13 @@ const activeMappingName = computed(() => activeSchemeOf(props.entry.provider)?.n
 const selectMapping = (event: Event) => {
   const select = event.target as HTMLSelectElement
   const name = select.value
-  // 受控展示已保存值；只有保存成功并回填 Provider 后才切换显示。
+  // 保存成功前保留原选项，避免显示未生效的方案。
   select.value = activeMappingName.value
   if (props.mappingBusy || props.mappingDisabled || name === activeMappingName.value) return
   emit('select-mapping', name)
 }
 
-// 官网只显示主机部分，悬停看完整地址。不合法的旧值照样展示，点击时由 openExternal 再校验并提示。
+// 无法解析的旧官网地址仍显示原值。点击时再次校验，失败后由详情卡提示。
 const officialSite = computed(() => {
   const raw = props.entry.provider.officialSite?.trim() ?? ''
   if (!raw) return null

@@ -16,8 +16,6 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// ---- 交互授权 ----
-
 type callbackResult struct {
 	code    string
 	state   string
@@ -29,15 +27,14 @@ type callbackResult struct {
 type oauthFlow struct {
 	serverID int64
 	cancel   context.CancelFunc
-	result   chan callbackResult // 容量 1：回调至多投递一次
-	done     chan struct{}       // Authorize 返回后关闭
+	result   chan callbackResult // 每次授权至多收到一次回调
+	done     chan struct{}       // 流程结束时关闭，包括准备阶段失败
 	err      error               // done 关闭后有效
 
-	published bool // 授权 URL 已交给调用方（受 OAuthManager.mu 保护）
+	published bool // 授权地址已可发送，受 OAuthManager.mu 保护
 }
 
-// Begin 为一个已落库的服务发起交互授权，返回需要在浏览器中打开的授权 URL。
-// 之后的换令牌在后台完成，结果经 notifier 通知聚合器。
+// Begin 为已保存的服务或临时草稿生成浏览器授权地址，随后在后台等候回调并换取令牌。
 func (m *OAuthManager) Begin(ctx context.Context, cfg domain.McpServer) (string, error) {
 	if cfg.ID == 0 {
 		return "", errors.New("请先保存服务配置再授权")
@@ -98,7 +95,7 @@ func (m *OAuthManager) Begin(ctx context.Context, cfg domain.McpServer) (string,
 	}
 }
 
-// DetectOAuth 只探测用户选中的 MCP 端点，不发起发现、注册或浏览器登录。
+// DetectOAuth 检查上游质询，必要时查询同源资源元数据，不注册客户端或启动登录。
 func (m *OAuthManager) DetectOAuth(ctx context.Context, cfg domain.McpServer) bool {
 	if cfg.Type != domain.ServerTypeHTTP || cfg.AuthType != domain.AuthTypeAuto || cfg.Validate() != nil {
 		return false
@@ -113,7 +110,7 @@ func (m *OAuthManager) DetectOAuth(ctx context.Context, cfg domain.McpServer) bo
 	return true
 }
 
-// probe 发一次不带凭证的 initialize，取得上游的 401 质询（其中指向资源元数据）。
+// 探测请求携带配置的静态头，不额外附加 OAuth 令牌。
 func (m *OAuthManager) probe(ctx context.Context, cfg domain.McpServer) (*http.Request, *http.Response, error) {
 	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"portico","version":%q}}}`, m.appVersion)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL, strings.NewReader(body))
@@ -174,20 +171,19 @@ func (m *OAuthManager) interactiveConfig(cfg domain.McpServer, flow *oauthFlow, 
 			RedirectURIs:            []string{m.redirectURL},
 			GrantTypes:              []string{"authorization_code", "refresh_token"},
 			ResponseTypes:           []string{"code"},
-			TokenEndpointAuthMethod: "none", // 本机应用保守不住密钥，按公共客户端注册
+			TokenEndpointAuthMethod: "none", // 桌面应用无法保管共享密钥，按公共客户端注册
 		},
 	}
 	return hc
 }
 
-// awaitAuthorizationCode 把授权 URL 交给调用方，然后等浏览器回调。
 func (m *OAuthManager) awaitAuthorizationCode(ctx context.Context, flow *oauthFlow, authURL string, urlCh chan<- string) (*auth.AuthorizationResult, error) {
 	parsed, err := url.Parse(authURL)
 	if err != nil {
 		return nil, fmt.Errorf("授权地址不合法: %w", err)
 	}
 	if parsed.Scheme != "https" && parsed.Scheme != "http" {
-		// 该 URL 会交给系统浏览器打开，不能是 file:、javascript: 之类的协议。
+		// 系统浏览器会打开该地址，须排除脚本和本地文件协议。
 		return nil, fmt.Errorf("授权地址协议不受支持: %q", parsed.Scheme)
 	}
 	state := parsed.Query().Get("state")
@@ -215,7 +211,7 @@ func (m *OAuthManager) awaitAuthorizationCode(ctx context.Context, flow *oauthFl
 	}
 }
 
-// adoptToken 授权码换到令牌后落库，并成为该服务唯一的 token source。
+// 草稿凭证暂存内存，保存服务时再提交。已保存服务的凭证直接落库并更新令牌源。
 func (m *OAuthManager) adoptToken(serverID int64, oc *oauth2.Config, tok *oauth2.Token) (oauth2.TokenSource, error) {
 	cred := domain.OAuthCredential{
 		ServerID:     serverID,
@@ -247,8 +243,7 @@ func (m *OAuthManager) adoptToken(serverID int64, oc *oauth2.Config, tok *oauth2
 	return src, nil
 }
 
-// finishFlow 收尾一次授权：注销 state、释放资源，并在用户已看到授权 URL 的
-// 情况下把结果通知聚合器。
+// 聚合器只接收已发布授权地址的非草稿流程的结果。
 func (m *OAuthManager) finishFlow(flow *oauthFlow, err error) {
 	m.mu.Lock()
 	for state, f := range m.flows {
@@ -279,15 +274,14 @@ func (m *OAuthManager) finishFlow(flow *oauthFlow, err error) {
 	flow.cancel()
 
 	if notify == nil || !published {
-		return // URL 尚未交出时，错误已由 Begin 直接返回给调用方
+		return // 准备阶段的错误由 Begin 返回，草稿结果由调用方查询
 	}
 	if err != nil && superseded {
-		return // 被新的授权或清除操作取代，不是用户需要关心的失败
+		return // 被新授权或清除操作取代后忽略旧流程的错误
 	}
 	notify(flow.serverID, describeAuthorizeError(err))
 }
 
-// describeAuthorizeError 把 SDK 的英文错误补上用户能据此行动的说明。
 func describeAuthorizeError(err error) error {
 	if err == nil {
 		return nil

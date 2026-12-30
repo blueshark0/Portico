@@ -17,7 +17,7 @@ type boundServer struct {
 	handler http.Handler
 }
 
-// Publish 在同一把锁下撤销过期工具和绑定。仅待确认的旧配置保留原来的隔离端点。
+// Publish 在同一把锁下撤销过期工具和绑定。
 func (a *Aggregator) Publish(shared map[int64]domain.McpServer, entries map[string]domain.McpServer) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

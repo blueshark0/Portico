@@ -4,11 +4,10 @@ import (
 	observabilitydomain "portico/internal/observability/domain"
 )
 
-// pricingAttentionLimit 限制设置页列出的模型数，按请求次数取最多的这些。
 const pricingAttentionLimit = 50
 
-// PricingAttentionModels 返回近 days 天里写入时未定价或按估算计价的模型，只计 token 数
-// 大于 0 的请求，按请求次数倒序。尚未回填费用的旧行（has_pricing 为 NULL）不在其中。
+// PricingAttentionModels 按模型和写入时的计价种类统计未定价、估算请求，按次数倒序排列。
+// 只计有 token 的请求，排除待回填的记录。
 func (q *SQLiteQueries) PricingAttentionModels(days int) ([]observabilitydomain.PricingAttentionModel, error) {
 	if days <= 0 {
 		days = RequestLogRetentionDays

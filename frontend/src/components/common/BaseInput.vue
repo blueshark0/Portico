@@ -14,11 +14,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, useAttrs } from 'vue'
+import { ref } from 'vue'
 
 defineOptions({ inheritAttrs: false })
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     modelValue?: string
     type?: string
@@ -31,8 +31,6 @@ const props = withDefaults(
 
 const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>()
 const inputRef = ref<HTMLInputElement | null>(null)
-
-useAttrs()
 
 const onInput = (event: Event) => {
   const target = event.target as HTMLInputElement

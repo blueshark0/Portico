@@ -19,7 +19,7 @@ import (
 const maxBytes = 32 << 20
 const maxFiles = 3000
 
-// 来源只读取普通文件，不跟随清单、Skill 或附带文件中的符号链接。
+// 逐级检查相对路径，防止符号链接把清单或技能文件指向来源目录之外。
 func safePath(root, rel string) (string, error) {
 	if rel == "" {
 		rel = "."
@@ -257,10 +257,7 @@ func scan(root string, src d.Source) (d.Snapshot, error) {
 			}
 			var custom []string
 			if len(m.Skills) > 0 {
-				var one string
-				if json.Unmarshal(m.Skills, &one) == nil {
-					custom = []string{one}
-				} else if err := json.Unmarshal(m.Skills, &custom); err != nil {
+				if err := pathsOf(m.Skills, &custom); err != nil {
 					return out, err
 				}
 			}

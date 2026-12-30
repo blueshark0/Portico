@@ -12,7 +12,7 @@ func newMatchTestService(t *testing.T) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 覆盖层里的合成条目只用于本组用例；名字都以 zz- 开头，避免与内置表冲突。
+	// 为合成模型名加上独有前缀，避免与内置表冲突。
 	svc.mergeExternal(map[string]PricingEntry{
 		"openrouter/z-ai/zz-glm-test":      {InputCostPerToken: 1, LiteLLMProvider: "openrouter"},
 		"zai/zz-glm-test":                  {InputCostPerToken: 2, LiteLLMProvider: "zai"},
@@ -104,7 +104,6 @@ func TestCustomPriceTakesPrecedenceAndInvalidatesCache(t *testing.T) {
 	svc := newMatchTestService(t)
 	usage := UsageSnapshot{InputTokens: 1_000_000, OutputTokens: 1_000_000, CacheReadTokens: 1_000_000, CacheCreateTokens: 1_000_000}
 
-	// 先让未命中进入查找缓存，再设价：下一条必须立即按自定义价计。
 	if got := svc.CalculateCost("kimi-for-coding", usage); got.MatchKind != MatchNone {
 		t.Fatalf("初始 = %+v, want none", got)
 	}
@@ -115,7 +114,6 @@ func TestCustomPriceTakesPrecedenceAndInvalidatesCache(t *testing.T) {
 		t.Fatalf("设为 $0 后 = %+v, want custom priced at 0", got)
 	}
 
-	// 缓存价留空按输入价推算；自定义价优先于价格表。
 	svc.SetCustomPrices([]CustomPrice{
 		{Model: "kimi-for-coding", InputPerMTok: 2, OutputPerMTok: 8},
 		{Model: "claude-sonnet-4-5", InputPerMTok: 1, OutputPerMTok: 1},

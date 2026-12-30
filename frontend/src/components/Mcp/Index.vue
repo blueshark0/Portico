@@ -50,7 +50,6 @@ const testingId = ref(0)
 let pollTimer: number | undefined
 let disposed = false
 
-// RuntimeSnapshot 始终刷新状态，仅在 catalogRevision 变化时携带完整工具清单。
 const refreshRuntime = () => {
   if (disposed || document.hidden) return
   void refreshStatuses({ skipIfLoading: true })

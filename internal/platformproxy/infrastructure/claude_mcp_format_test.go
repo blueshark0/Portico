@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// 网关条目写入 ~/.claude.json 的原文。
 const claudeMcpEntryJSON = `{"type":"http","url":"http://127.0.0.1:18100/mcp","headers":{"Authorization":"Bearer portico"}}`
 
 func writeClaudeConfig(t *testing.T, content string) {
@@ -39,7 +38,7 @@ func assertClaudeMcpEntry(t *testing.T) {
 	}
 }
 
-// 冻结 home 目录后任何写盘都会失败，用来证明某个操作确实没有改写文件。
+// 只读目录能阻止普通用户创建原子写入所需的临时文件。
 func freezeClaudeHome(t *testing.T) {
 	t.Helper()
 	home := filepath.Dir(claudeConfigPath(t))
@@ -49,9 +48,7 @@ func freezeClaudeHome(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(home, 0o755) })
 }
 
-// 回归：注入与移除曾把整份 ~/.claude.json 解析成 map 再重新序列化，所有键
-// 按字母序重排，<、>、& 被改写成 \u 转义，超出浮点精度的整数被写坏，1.0
-// 变成 1。现在条目之外的内容必须逐字节不变。
+// 旧版重编码整份文件时会重排键、转义 HTML 字符、改写小数格式，还会损失大整数精度。
 func TestClaudeInjectAndRemoveKeepRestOfFileByteExact(t *testing.T) {
 	m := newClaudeManager(t)
 	seed := "{\n" +
@@ -80,7 +77,6 @@ func TestClaudeInjectAndRemoveKeepRestOfFileByteExact(t *testing.T) {
 	if err := m.InjectMcp(); err != nil {
 		t.Fatalf("InjectMcp: %v", err)
 	}
-	// 新键追加在根对象末尾；原有的每一个字节（含结尾换行）都还在。
 	want := strings.TrimSuffix(seed, "}\n") + `,"mcpServers":{"portico":` + claudeMcpEntryJSON + "}}\n"
 	assertClaudeConfig(t, want)
 	assertClaudeMcpEntry(t)
@@ -127,8 +123,7 @@ func TestClaudeInjectRemoveRoundTripAcrossLayouts(t *testing.T) {
 	}
 }
 
-// 唯一不能逐字节还原的情况：文件里原本就有一个空的 mcpServers。移除条目后
-// 它为空，无从判断是不是注入时新建的，按既有约定整键移除（语义等价）。
+// 没有快照可区分原有的空对象和注入时新建的对象，移除最后一项时统一删除父键。
 func TestClaudeRemovePrunesServersKeyThatBecameEmpty(t *testing.T) {
 	m := newClaudeManager(t)
 	writeClaudeConfig(t, "{\n  \"mcpServers\": {},\n  \"theme\": \"dark\"\n}\n")
@@ -141,7 +136,6 @@ func TestClaudeRemovePrunesServersKeyThatBecameEmpty(t *testing.T) {
 	assertClaudeConfig(t, "{\n  \"theme\": \"dark\"\n}\n")
 }
 
-// 条目归网关所有：内容过期或混进别的键时原位整条替换，位置和周围内容不变。
 func TestClaudeInjectReplacesStaleEntryInPlace(t *testing.T) {
 	m := newClaudeManager(t)
 	stale := "{\n" +
@@ -166,7 +160,6 @@ func TestClaudeInjectReplacesStaleEntryInPlace(t *testing.T) {
 	assertClaudeMcpEntry(t)
 }
 
-// 语义一致即视为已注入：键顺序、缩进不同都不触发写盘。
 func TestClaudeInjectIsIdempotentAcrossFormatting(t *testing.T) {
 	m := newClaudeManager(t)
 	seed := "{\n" +
@@ -212,7 +205,6 @@ func TestClaudeRemoveWithoutEntryDoesNotWrite(t *testing.T) {
 	}
 }
 
-// mcpServers 或根节点不是对象：无法安全放入条目，报错且不改写文件。
 func TestClaudeInjectRefusesNonObjectContainers(t *testing.T) {
 	seeds := map[string]string{
 		"mcpServers 是数组": "{\"mcpServers\": [], \"theme\": \"dark\"}\n",
@@ -230,8 +222,7 @@ func TestClaudeInjectRefusesNonObjectContainers(t *testing.T) {
 	}
 }
 
-// 代理开关与 MCP 注入共用同一个 JSON 编辑函数：启用时要新建根级 env 键，
-// 停用后文件末尾的换行也必须还原。
+// 代理开关和 MCP 注入共用 JSON 编辑逻辑，都可能新增根级键。
 func TestClaudeProxyToggleRestoresTrailingNewline(t *testing.T) {
 	m := newClaudeManager(t)
 	settingsPath := filepath.Join(filepath.Dir(claudeConfigPath(t)), ".claude", "settings.json")

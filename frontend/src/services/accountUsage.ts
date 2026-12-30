@@ -22,7 +22,7 @@ export type AccountUsageQuery = (
 export const queryAccountUsage: AccountUsageQuery = (platform, providerID) =>
   QueryAccountUsage(platform, providerID)
 
-// 前端能力判断只负责展示；后端 adapter 会对同一规则做权威校验。
+// 前端据此显示入口并拦截不支持的查询，后端仍会独立校验。
 export const supportsAccountUsage = (
   provider: Pick<ProviderRecord, 'apiUrl' | 'archived'>,
 ): boolean => {

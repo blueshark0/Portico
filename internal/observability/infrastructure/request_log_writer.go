@@ -10,13 +10,11 @@ import (
 	modelpricing "portico/resources/model-pricing"
 )
 
-// RequestLogWriter 在写入前按当时的价格计算并落库 total_cost / has_pricing / pricing_kind /
-// pricing_key：费用随行冻结，统计与档位过滤直接读这几列。
+// RequestLogWriter 在写入时冻结费用与计价来源，供统计和费用档位筛选直接使用。
 type RequestLogWriter struct {
 	pricing *modelpricing.Service
 }
 
-// NewRequestLogWriter 使用组合根构建的定价服务；与查询、成本维护共用同一份价格。
 func NewRequestLogWriter(pricing *modelpricing.Service) *RequestLogWriter {
 	return &RequestLogWriter{pricing: pricing}
 }
@@ -172,7 +170,6 @@ func insertRequestLogs(logs []*observabilitydomain.RequestLog, costComputed bool
 	return nil
 }
 
-// costColumn 在费用未计算时返回 nil（写入 NULL）。
 func costColumn(computed bool, value any) any {
 	if !computed {
 		return nil

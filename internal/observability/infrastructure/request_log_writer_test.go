@@ -112,7 +112,6 @@ func TestRequestLogWriter_ProcessWritesBatch(t *testing.T) {
 	if createdAt != "2026-05-29 06:30:15" {
 		t.Fatalf("expected created_at to be preserved, got %q", createdAt)
 	}
-	// 写入侧按当时定价物化费用列，tier 过滤/统计依赖它下推 SQL。
 	if hasPricing != 1 || totalCost <= 0 {
 		t.Fatalf("expected materialized cost columns, got total_cost=%f has_pricing=%d", totalCost, hasPricing)
 	}

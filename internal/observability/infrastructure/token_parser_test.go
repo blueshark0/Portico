@@ -23,7 +23,6 @@ func TestClaudeTokenParserStreamDoesNotDoubleCount(t *testing.T) {
 	parser := &ClaudeTokenParser{}
 	usage := &observabilitydomain.RequestLog{}
 
-	// message_start：初始 usage（input 已定，output 只有起始的 1-3 个）
 	parser.Parse(`{"type":"message_start","message":{"usage":{"input_tokens":1000,"output_tokens":2,"cache_creation_input_tokens":300,"cache_read_input_tokens":400}}}`, usage)
 	if usage.InputTokens != 1000 || usage.OutputTokens != 2 {
 		t.Fatalf("after message_start: input=%d output=%d, want 1000/2", usage.InputTokens, usage.OutputTokens)
@@ -32,13 +31,11 @@ func TestClaudeTokenParserStreamDoesNotDoubleCount(t *testing.T) {
 		t.Fatalf("after message_start: cacheCreate=%d cacheRead=%d, want 300/400", usage.CacheCreateTokens, usage.CacheReadTokens)
 	}
 
-	// 中间事件不带 usage：不改变任何值
 	parser.Parse(`{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}`, usage)
 	if usage.InputTokens != 1000 || usage.OutputTokens != 2 {
 		t.Fatalf("content_block_delta should not change usage: input=%d output=%d", usage.InputTokens, usage.OutputTokens)
 	}
 
-	// message_delta：usage 为累计值，覆盖而非累加
 	parser.Parse(`{"type":"message_delta","usage":{"output_tokens":57}}`, usage)
 	if usage.OutputTokens != 57 {
 		t.Fatalf("message_delta must overwrite output tokens: got %d, want 57", usage.OutputTokens)
@@ -47,7 +44,7 @@ func TestClaudeTokenParserStreamDoesNotDoubleCount(t *testing.T) {
 		t.Fatalf("message_delta without input_tokens must keep input: got %d, want 1000", usage.InputTokens)
 	}
 
-	// 新版 API 的 message_delta 会携带累计 input_tokens：同样覆盖，不能翻倍
+	// 部分版本的增量事件也会携带累计输入量。
 	parser.Parse(`{"type":"message_delta","usage":{"input_tokens":1000,"output_tokens":80}}`, usage)
 	if usage.InputTokens != 1000 || usage.OutputTokens != 80 {
 		t.Fatalf("cumulative message_delta must not double input: input=%d output=%d, want 1000/80", usage.InputTokens, usage.OutputTokens)
@@ -111,7 +108,6 @@ func TestClaudeTokenParserCapturesResponseModel(t *testing.T) {
 		t.Fatalf("message.model = %q, want trimmed Claude model", usage.ResponseModel)
 	}
 
-	// 缺失、空值、非字符串和无效 JSON 都不能清空已经采集到的模型。
 	for _, payload := range []string{
 		`{"type":"content_block_delta"}`,
 		`{"message":{"model":""}}`,
@@ -129,7 +125,6 @@ func TestClaudeTokenParserCapturesResponseModel(t *testing.T) {
 	if usage.ResponseModel != "claude-opus-4-1" {
 		t.Fatalf("non-stream model = %q, want last valid value", usage.ResponseModel)
 	}
-	// 同一 payload 同时存在兼容字段时，嵌套的响应模型优先。
 	parser.Parse(`{"model":"legacy-name","message":{"model":"claude-opus-4-5"}}`, usage)
 	if usage.ResponseModel != "claude-opus-4-5" {
 		t.Fatalf("nested model = %q, want message.model to win", usage.ResponseModel)
@@ -180,8 +175,6 @@ func TestGeminiTokenParserUsesLastChunkNotSum(t *testing.T) {
 	parser := &GeminiTokenParser{}
 	usage := &observabilitydomain.RequestLog{}
 
-	// 每个 chunk 都携带 usageMetadata：promptTokenCount 是固定值，
-	// candidatesTokenCount 是累计值——逐 chunk 累加会把 input 放大 N 倍。
 	for i := 0; i < 50; i++ {
 		parser.Parse(`{"candidates":[{"content":{}}],"usageMetadata":{"promptTokenCount":10000,"candidatesTokenCount":5}}`, usage)
 	}
@@ -190,7 +183,6 @@ func TestGeminiTokenParserUsesLastChunkNotSum(t *testing.T) {
 	if usage.InputTokens != 10000 {
 		t.Fatalf("input must stay at prompt count from last chunk, got %d", usage.InputTokens)
 	}
-	// totalTokenCount(10080) - prompt(10000) = 80 > candidates(50)：思考 token 计入 output
 	if usage.OutputTokens != 80 {
 		t.Fatalf("output = %d, want 80 (total-derived including thoughts)", usage.OutputTokens)
 	}

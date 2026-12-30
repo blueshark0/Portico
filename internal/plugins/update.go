@@ -44,7 +44,7 @@ func mergeFiles(local, incoming d.Bundle, base map[string]string) (d.Bundle, []s
 	return out, skipped
 }
 
-// 只向客户端传递本轮确实接受的变更，避免把库中标为保留或跳过的内容同步到两端。
+// 库中保留或跳过的文件不能随本轮更新分发。
 func changedFiles(before, after d.Bundle) d.Bundle {
 	files := d.Bundle{}
 	for path, file := range after {
@@ -140,14 +140,15 @@ func (s *Service) partial(st *library, r Resource, c string, rec receipt, expect
 		return proxy.ErrEntryConflict
 	}
 	merged, skips := mergeFiles(local, changes, rec.Files)
-	if merged.Digest() == expected {
+	mergedDigest := merged.Digest()
+	if mergedDigest == expected {
 		return nil
 	}
-	desired := map[string]string{rec.Key: merged.Digest()}
-	state := d.State{Installed: map[string]string{rec.Key: expected}, Bundles: map[string]d.Bundle{merged.Digest(): merged}}
+	desired := map[string]string{rec.Key: mergedDigest}
+	state := d.State{Installed: map[string]string{rec.Key: expected}, Bundles: map[string]d.Bundle{mergedDigest: merged}}
 	return store.CommitFiles(&state, d.Instructions{}, desired, func() error {
 		actual, e := store.SkillDigest(rec.Key)
-		if e != nil || actual != merged.Digest() {
+		if e != nil || actual != mergedDigest {
 			return proxy.ErrEntryConflict
 		}
 		rec.Files = maps.Clone(rec.Files)
@@ -156,11 +157,10 @@ func (s *Service) partial(st *library, r Resource, c string, rec receipt, expect
 				rec.Files[path] = hash(file)
 			}
 		}
-		// 仅对原件未变的目录认领新摘要，外部修改继续按预期版本保护。
+		// 即使外部修改与新版一致，也不能将其认领为受管文件，否则卸载时会误删。
 		if expected == rec.Digest {
 			rec.Digest = actual
 		} else if desired := st.Data[r.ID].digest(); desired != actual {
-			// 外部文件即使恰好与新版相同，也不能借本次更新取得其所有权。
 			rec.Digest = desired
 		}
 		k := key(r.ID, c)

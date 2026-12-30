@@ -5,7 +5,6 @@ import { entryKey, type DirectoryEntry } from './directoryEntry'
 import { emptyProviderForm, formToProviderPatch, providerToForm } from './providerForm'
 import type { ProviderProfilesStore } from './useProviderProfiles'
 
-// 高级配置：在草稿上编辑，保存时整体写回。
 export const useProviderAdvanced = (t: TranslateFn, store: ProviderProfilesStore) => {
   const { findEntry, withPlatformMutation } = store
 

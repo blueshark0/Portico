@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-// Config defines queue sizing and flush behavior for a background worker.
 type Config struct {
 	Name          string
 	BufferSize    int
@@ -93,8 +92,7 @@ func (w *BackgroundWorker[T]) Enqueue(item T) bool {
 	}
 }
 
-// safeProcess 与 safeProcessSingle 吸收处理器 panic，避免后台 goroutine
-// 或调用方（桌面应用主流程）被单条坏数据击穿。
+// 批量处理发生 panic 时回退到逐条处理，单条 panic 也要捕获，以保护同步调用方。
 func (w *BackgroundWorker[T]) safeProcess(batch []T) (err error) {
 	defer func() {
 		if r := recover(); r != nil {

@@ -155,7 +155,6 @@ func TestAppLogReaderIncrementalOffset(t *testing.T) {
 		t.Fatalf("expected 1 entry, got %d", len(chunk.Entries))
 	}
 
-	// 无新内容时 NextOffset 不变、无条目。
 	again, err := reader.Tail(chunk.NextOffset, 0, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +209,7 @@ func TestAppLogReaderResetOnRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 模拟 lumberjack 轮转：文件被替换成更小的新文件。
+	// 用较短的文件模拟日志轮转。
 	if err := os.WriteFile(path, []byte("2026/07/08 18:30:00 a.go:1: [INFO] fresh\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +252,7 @@ func TestAppLogReaderScanWindowTruncatesAndKeepsOrphanContinuation(t *testing.T)
 		"orphan continuation body\n" +
 		"2026/07/08 18:27:23 b.go:2: [INFO] tail entry\n"
 	reader, _ := newTestAppLog(t, content)
-	// 窗口只覆盖到第一行中间：残行被丢弃后，续行成为 Time=="" 的裸条目。
+	// 让窗口从首行中间开始，使下一行失去日志头。
 	reader.scanBytes = int64(len(content)) - 20
 
 	chunk, err := reader.Tail(0, 0, "", "")

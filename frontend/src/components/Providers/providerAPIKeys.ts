@@ -17,7 +17,7 @@ export const createProviderAPIKey = (value = '', note = ''): ProviderAPIKeyDraft
   note,
 })
 
-// 后端会统一规范化；这里的旧值回退同时覆盖旧快照和前端单元测试。
+// 仅在缺少密钥列表时回退到旧版单密钥。显式空列表表示未配置密钥。
 export const providerAPIKeys = (provider: ProviderRecord): ProviderAPIKeyDraft[] => {
   if (provider.apiKeys !== undefined) return provider.apiKeys
   return provider.apiKey ? [{ id: 'legacy', value: provider.apiKey, note: '' }] : []

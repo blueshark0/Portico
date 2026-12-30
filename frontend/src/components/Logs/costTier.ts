@@ -2,8 +2,7 @@ import type { LogCostTier, RequestLog } from '../../services/logs'
 
 export type CostTier = LogCostTier
 
-// 费用档位（0.1/0.5 阈值）只在后端计算一份，随日志的 cost_tier 字段下发；
-// 前端仅把档位映射为着色 class，不再复写阈值。
+// 费用档位由后端计算，前端只负责配色。
 export const getCostValueClass = (log: Pick<RequestLog, 'cost_tier'>): string => {
   switch (log.cost_tier) {
     case 'low':

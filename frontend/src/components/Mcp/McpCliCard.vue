@@ -2,7 +2,6 @@
 import { useI18n } from 'vue-i18n'
 import type { McpPlatform } from './useMcpServers'
 
-// CLI 注入开关：把 portico 的 MCP 条目写入或移出 Claude Code / Codex 的配置。
 defineProps<{
   injections: Record<McpPlatform, boolean | null>
   injecting: Record<McpPlatform, boolean>

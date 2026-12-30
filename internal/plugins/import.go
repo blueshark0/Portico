@@ -141,8 +141,7 @@ func (pub *publication) servers(raw []byte) error {
 				server.Type = m.ServerTypeHTTP
 			}
 		}
-		// 未声明认证时先尝试匿名连接。保留显式无认证、静态 Authorization
-		// 和不符合 OAuth 传输安全要求的普通 HTTP 配置。
+		// 旧配置中若有 URL 凭据、静态 Authorization 或非回环明文 HTTP，则跳过 OAuth 自动检测。
 		if options.AuthType == nil && server.Type == m.ServerTypeHTTP {
 			server.AuthType = m.AuthTypeAuto
 			if server.Validate() != nil {
@@ -223,7 +222,7 @@ func read(ctx context.Context, in Import) (publication, error) {
 	return pub, nil
 }
 
-// 预览过期或被替换时，释放未提交的授权。手填表单仍持有自己的草稿。
+// 手填表单自行管理授权草稿，丢弃预览时不能一并取消。
 func (s *Service) discardPreview() {
 	if s.pending != nil {
 		for _, draft := range s.pending.oauth {
@@ -237,7 +236,7 @@ func (s *Service) discardPreview() {
 
 func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 	s.mu.Lock()
-	// 新的读取即使失败也作废上次确认，较慢的旧读取不能覆盖新预览。
+	// 新请求立即作废旧预览，防止读取失败后沿用旧令牌或较慢的旧请求覆盖新结果。
 	request := &plan{}
 	s.discardPreview()
 	s.pending = request
@@ -340,7 +339,7 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 		r.Change = "keep"
 		out.Plugin.Resources = append(out.Plugin.Resources, r)
 	}
-	// 分离表单草稿和返回给调用方的预览，确认只能使用当时审核过的动作和授权引用。
+	// 深拷贝表单和预览，防止调用方在确认前改写操作或授权引用。
 	type review struct {
 		Input   Import
 		Preview Preview
@@ -388,15 +387,10 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 	preview := plan.preview
 	p := st.find(preview.Plugin.ID)
 	if !preview.Update {
-		p = &Plugin{ID: uuid.NewString(), Kind: pub.Kind, Source: pub.Source}
-		if name == "" {
-			name = pub.Name
-		}
-		if err = st.rename(p, name); err != nil {
+		p, err = st.createPlugin(name, Plugin{Name: pub.Name, Kind: pub.Kind, Source: pub.Source})
+		if err != nil {
 			return Catalog{}, err
 		}
-		st.Plugins = append(st.Plugins, *p)
-		p = st.find(p.ID)
 	}
 	p.Version, p.Source, p.Kind = pub.Version, pub.Source, pub.Kind
 	changed := map[string]bool{}
@@ -460,20 +454,23 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 				localEdits := !maps.Equal(data.Files, fingerprints(data.Bundle))
 				for _, c := range clients {
 					k := key(r.ID, c)
-					if rec, ok := st.Written[k]; ok {
-						if rec.Files == nil && rec.Digest == old.digest() {
-							rec.Files = fingerprints(old.Bundle)
-							st.Written[k] = rec
-						}
-						if cur, e := s.inspect(r, c); e == nil && cur != "" && (cur != rec.Digest || localEdits) {
-							partial[k] = partialUpdate{cur, changes}
-						}
+					rec, ok := st.Written[k]
+					if !ok {
+						continue
+					}
+					if rec.Files == nil && rec.Digest == old.digest() {
+						rec.Files = fingerprints(old.Bundle)
+						st.Written[k] = rec
+					}
+					if cur, e := s.inspect(r, c); e == nil && cur != "" && (cur != rec.Digest || localEdits) {
+						partial[k] = partialUpdate{cur, changes}
 					}
 				}
 			}
 			st.Data[r.ID] = data
-			p.item(r.ID).Files = r.Files
-			p.item(r.ID).Endpoint = r.Endpoint
+			resource := p.item(r.ID)
+			resource.Files = r.Files
+			resource.Endpoint = r.Endpoint
 			changed[r.ID] = true
 		case "keep", "skip":
 			notes = append(notes, r.Name+" · "+action)
@@ -508,8 +505,8 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			if r.Kind == "mcp" || !p.enabledFor(r, c) || r.Pending != nil || p.Pending != nil {
 				continue
 			}
-			if update, ok := partial[key(r.ID, c)]; ok {
-				k := key(r.ID, c)
+			k := key(r.ID, c)
+			if update, ok := partial[k]; ok {
 				err = s.partial(st, r, c, st.Written[k], update.digest, update.changes)
 				if err != nil {
 					notes = append(notes, deliveryNotice(c, r.Name, err))
@@ -554,7 +551,7 @@ func trusted(in d.Input, publisher string) bool {
 	return known[repository(in.Location)] == publisher
 }
 
-// 只有用户在预览中勾选了服务，才对该次预览冻结的地址发起探测。
+// 前端在用户勾选服务后触发探测，地址取自当前预览。
 func (s *Service) DetectPreviewOAuth(ctx context.Context, token, rid string) (bool, error) {
 	s.mu.Lock()
 	current := s.pending

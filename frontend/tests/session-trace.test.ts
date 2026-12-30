@@ -223,3 +223,37 @@ describe('session trace source and navigation', () => {
     logs.wrapper.unmount()
   })
 })
+
+it('keeps neutral responses out of both counters and filters while displaying every request', async () => {
+  api.trace.mockResolvedValueOnce([
+    { ...newestLog, id: 6, http_code: 300, has_pricing: false, ttft_sec: 0, duration_sec: 10 },
+    { ...newestLog, id: 5, http_code: 399 },
+    { ...newestLog, id: 4, http_code: 400 },
+    { ...newestLog, id: 3, http_code: 299, cache_read_tokens: 12 },
+    newestLog,
+    { ...olderLog, http_code: 199 },
+  ])
+  const { wrapper } = await mountTrace('/logs/session?platform=claude&session=trace')
+  try {
+    const metrics = () => wrapper.findAll('.trace-metric-value').map((metric) => metric.text())
+    const codes = () => wrapper.findAll('.trace-status').map((badge) => badge.text())
+    expect(metrics()).toEqual(['5', '40.0%', '20.0%', '20.0%'])
+    const first = wrapper.get('.trace-request-row')
+    expect(first.get('.trace-status').classes()).toContain('cs-pill--danger')
+    expect(first.get('.trace-time').classes()).not.toContain('trace-time--failure')
+    expect(first.get('.trace-ttft').text()).toBe('—')
+    expect(first.get('.trace-request-cost').text()).toBe('—')
+    expect(wrapper.findAll('.trace-source-metrics strong').map((cell) => cell.text())).toEqual(['—', '—', '10.0 s'])
+    await wrapper.get('.trace-range-tab--full').trigger('click')
+    expect(metrics()).toEqual(['6', '33.3%', '16.7%', '16.7%'])
+    expect(codes()).toEqual(['300', '399', '400', '299', '200', '199'])
+    await wrapper.get('.trace-status-filter').setValue('failed')
+    expect(codes()).toEqual(['400'])
+    await wrapper.get('.trace-status-filter').setValue('success')
+    expect(codes()).toEqual(['299', '200'])
+    await wrapper.get('.trace-request-row').trigger('click')
+    expect(wrapper.findAll('.trace-source-metrics strong').map((cell) => cell.text())).toEqual(['$0.0200', '0.20 s', '1.20 s'])
+  } finally {
+    wrapper.unmount()
+  }
+})

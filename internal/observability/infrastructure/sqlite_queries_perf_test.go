@@ -60,8 +60,7 @@ func explainQueryPlan(t *testing.T, db *sql.DB, query string, args ...any) strin
 	return strings.Join(plan, "\n")
 }
 
-// 分页 ID 必须沿索引顺序取前 N 行，不能退化为把整个时间范围的行取出后再排序；
-// 否则默认视图每页都要遍历 7 天内的全部行。外层只对当前页的宽行排序，不受此限。
+// 仅分页 ID 查询需要沿索引取数，外层可以对当前页的完整记录排序。
 func TestRequestLogPageIDsSQL_UsesIndexOrder(t *testing.T) {
 	db := setupRangeQueryTestDB(t)
 	cases := []struct {
@@ -91,7 +90,6 @@ func TestRequestLogPageIDsSQL_UsesIndexOrder(t *testing.T) {
 	}
 }
 
-// 分页先在 CTE 中物化当前页 ID，再按主键读取这些宽行。
 func TestRequestLogPageSQL_MaterializesIDsBeforeWideRows(t *testing.T) {
 	db := setupRangeQueryTestDB(t)
 	where, args := requestLogListWhere("", "", "last7days", "all", "all")
@@ -118,14 +116,13 @@ func TestStatsSince_CacheInvalidatedByRequestLogWrite(t *testing.T) {
 		t.Fatalf("first StatsSince: total=%d err=%v", first.TotalRequests, err)
 	}
 
-	// 绕过写入路径的直接插入不会递增数据版本：命中缓存，证明缓存确实生效。
+	// 直接插入绕过版本更新，可验证查询仍命中缓存。
 	seedRequestLog(t, db, time.Date(2026, time.March, 16, 10, 0, 0, 0, loc), "claude", "alpha", "gpt-4.1")
 	cached, err := queries.StatsSince("claude", "", "today", "all", "all")
 	if err != nil || cached.TotalRequests != 1 {
 		t.Fatalf("expected cached total 1, got %d err=%v", cached.TotalRequests, err)
 	}
 
-	// 经由写入路径落库后缓存立即失效，不必等 TTL。
 	if err := insertRequestLogs([]*observabilitydomain.RequestLog{{
 		Platform:  "claude",
 		Provider:  "alpha",
@@ -165,7 +162,6 @@ func TestQueriesUseReadPoolWhenRegistered(t *testing.T) {
 		t.Fatal("expected queries to use the dedicated read pool")
 	}
 
-	// 写入池写入的数据对只读池可见。
 	if err := insertRequestLogs([]*observabilitydomain.RequestLog{{
 		Platform:  "claude",
 		Provider:  "alpha",

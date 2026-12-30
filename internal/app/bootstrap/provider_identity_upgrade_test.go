@@ -16,7 +16,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// seedV1DataDir 按 v1.0.0 的形态预置三个库：整数供应商 ID、按名称的会话绑定与请求日志。
+// v1.0.0 的供应商 ID 是整数，会话和日志按名称关联。
 func seedV1DataDir(t *testing.T, dir string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -84,7 +84,7 @@ func backupCount(t *testing.T, dir string) int {
 	return len(entries)
 }
 
-// 从 v1.0.0 升级：三个库各自独立换算，得到同一套稳定标识；再次启动不重复迁移。
+// 三个库独立迁移后必须得到相同的标识，重复启动也要保持不变。
 func TestInitializeUpgradesV1DataToStableProviderIDs(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -120,12 +120,12 @@ func TestInitializeUpgradesV1DataToStableProviderIDs(t *testing.T) {
 		if got, err := sessions.GetSessionProvider("claude", "bound-to-alpha"); err != nil || got != alphaID {
 			t.Fatalf("run %d: session bound to Alpha = %q err=%v", run, got, err)
 		}
-		// 指向已删除供应商的绑定换算后仍是悬空标识，由 relay 启动对账解除，永远不会解析到别的供应商。
+		// 悬空绑定由代理启动时统一清理，迁移时仍要保留它的标识。
 		if got, err := sessions.GetSessionProvider("claude", "bound-to-deleted"); err != nil || got != ghostID {
 			t.Fatalf("run %d: session bound to Ghost = %q err=%v", run, got, err)
 		}
 
-		// 启动后台维护与这里的直接调用可能并发，回填对同一行是幂等的。
+		// 单独初始化数据库不会启动后台维护，需要显式回填日志。
 		if err := observabilityinfra.RunRequestLogProviderMaintenance(); err != nil {
 			t.Fatalf("run %d: provider backfill: %v", run, err)
 		}
@@ -149,8 +149,7 @@ func TestInitializeUpgradesV1DataToStableProviderIDs(t *testing.T) {
 	}
 }
 
-// 更早版本把 request_log 放在 app.db：目标表多了 provider_id 列，搬迁按共有列名拷贝，
-// 不能因列数不符而失败，搬过来的行随后由回填补上标识。
+// 分库前的请求日志缺少供应商标识，先按共有列迁移，再回填标识。
 func TestInitializeMovesPreSplitRequestLogWithExtraColumns(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

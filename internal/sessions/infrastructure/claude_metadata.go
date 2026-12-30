@@ -226,7 +226,6 @@ func (r *ClaudeMetadataReader) storeMetadata(sessionUUID string, entry claudeMet
 		}
 	}
 	if _, exists := r.cache[sessionUUID]; !exists && len(r.cache) >= claudeMetadataCacheLimit {
-		// 缓存有硬上限；没有过期项时淘汰最早过期的一项。
 		oldestKey := ""
 		var oldestExpiry time.Time
 		for key, entry := range r.cache {
@@ -243,7 +242,8 @@ func (r *ClaudeMetadataReader) storeMetadata(sessionUUID string, entry claudeMet
 	return entry
 }
 
-// 与前端 displaySessionId 保持一致：新版是 JSON，旧版在末尾携带 _session_。
+// Claude 会话 ID 可以是裸 UUID、JSON 中的 session_id 或旧格式标记后的 UUID。
+// 查找本地文件前还要校验 UUID 格式并转为小写。
 func parseClaudeSessionUUID(rawSessionID string) (string, bool) {
 	trimmed := strings.TrimSpace(rawSessionID)
 	candidate := ""

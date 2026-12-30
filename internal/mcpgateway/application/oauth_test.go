@@ -22,8 +22,6 @@ import (
 
 const testRedirectURL = "http://127.0.0.1:18100/mcp/oauth/callback"
 
-// ---- 假凭证存储 ----
-
 type memCredentialStore struct {
 	mu        sync.Mutex
 	creds     map[int64]domain.OAuthCredential
@@ -85,23 +83,21 @@ func (s *memCredentialStore) mutate(id int64, fn func(*domain.OAuthCredential)) 
 	s.creds[id] = cred
 }
 
-// ---- 假的“受保护 MCP 服务 + 授权服务器” ----
-
 type fakeOAuthUpstream struct {
 	t   *testing.T
 	srv *httptest.Server
 
 	mu              sync.Mutex
-	registerStatus  int  // 0 → 201
+	registerStatus  int  // 零值表示注册成功
 	noRegistration  bool // 元数据不含 registration_endpoint
 	noAuth          bool // /mcp 不要求授权
 	rejectAllTokens bool // /mcp 对任何令牌都返回 401
-	expiresIn       int  // 0 → 响应里不带 expires_in
+	expiresIn       int  // 零值时省略有效期
 	registeredNames []string
 	registerCalls   int
 	refreshCalls    int
 	tokenClientIDs  []string
-	codes           map[string]string // code → PKCE challenge
+	codes           map[string]string // 按授权码记录 PKCE challenge
 	accessTokens    map[string]bool
 	refreshTokens   map[string]bool
 	seq             int
@@ -236,7 +232,7 @@ func (f *fakeOAuthUpstream) handleToken(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant"})
 			return
 		}
-		delete(f.refreshTokens, token) // 轮换：旧刷新令牌立即作废
+		delete(f.refreshTokens, token) // 模拟刷新令牌轮换
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unsupported_grant_type"})
 		return
@@ -277,8 +273,6 @@ func (f *fakeOAuthUpstream) revokeRefreshTokens() {
 	f.refreshTokens = make(map[string]bool)
 }
 
-// ---- 测试装配 ----
-
 type oauthFixture struct {
 	t        *testing.T
 	upstream *fakeOAuthUpstream
@@ -316,7 +310,7 @@ func newOAuthFixture(t *testing.T, mutate func(*domain.McpServer)) *oauthFixture
 	return f
 }
 
-// boot 用同一份存储重建管理器与聚合器，相当于应用重启。
+// boot 保留存储并重建网关，模拟应用重启。
 func (f *oauthFixture) boot() {
 	f.t.Helper()
 	if f.agg != nil {
@@ -333,7 +327,7 @@ func (f *oauthFixture) boot() {
 	})
 	f.agg = agg
 	f.svc = NewService(f.repo, agg, f.manager)
-	// 授权完成后的重连由 reconciler 驱动，必须让它真的跑起来。
+	// 授权后的自动重连依赖后台同步。
 	agg.Start(context.Background())
 }
 
@@ -344,7 +338,6 @@ func (f *oauthFixture) sync() {
 	}
 }
 
-// browse 扮演浏览器：打开授权 URL，把授权服务器的重定向交给回调 handler。
 func (f *oauthFixture) browse(authURL string) *httptest.ResponseRecorder {
 	f.t.Helper()
 	return f.deliver(f.redirectTarget(authURL))
@@ -388,9 +381,6 @@ func (f *oauthFixture) authorize() {
 	}
 }
 
-// ---- 测试 ----
-
-// 完整链路：待授权 → 用户授权 → 自动重连 → 工具可用；重启后无需再次授权。
 func TestOAuthAuthorizeConnectAndSurviveRestart(t *testing.T) {
 	f := newOAuthFixture(t, nil)
 
@@ -425,7 +415,6 @@ func TestOAuthAuthorizeConnectAndSurviveRestart(t *testing.T) {
 		t.Fatalf("应以默认名称注册一次，实际 %d 次 %v", registerCalls, names)
 	}
 
-	// 重启：只凭已保存的凭证连接。
 	f.boot()
 	f.sync()
 	waitForState(t, f.agg, f.serverID, StateConnected)
@@ -434,7 +423,6 @@ func TestOAuthAuthorizeConnectAndSurviveRestart(t *testing.T) {
 	}
 }
 
-// 访问令牌过期：连接时刷新，轮换后的刷新令牌落库。
 func TestOAuthRefreshRotationPersisted(t *testing.T) {
 	f := newOAuthFixture(t, nil)
 	f.sync()
@@ -457,7 +445,7 @@ func TestOAuthRefreshRotationPersisted(t *testing.T) {
 	}
 }
 
-// 授权服务器没给有效期、访问令牌被吊销：上游 401 触发一次强制刷新后恢复。
+// 授权服务器未声明有效期时，靠 401 触发刷新。
 func TestOAuthRefreshOnRejectedAccessToken(t *testing.T) {
 	f := newOAuthFixture(t, nil)
 	f.upstream.set(func(u *fakeOAuthUpstream) { u.expiresIn = 0 })
@@ -475,7 +463,6 @@ func TestOAuthRefreshOnRejectedAccessToken(t *testing.T) {
 	}
 }
 
-// 刷新令牌失效：回到待授权而不是按故障反复重连。
 func TestOAuthRefreshRejectedFallsBackToNeedsAuth(t *testing.T) {
 	f := newOAuthFixture(t, nil)
 	f.sync()
@@ -492,13 +479,10 @@ func TestOAuthRefreshRejectedFallsBackToNeedsAuth(t *testing.T) {
 		t.Fatal("刷新令牌失效后不应进入退避重连")
 	}
 
-	// 重新授权即可恢复。
 	f.authorize()
 	waitForState(t, f.agg, f.serverID, StateConnected)
 }
 
-// 上游连刚签发的令牌都不认：再刷新也没用，应停在待授权并说明原因，
-// 而不是每次重连都消耗一枚刷新令牌。
 func TestOAuthFreshTokenRejectedDoesNotLoopRefreshing(t *testing.T) {
 	f := newOAuthFixture(t, nil)
 	f.sync()
@@ -524,7 +508,6 @@ func TestOAuthFreshTokenRejectedDoesNotLoopRefreshing(t *testing.T) {
 	}
 }
 
-// 运行中令牌失效且无法刷新：工具调用报错，上游转为待授权。
 func TestOAuthExpiryDuringSessionMovesToNeedsAuth(t *testing.T) {
 	f := newOAuthFixture(t, nil)
 	f.upstream.set(func(u *fakeOAuthUpstream) { u.expiresIn = 0 })
@@ -542,8 +525,6 @@ func TestOAuthExpiryDuringSessionMovesToNeedsAuth(t *testing.T) {
 	waitForState(t, f.agg, f.serverID, StateNeedsAuth)
 }
 
-// 注册被拒（只放行白名单客户端的服务）：错误直接返回并给出可操作的提示；
-// 自定义客户端名称原样出现在注册请求里。
 func TestOAuthRegistrationRejected(t *testing.T) {
 	f := newOAuthFixture(t, func(cfg *domain.McpServer) { cfg.OAuthClientName = "Custom Client" })
 	f.upstream.set(func(u *fakeOAuthUpstream) { u.registerStatus = http.StatusForbidden })
@@ -565,7 +546,6 @@ func TestOAuthRegistrationRejected(t *testing.T) {
 	}
 }
 
-// 授权服务器不支持动态注册：未填 Client ID 时给出提示；填了则直接用预注册客户端。
 func TestOAuthPreregisteredClient(t *testing.T) {
 	f := newOAuthFixture(t, nil)
 	f.upstream.set(func(u *fakeOAuthUpstream) { u.noRegistration = true })
@@ -596,7 +576,6 @@ func TestOAuthPreregisteredClient(t *testing.T) {
 	}
 }
 
-// state 是回调的唯一凭据：未知与重复使用都必须拒绝。
 func TestOAuthCallbackStateIsSingleUse(t *testing.T) {
 	f := newOAuthFixture(t, nil)
 	f.sync()
@@ -625,7 +604,7 @@ func TestOAuthCallbackStateIsSingleUse(t *testing.T) {
 	waitForState(t, f.agg, f.serverID, StateConnected)
 }
 
-// 用户在授权页拒绝：回调页报失败，原因挂到待授权的上游上，且页面不回显查询参数。
+// 授权失败原因可显示在回调页上，但其中的 HTML 必须转义。
 func TestOAuthDeniedByUser(t *testing.T) {
 	f := newOAuthFixture(t, nil)
 	f.sync()
@@ -663,7 +642,6 @@ func TestOAuthDeniedByUser(t *testing.T) {
 	}
 }
 
-// 端点或客户端身份变更后旧凭证作废；清除授权后回到待授权。
 func TestOAuthCredentialLifecycle(t *testing.T) {
 	f := newOAuthFixture(t, nil)
 	f.sync()
@@ -671,7 +649,6 @@ func TestOAuthCredentialLifecycle(t *testing.T) {
 	f.authorize()
 	waitForState(t, f.agg, f.serverID, StateConnected)
 
-	// 与身份无关的修改（超时）不动凭证。
 	servers, _ := f.repo.List(context.Background())
 	cfg := servers[0]
 	cfg.TimeoutSec = 60
@@ -706,8 +683,7 @@ func TestOAuthCredentialLifecycle(t *testing.T) {
 	waitForState(t, f.agg, f.serverID, StateNeedsAuth)
 }
 
-// 改了服务地址：旧令牌绝不能被带到新地址上。即使清除凭证失败，也不能先把
-// 地址改掉再说。
+// 必须先清除旧凭证才能更换服务地址，避免向新地址发送旧令牌。
 func TestOAuthTokenNeverFollowsURLChange(t *testing.T) {
 	f := newOAuthFixture(t, nil)
 	f.sync()
@@ -731,7 +707,6 @@ func TestOAuthTokenNeverFollowsURLChange(t *testing.T) {
 	moved := servers[0]
 	moved.URL = other.URL + "/mcp"
 
-	// 清除失败：保存必须整体失败，配置保持原样。
 	f.store.failDelete(true)
 	if _, err := f.svc.Save(context.Background(), moved); err == nil {
 		t.Fatal("凭证清除失败时 Save 应报错")
@@ -756,7 +731,6 @@ func TestOAuthTokenNeverFollowsURLChange(t *testing.T) {
 	}
 }
 
-// 不要求授权的服务被误配成 OAuth：给出明确说明而不是卡在待授权。
 func TestOAuthBeginOnServerWithoutAuth(t *testing.T) {
 	f := newOAuthFixture(t, nil)
 	f.upstream.set(func(u *fakeOAuthUpstream) { u.noAuth = true })
@@ -767,7 +741,7 @@ func TestOAuthBeginOnServerWithoutAuth(t *testing.T) {
 	}
 }
 
-// 未落库的配置无法持有凭证：测试连接如实报告需要授权。
+// 未分配 ID 的显式 OAuth 配置应先请求授权，不能据此判定端点可达。
 func TestOAuthTestConnectionReportsNeedsAuth(t *testing.T) {
 	f := newOAuthFixture(t, nil)
 	result, err := f.svc.TestConnection(context.Background(), domain.McpServer{

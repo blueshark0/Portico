@@ -165,10 +165,8 @@ func TestReadEnvelopeMeta(t *testing.T) {
 	}
 }
 
-// TestSnapshotV2WireFormatIsStable 锁定云端 v2 快照的序列化契约：
-// BackendSnapshot 直接内嵌 routingdomain 结构体，routing 模型的任何字段
-// 或 json tag 调整都会改变跨设备快照格式——此测试失败说明改动破坏了
-// v2 兼容性，需要升格式版本并提供解码器，或者恢复 tag。
+// v2 快照直接序列化路由模型。字段或 JSON 标签变化时需检查跨设备兼容性，
+// 不兼容的改动需要升级格式版本并保留旧版解码器。
 func TestSnapshotV2WireFormatIsStable(t *testing.T) {
 	got, err := json.Marshal(sampleSnapshot())
 	if err != nil {
@@ -191,8 +189,7 @@ func TestSnapshotV2WireFormatIsStable(t *testing.T) {
 	}
 }
 
-// v1.0.0 实际加密生成的快照（testdata 由 v1.0.0 的 EncryptSnapshot 产出）：
-// 整数标识必须按 (平台, 名称) 换算成与本地库迁移相同的标识，其余字段原样保留。
+// 夹具由 v1.0.0 加密生成，换算后的供应商标识必须与本地库迁移结果一致。
 func TestDecryptSnapshotV1FromV1_0_0(t *testing.T) {
 	payload, err := os.ReadFile(filepath.Join("testdata", "snapshot_v1_from_v1.0.0.enc.json"))
 	if err != nil {
@@ -243,8 +240,7 @@ func TestDecryptSnapshotV1FromV1_0_0(t *testing.T) {
 	}
 }
 
-// v1.0.0 之后、本次改动之前的构建会在方案里写整数来源标识；同 profile 内翻译，
-// 来源已不在快照里时去掉标识、保留展示名称。
+// 部分 v1 快照还记录了整数来源标识。来源已移除时只保留展示名称。
 func TestDecryptSnapshotV1TranslatesCopiedFromProviderID(t *testing.T) {
 	plaintext := []byte(`{"backend":{"appPreferences":{},` +
 		`"claudeProfile":{"platform":"claude","defaultProviderId":null,"providers":[` +

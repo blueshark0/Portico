@@ -47,39 +47,28 @@ func (t *kimiTimestamp) UnmarshalJSON(data []byte) error {
 	if raw == "" || raw == "null" {
 		return nil
 	}
-	quoted := raw[0] == '"'
-	if quoted {
+	if raw[0] == '"' {
 		var text string
 		if err := json.Unmarshal(data, &text); err != nil {
 			return err
 		}
 		raw = strings.TrimSpace(text)
-	}
-	if raw == "" {
-		return nil
+		if raw == "" {
+			return nil
+		}
+		if parsed, err := time.Parse(time.RFC3339, raw); err == nil {
+			t.Value = parsed.UTC().Format(time.RFC3339)
+			return nil
+		}
 	}
 
-	if !quoted {
-		return t.setNumeric(raw)
-	}
-	if parsed, err := time.Parse(time.RFC3339, raw); err == nil {
-		t.Value = parsed.UTC().Format(time.RFC3339)
-		return nil
-	}
 	// 兼容把秒/毫秒时间戳放在字符串里的响应。
-	return t.setNumeric(raw)
-}
-
-func (t *kimiTimestamp) setNumeric(raw string) error {
 	value, err := strconv.ParseFloat(raw, 64)
 	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
 		return nil
 	}
 	var parsed time.Time
 	if value < 1e12 {
-		if value > math.MaxInt64/1000 {
-			return nil
-		}
 		seconds := int64(value)
 		nanoseconds := int64((value - float64(seconds)) * float64(time.Second))
 		parsed = time.Unix(seconds, nanoseconds)

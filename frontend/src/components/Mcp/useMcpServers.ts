@@ -37,11 +37,11 @@ export type McpServerForm = {
   name: string
   type: ServerType
   command: string
-  argsText: string // 空格分隔
+  argsText: string // 按空白字符拆分，不解析引号
   envText: string // 每行 KEY=VALUE
   url: string
   headersText: string // 每行 KEY=VALUE
-  oauth: boolean // 认证方式为 OAuth；以下三项仅此时有意义，且都可留空
+  oauth: boolean // OAuth 客户端配置可留空，填写密钥时须提供客户端 ID
   oauthClientName: string
   oauthClientId: string
   oauthClientSecret: string
@@ -130,7 +130,7 @@ export const validateServerName = (name: string): boolean =>
 export function useMcpServers(t: (key: string, ...args: unknown[]) => string) {
   const servers = ref<McpServerRecord[]>([])
   const statuses = ref<Record<number, UpstreamStatus>>({})
-  // 工具清单只会整体替换，且每项带完整 InputSchema，不需要深层响应式。
+  // 工具清单整体替换，无需逐项跟踪变化。
   const tools = shallowRef<ToolInfo[]>([])
   let catalogRevision = 0
   let disposed = false
@@ -139,7 +139,7 @@ export function useMcpServers(t: (key: string, ...args: unknown[]) => string) {
   onUnmounted(() => { disposed = true })
   const endpoint = ref('')
   const loading = ref(false)
-  // claude/codex 各自的注入状态；null = 尚未加载
+  // 注入状态未知时禁用开关。
   const injections = reactive<Record<McpPlatform, boolean | null>>({ claude: null, codex: null })
   const injecting = reactive<Record<McpPlatform, boolean>>({ claude: false, codex: false })
 
@@ -154,7 +154,7 @@ export function useMcpServers(t: (key: string, ...args: unknown[]) => string) {
 
   const confirmState = reactive({ open: false, target: null as McpServerRecord | null, busy: false })
 
-  // pending：最近一次发起的授权（浏览器没自动打开时，界面提供同一链接供手动打开）。
+  // 保留最近的授权链接，供浏览器未自动打开时手动复制。
   const oauthState = reactive({
     busyId: 0,
     pending: null as { serverId: number; url: string } | null,
@@ -164,7 +164,7 @@ export function useMcpServers(t: (key: string, ...args: unknown[]) => string) {
     Object.values(statuses.value).reduce((sum, s) => sum + (s.toolCount || 0), 0),
   )
 
-  // 状态未变化时保留原对象：1Hz 轮询不应让依赖 statuses 的计算属性每秒重算。
+  // 状态未变时复用原对象，避免每次轮询都触发重算。
   const applyStatuses = (list: UpstreamStatus[]) => {
     const current = statuses.value
     const unchanged =
@@ -177,12 +177,11 @@ export function useMcpServers(t: (key: string, ...args: unknown[]) => string) {
     const next: Record<number, UpstreamStatus> = {}
     for (const st of list) next[st.serverId] = st
     statuses.value = next
-    // 授权完成、上游已连上：手动打开链接的提示不再需要。
     const pending = oauthState.pending
     if (pending && next[pending.serverId]?.state === 'connected') oauthState.pending = null
   }
 
-  // 进行中的请求可能早于刚完成的变更，默认补发一次；只有定时轮询才可以直接跳过。
+  // 已发出的请求可能漏掉刚提交的变更，只有定时轮询可跳过补发。
   const refreshStatuses = (options: { skipIfLoading?: boolean } = {}): Promise<void> => {
     if (disposed) return Promise.resolve()
     if (runtimeLoadPromise) {
@@ -199,6 +198,7 @@ export function useMcpServers(t: (key: string, ...args: unknown[]) => string) {
           })
           if (!snapshot || disposed) continue
           applyStatuses(snapshot.statuses ?? [])
+          // 目录未变和目录清空时都可能省略工具列表，须按变更标记判断。
           if (snapshot.catalogChanged) tools.value = snapshot.tools ?? []
           catalogRevision = snapshot.catalogRevision
         } while (queuedRuntimeReload && !disposed)
@@ -296,7 +296,6 @@ export function useMcpServers(t: (key: string, ...args: unknown[]) => string) {
     }
   }
 
-  // 保存并测试：先落库关闭弹窗，再对已保存配置做连接探测并以 toast 报告结果。
   const submitEditorAndTest = async (): Promise<void> => {
     const saved = await submitEditor()
     if (!saved) return
@@ -310,7 +309,7 @@ export function useMcpServers(t: (key: string, ...args: unknown[]) => string) {
       if (result.success) {
         showToast(t('components.mcp.form.testOk', { count: result.toolCount, ms: result.durationMs }))
       } else if (result.needsAuth) {
-        // 刚保存的 OAuth 服务还没有令牌：这不是故障，引导用户去授权。
+        // 令牌失效或权限不足也可能需要重新授权。
         showToast(t('components.mcp.messages.needsAuth'))
       } else {
         showToast(t('components.mcp.form.testErr', { error: result.error ?? '' }), 'error')
@@ -348,8 +347,7 @@ export function useMcpServers(t: (key: string, ...args: unknown[]) => string) {
     }
   }
 
-  // 发起 OAuth 授权：后端返回授权 URL，这里交给系统浏览器；用户登录后
-  // 授权服务器回调本机 relay，上游自动重连，状态轮询会反映出来。
+  // 本机中继收到成功的授权回调后触发重连，页面通过轮询获知结果。
   const authorize = async (record: McpServerRecord) => {
     if (oauthState.busyId) return
     oauthState.busyId = record.id
@@ -384,12 +382,12 @@ export function useMcpServers(t: (key: string, ...args: unknown[]) => string) {
   const toggleEnabled = async (record: McpServerRecord) => {
     const next = !record.enabled
     const snapshot = record.enabled
-    record.enabled = next // optimistic
+    record.enabled = next
     try {
       await setMcpServerEnabled(record.id, next)
       void refreshStatuses()
     } catch (err) {
-      record.enabled = snapshot // rollback
+      record.enabled = snapshot
       showToast(getErrorMessage(err, t('components.mcp.messages.toggleFailed')), 'error')
     }
   }
@@ -420,7 +418,7 @@ export function useMcpServers(t: (key: string, ...args: unknown[]) => string) {
     if (injecting[platform]) return
     injecting[platform] = true
     const currently = injections[platform] === true
-    injections[platform] = !currently // optimistic
+    injections[platform] = !currently
     try {
       if (currently) {
         await removeMcpInjection(platform)
@@ -434,7 +432,7 @@ export function useMcpServers(t: (key: string, ...args: unknown[]) => string) {
         'success',
       )
     } catch (err) {
-      injections[platform] = currently // rollback
+      injections[platform] = currently
       showToast(
         getErrorMessage(err, '') === 'conflict' ? t('plugins.conflict') : getErrorMessage(err, t('components.mcp.messages.injectionFailed')),
         'error',

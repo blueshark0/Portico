@@ -13,8 +13,7 @@ type Manager interface {
 	DisableProxy() error
 }
 
-// McpInjector 可选能力：向 CLI 配置外科式注入/移除 MCP 网关条目。
-// 只有 Claude Code 与 Codex 的 Manager 实现它（Gemini 暂不支持）。
+// McpInjector 是可选接口，目前仅 Claude Code 和 Codex 支持。
 type McpInjector interface {
 	McpStatus() (bool, error)
 	InjectMcp() error
@@ -53,7 +52,7 @@ func (s *Service) Disable(platform string) error {
 	return manager.DisableProxy()
 }
 
-// McpGatewayStatus 报告目标平台是否已注入 MCP 网关条目。
+// McpGatewayStatus 只检查条目是否存在，不校验地址和鉴权头。
 func (s *Service) McpGatewayStatus(platform string) (bool, error) {
 	injector, err := s.mcpInjector(platform)
 	if err != nil {

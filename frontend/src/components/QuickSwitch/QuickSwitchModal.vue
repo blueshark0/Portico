@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { Search, ArrowUp, ArrowDown, CornerDownLeft, ExternalLink } from 'lucide-vue-next'
 import BaseModal from '../common/BaseModal.vue'
+import { firstSupportedModel, hostOf } from '../Providers/directoryEntry'
 import { providerTabs, type ProviderTab } from '../../constants/platforms'
 import { fetchRouteProfile, saveRouteProfile, type RouteProfile } from '../../services/routing'
 import type { ProviderRecord } from '../../services/providers'
@@ -36,11 +37,7 @@ const loadProfiles = async () => {
   const entries = await Promise.all(
     providerTabs.map(async (tab) => [tab.id, await fetchRouteProfile(tab.id)] as const),
   )
-  const next: Partial<Record<ProviderTab, RouteProfile>> = {}
-  for (const [id, profile] of entries) {
-    next[id] = profile
-  }
-  profiles.value = next
+  profiles.value = Object.fromEntries(entries)
 }
 
 watch(quickSwitchOpen, async (open) => {
@@ -69,27 +66,12 @@ const platformOptions = computed(() =>
   providerTabs.map((tab) => ({ id: tab.id, label: tab.label })),
 )
 
-const hostOf = (apiUrl: string) => {
-  try {
-    return new URL(apiUrl).host
-  } catch {
-    return apiUrl
-  }
-}
-
-const modelOf = (provider: ProviderRecord) => {
-  const models = Object.keys(provider.supportedModels ?? {}).filter(
-    (key) => provider.supportedModels?.[key] !== false,
-  )
-  return models[0] ?? ''
-}
-
 const visibleProviders = computed(() => {
   const all = (activeProfile.value?.providers ?? []).filter((p) => !p.archived)
   const query = keyword.value.trim().toLowerCase()
   if (!query) return all
   return all.filter((p) => {
-    const haystack = `${p.name} ${p.apiUrl} ${modelOf(p)}`.toLowerCase()
+    const haystack = `${p.name} ${p.apiUrl} ${firstSupportedModel(p)}`.toLowerCase()
     return haystack.includes(query)
   })
 })
@@ -194,7 +176,7 @@ const onKeydown = (event: KeyboardEvent) => {
           <span class="qs-option-main">
             <span class="qs-option-name">{{ provider.name }}</span>
             <span class="qs-option-meta cs-mono">
-              {{ [modelOf(provider), hostOf(provider.apiUrl)].filter(Boolean).join(' · ') }}
+              {{ [firstSupportedModel(provider), hostOf(provider.apiUrl)].filter(Boolean).join(' · ') }}
             </span>
           </span>
           <span v-if="isCurrent(provider)" class="cs-pill cs-pill--success">

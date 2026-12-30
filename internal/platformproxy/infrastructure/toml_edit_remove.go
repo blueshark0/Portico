@@ -6,18 +6,8 @@ import (
 	"github.com/pelletier/go-toml/v2/unstable"
 )
 
-// removeTOMLSubtree removes every source construct that defines path or
-// anything below it: table headers, the key/values under them, dotted keys
-// that reach into the subtree from a parent table, and inline-table members.
-// Nothing else is touched, so comments, ordering and the spelling of unrelated
-// values survive byte for byte. A document in which path does not exist is
-// returned unchanged, and the input is never modified.
-//
-// Constructs go one at a time, from the end of the document towards the
-// start. A table's key/values are therefore removed before its header, which
-// keeps every intermediate document valid, and removing what
-// applyTOMLFieldEdit appended restores the previous bytes exactly, including
-// a missing final newline.
+// 删除子树时保留无关内容的原始字节，始终不改动输入，路径不存在时直接返回原文。
+// 倒序删除可先删键值再删表头，确保每步都能解析，撤销追加时也能还原末尾的换行状态。
 func removeTOMLSubtree(data []byte, path []string) ([]byte, error) {
 	if len(path) == 0 {
 		return nil, fmt.Errorf("toml remove: empty path")
@@ -28,8 +18,7 @@ func removeTOMLSubtree(data []byte, path []string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		// lookup only descends through tables. A path that runs through a
-		// scalar or an array is absent, and no source line is mistaken for it.
+		// 路径的父级若是标量或数组，视为路径不存在。
 		if _, exists := doc.lookup(path); !exists {
 			return current, nil
 		}
@@ -41,7 +30,6 @@ func removeTOMLSubtree(data []byte, path []string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Every removal deletes at least one byte, which bounds the loop.
 		if len(candidate) >= len(current) {
 			return nil, fmt.Errorf("toml remove %s: edit made no progress", formatTOMLPath(path))
 		}
@@ -49,8 +37,6 @@ func removeTOMLSubtree(data []byte, path []string) ([]byte, error) {
 	}
 }
 
-// lastSubtreeSource finds the construct of the subtree at path that starts
-// latest in the document and returns the edit that removes it.
 func (doc *tomlEditDocument) lastSubtreeSource(path []string) (func() []byte, bool) {
 	latest := -1
 	var remove func() []byte
@@ -60,9 +46,7 @@ func (doc *tomlEditDocument) lastSubtreeSource(path []string) (func() []byte, bo
 		}
 	}
 
-	// Line-oriented expressions. A key/value is resolved against the header it
-	// follows rather than through doc.bindings, which leaves out the contents
-	// of array tables.
+	// 索引会跳过表数组中的键值，须结合最近的表头解析每行的完整路径。
 	var header []string
 	for _, expr := range doc.exprs {
 		var full []string
@@ -81,9 +65,7 @@ func (doc *tomlEditDocument) lastSubtreeSource(path []string) (func() []byte, bo
 		}
 	}
 
-	// Members of an inline table that itself sits above the subtree, such as
-	// portico in `mcp_servers = { portico = { ... }, other = { ... } }`.
-	// Members of an inline table inside the subtree go with their line.
+	// 内联表跨越子树边界时只删匹配的成员。子树内部的内联表会随所在行一起删除。
 	for _, kv := range doc.bindings {
 		if kv.scope.kind != unstable.InlineTable || !tomlPathHasPrefix(kv.path, path) || tomlPathHasPrefix(kv.scope.path, path) {
 			continue

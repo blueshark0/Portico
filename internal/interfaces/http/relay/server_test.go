@@ -202,7 +202,6 @@ func TestRouteToManualProviderClearsInvalidBoundSessionAndFallsBackToDefault(t *
 
 	sessionRepo := &relaySessionRepoStub{
 		bindings: map[string]kernel.ProviderID{
-			// 指向一个已被删除的供应商标识。
 			"claude:session-1": "deleted-provider-id",
 		},
 	}
@@ -567,7 +566,6 @@ func TestRouteToManualProviderPassesThroughUpstreamError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected upstream status error")
 	}
-	// 上游错误必须原样透传：状态码、限流头与错误体都不能丢。
 	if recorder.Code != http.StatusTooManyRequests {
 		t.Fatalf("client status = %d, want 429", recorder.Code)
 	}
@@ -577,7 +575,6 @@ func TestRouteToManualProviderPassesThroughUpstreamError(t *testing.T) {
 	if !strings.Contains(recorder.Body.String(), "rate_limit_error") {
 		t.Fatalf("upstream error body lost: %s", recorder.Body.String())
 	}
-	// 错误体须同步落入应用日志（WARN 级别），供 UI"应用日志"页查看。
 	logged := logBuf.String()
 	for _, want := range []string{"[WARN] [relay]", "provider=p", "status=429", "slow down"} {
 		if !strings.Contains(logged, want) {

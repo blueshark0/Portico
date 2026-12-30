@@ -9,8 +9,7 @@ import (
 	"portico/internal/shared/storage"
 )
 
-// CustomPriceStore 把用户自定义的模型价格存在 app.db（与供应商配置同库）。
-// 模型名不区分大小写：同一模型改大小写再保存会覆盖原记录。
+// CustomPriceStore 与供应商配置共用数据库。SQLite 的 NOCASE 只忽略 ASCII 字母的大小写。
 type CustomPriceStore struct {
 	dbName string
 }
@@ -65,7 +64,7 @@ func (s *CustomPriceStore) List(ctx context.Context) ([]observabilitydomain.Cust
 	return prices, rows.Err()
 }
 
-// Upsert 新增或覆盖一条自定义价格；模型名大小写以最后一次保存为准。
+// Upsert 以最后一次保存的模型名大小写为准。
 func (s *CustomPriceStore) Upsert(ctx context.Context, price observabilitydomain.CustomPrice) error {
 	db, err := storage.DB(s.dbName)
 	if err != nil {

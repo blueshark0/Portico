@@ -1,9 +1,7 @@
 package relay
 
-// 透传回归测试：锁定 relay 对 Claude Code auto-mode 服务端分类器机制的透明性。
-// 该机制要求网关原样转发请求头与请求体字段（含未知字段如 safeguards），
-// 响应/SSE 事件不得丢 key（如 safeguard_results）或改写 tool-use ID，
-// 否则 Claude Code 会退回本地分类器请求并计入用户 token 计费。
+// Claude Code 自动模式依赖服务端分类器。丢失分类字段或改写工具调用 ID
+// 可能触发本地分类器回退，产生额外 token 费用。
 // 参见 https://code.claude.com/docs/en/auto-mode-classifier-billing
 
 import (
@@ -21,8 +19,6 @@ import (
 )
 
 func TestCloneHeadersJoinsMultiValueHeaders(t *testing.T) {
-	// HTTP/1.1 语义上同名多值请求头（Cookie 除外，而 Cookie 在转发前会被剥离）
-	// 等价于逗号连接的单值头；anthropic-beta 这类 list-valued 头不允许丢值。
 	cloned := cloneHeaders(http.Header{
 		"Anthropic-Beta": []string{"tools-2025", "fine-grained"},
 		"User-Agent":     []string{"claude-cli/2.1.281"},
@@ -55,8 +51,7 @@ func TestRouteToManualProviderPreservesUnknownBodyFieldsByteIdentical(t *testing
 	ginCtx, _ := gin.CreateTestContext(recorder)
 	ginCtx.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 
-	// 刻意使用乱序键、非常规空白与未知字段：auto-mode 的 safeguards
-	// 字段与未来新增字段都必须逐字节透传到上游。
+	// 非常规空白和键顺序能暴露请求体被重新序列化的问题。
 	body := []byte(`{ "safeguards" : [ {"type":"command" , "cmd":"rm -rf /tmp/x"} ],` +
 		`"future_unknown_field":{"nested":[1,2,3]},"model":"claude-sonnet-4",` +
 		`"stream":true,"metadata":{"user_id":"u1"}}`)
@@ -70,7 +65,7 @@ func TestRouteToManualProviderPreservesUnknownBodyFieldsByteIdentical(t *testing
 		Profile: routingdomain.RouteProfile{
 			Platform:          kernel.PlatformClaude,
 			DefaultProviderID: idPtr("p1"),
-			// 无 ModelMapping / RequestBodyReplacements：body 不应经过任何改写。
+			// 未配置映射和替换规则时，未知字段也必须逐字节保留。
 			Providers: []routingdomain.Provider{
 				{ID: "p1", Name: "p", APIURL: upstream.URL, APIKey: "sk-provider", Position: 1},
 			},
@@ -97,8 +92,7 @@ func TestRouteToManualProviderPreservesUnknownBodyFieldsByteIdentical(t *testing
 func TestForwardRequestPassthroughSSEByteIdentical(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	// 负载覆盖：safeguard_results、SSE 注释行、空行、>1024 字节的长行
-	// （xrequest 的 Peek(1024) 边界）以及末尾不带换行的一行（EOF 分支）。
+	// 长行和末尾无换行的事件都要完整透传。
 	padding := strings.Repeat("y", 1500)
 	payload := "event: message_start\n" +
 		`data: {"type":"message_start","message":{"id":"msg_1"},"safeguard_results":[{"category":"cyber","decision":"allow"}]}` + "\n" +
@@ -238,7 +232,6 @@ func TestForwardRequestForwardsCustomHeadersToUpstream(t *testing.T) {
 			if !ok {
 				t.Fatal("expected route to succeed")
 			}
-			// 网关兼容性要求：客户端自定义头必须原样到达上游。
 			if got := gotHeaders.Get("Anthropic-Beta"); got != tt.headers["Anthropic-Beta"] {
 				t.Fatalf("Anthropic-Beta = %q, want %q", got, tt.headers["Anthropic-Beta"])
 			}
@@ -258,8 +251,6 @@ func TestForwardRequestForwardsCustomHeadersToUpstream(t *testing.T) {
 func TestRelayEndToEndPassthroughThroughGinRouter(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	// 全链路：readRequestBody → cloneHeaders → flattenQuery → ExtractRequestMeta
-	// → 路由 → forward。任何一环引入 body 重序列化或字段剥离都会在此失败。
 	var gotBody []byte
 	var gotHeaders http.Header
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

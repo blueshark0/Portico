@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -109,21 +108,7 @@ func (e PluginEntry) edit(data []byte, enable bool) ([]byte, error) {
 	if !enable {
 		return removeTOMLSubtree(data, path)
 	}
-	fields := []codexMcpField{
-		{path: appendTOMLPath(path, "url"), raw: strconv.Quote(e.Endpoint)},
-		{path: appendTOMLPath(path, "http_headers", "Authorization"), raw: strconv.Quote(codexMcpAuthorization)},
-	}
-	if e.Binding != "" {
-		fields = append(fields, codexMcpField{path: appendTOMLPath(path, "http_headers", "X-Portico-Binding"), raw: strconv.Quote(e.Binding)})
-	}
-	var err error
-	for _, f := range fields {
-		data, err = applyTOMLFieldEdit(data, f.path, f.raw, true)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return data, nil
+	return setCodexMcpEntryFields(data, path, e.Endpoint, e.Binding)
 }
 
 // Commit 写入前复核整个文件，因为单条回执无法发现其他配置项的变动。
@@ -174,11 +159,7 @@ func (e PluginEntry) Commit(owned string, enable bool, save func(string) error) 
 
 // MatchesGateway 只核对接入状态，不凭同名键认领外部条目。
 func (e PluginEntry) MatchesGateway() (bool, error) {
-	_, before, err := e.read()
-	if err != nil {
-		return false, err
-	}
-	cur, err := e.digest(before)
+	cur, err := e.Digest()
 	if err != nil || cur == "" {
 		return false, err
 	}

@@ -67,8 +67,7 @@ type tomlEditDocument struct {
 	arrayPath [][]string
 }
 
-// readTOMLFieldValues locates managed scalar values without normalizing their
-// spelling. In particular, strings retain their quotes in Raw.
+// 快照保留标量的原始写法，包括字符串的引号。
 func readTOMLFieldValues(data []byte, specs []tomlFieldSpec) (map[string]tomlFieldValue, error) {
 	doc, err := parseTOMLEditDocument(data)
 	if err != nil {
@@ -113,8 +112,7 @@ func readTOMLFieldValues(data []byte, specs []tomlFieldSpec) (map[string]tomlFie
 	return result, nil
 }
 
-// applyTOMLFieldEdit applies one minimal source patch. The input is never
-// modified, including when validation of the candidate document fails.
+// 单字段编辑须保持输入字节不变，包括校验失败时。
 func applyTOMLFieldEdit(data []byte, path []string, raw string, present bool) ([]byte, error) {
 	if len(path) == 0 {
 		return nil, fmt.Errorf("toml edit: empty path")
@@ -174,10 +172,8 @@ func applyTOMLFieldEdit(data []byte, path []string, raw string, present bool) ([
 	return validateTOMLEditCandidate(candidate)
 }
 
-// pruneTOMLContainers removes only explicitly represented, semantically empty
-// standard tables or inline-table assignments. Implicit tables have no source
-// of their own to remove. Paths are applied in order, so child paths should be
-// supplied before their parents.
+// 只清理显式定义的空表和空内联表，隐式表没有可删的原文。
+// 路径须按先子表后父表的顺序传入，删除子表后父表才可能为空。
 func pruneTOMLContainers(data []byte, paths [][]string) ([]byte, error) {
 	current := data
 	changedAny := false
@@ -260,8 +256,7 @@ func validateTOMLEditCandidate(candidate []byte) ([]byte, error) {
 	if err := toml.Unmarshal(candidate, &semantic); err != nil {
 		return nil, fmt.Errorf("invalid TOML edit candidate: %w", err)
 	}
-	// The unstable parser catches any discrepancy between the two frontends
-	// before the candidate is allowed to escape this module.
+	// 修改后的文档还必须能被编辑器解析并定位到原文字节。
 	if _, err := parseTOMLEditDocument(candidate); err != nil {
 		return nil, fmt.Errorf("invalid TOML edit candidate: %w", err)
 	}

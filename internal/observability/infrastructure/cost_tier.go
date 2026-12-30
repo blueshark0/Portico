@@ -8,8 +8,7 @@ const (
 	requestLogCostTierMedium = "medium"
 	requestLogCostTierHigh   = "high"
 
-	// 费用档位阈值（单位美元）：low < 0.1 <= medium <= 0.5 < high。
-	// 前端着色只消费后端算好的 cost_tier 字段，阈值仅此一份。
+	// 筛选与前端着色共用这组美元阈值，两个边界值都归入中档。
 	costTierLowMax    = 0.1
 	costTierMediumMax = 0.5
 
@@ -55,9 +54,7 @@ func classifyRequestLogCostTier(hasPricing bool, totalCost float64) string {
 	}
 }
 
-// costTierSQLClause 把费用档位过滤下推为落库 total_cost 列上的 SQL 条件，
-// 返回追加到 WHERE 的子句与对应参数。tier 过滤依赖写入时物化的
-// total_cost/has_pricing，不再把时间范围内全量日志载入内存逐行算费。
+// 档位筛选沿用写入时的费用，排除未定价和待回填的请求。
 func costTierSQLClause(costTier string) (string, []any) {
 	switch costTier {
 	case requestLogCostTierLow:

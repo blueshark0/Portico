@@ -46,7 +46,6 @@ func TestSQLiteRepositoryOnlyListsMainSessions(t *testing.T) {
 		t.Fatalf("hidden sessions must retain routing state: provider=%q err=%v", provider, err)
 	}
 
-	// 同一 ID 后续出现主会话请求时，恢复展示。
 	if err := repo.RecordSessionBackground("codex", "promoted", false); err != nil {
 		t.Fatalf("promote session: %v", err)
 	}
@@ -181,7 +180,6 @@ func TestSQLiteRepositorySchemaUpgradeConvertsLegacyBindings(t *testing.T) {
 	}
 }
 
-// 迁移失败时丢弃旧绑定、按新结构重建，而不是阻断启动：绑定只是一小时有效的粘滞提示。
 func TestSQLiteRepositoryFailedMigrationStartsEmpty(t *testing.T) {
 	db, dbName := openRawSessionDB(t)
 	// last_success_at 为 NULL 的损坏数据无法拷进 NOT NULL 的新表。

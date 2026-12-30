@@ -212,8 +212,6 @@ func TestApplySnapshotUsesSingleAtomicReplace(t *testing.T) {
 	if err := service.ApplySnapshot(context.Background(), snapshot); err != nil {
 		t.Fatalf("apply snapshot: %v", err)
 	}
-	// 必须走单事务 ReplaceAll，而不是一次偏好写入加三次独立 profile 写入
-	// （那种路径中途失败会留下混合状态）。
 	if routingRepo.replaceAllCalls != 1 {
 		t.Fatalf("expected exactly one ReplaceAll call, got %d", routingRepo.replaceAllCalls)
 	}
@@ -262,7 +260,6 @@ func TestPushSnapshotWritesOnlyV2File(t *testing.T) {
 	if _, ok := remote.files[configsyncdomain.RemoteSnapshotFile]; !ok {
 		t.Fatalf("v2 file not written: %v", remote.files)
 	}
-	// 未升级设备的 v1 文件原样保留：它们读不懂 v2，覆盖只会让它们报"文件损坏"。
 	if string(remote.files[configsyncdomain.LegacyRemoteSnapshotFileV1]) != string(legacy) {
 		t.Fatal("push must not touch the v1 file")
 	}
@@ -289,7 +286,7 @@ func TestPullSnapshotFallsBackToV1File(t *testing.T) {
 }
 
 func TestPullSnapshotPicksNewerOfV1AndV2(t *testing.T) {
-	// v1 夹具的 updatedAt 是 2026-10-01T08:00:00Z。
+	// 两次推送时间分别早于和晚于 v1 夹具的更新时间。
 	cases := []struct {
 		name     string
 		pushedAt time.Time

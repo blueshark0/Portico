@@ -14,8 +14,6 @@ import { activeProviderAPIKey, providerAPIKeyTail } from './providerAPIKeys'
 import { entryKey, type DirectoryEntry } from './directoryEntry'
 import type { ProviderProfilesStore } from './useProviderProfiles'
 
-// 即时生效的切换：默认供应商、映射方案、API key。
-// applyMappingProfile 由外壳注入：它还要同步高级配置的草稿，不属于这里。
 export const useProviderSwitching = (
   t: TranslateFn,
   store: ProviderProfilesStore,

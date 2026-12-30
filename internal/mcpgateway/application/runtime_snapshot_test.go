@@ -39,7 +39,6 @@ func TestRuntimeSnapshotTracksContentAndOmitsUnchangedCatalog(t *testing.T) {
 			t.Fatalf("unchanged catalog must not be transmitted: %s, %v", data, err)
 		}
 	}
-	// 内容完全相同的重复通知不应让客户端的目录失效。
 	a.refreshTools(1, session, up.generation)
 	if a.RuntimeSnapshot(added.CatalogRevision).CatalogChanged {
 		t.Fatal("unchanged tool refresh advanced revision")
@@ -78,7 +77,6 @@ func TestRuntimeSnapshotTracksContentAndOmitsUnchangedCatalog(t *testing.T) {
 	}
 }
 
-// 一次同步里批量停用多个上游时，目录只重建一次，客户端也只需重拉一次工具清单。
 func TestSyncRebuildsCatalogOnceWhenDetachingMultipleUpstreams(t *testing.T) {
 	repo := &fakeRepo{servers: []domain.McpServer{
 		{ID: 1, Name: "a", Type: domain.ServerTypeStdio, Command: "x", Enabled: true},
@@ -100,7 +98,7 @@ func TestSyncRebuildsCatalogOnceWhenDetachingMultipleUpstreams(t *testing.T) {
 	}
 }
 
-// finishConnect 释放锁后不能再读 up.cfg：同一时刻 syncOnce 可能正在持锁改写它。
+// 同步可能改写上游配置，连接完成后也只能持锁读取。
 func TestFinishConnectDoesNotReadConfigOutsideLock(t *testing.T) {
 	for range 50 {
 		repo := &fakeRepo{servers: []domain.McpServer{{ID: 1, Name: "a", Type: domain.ServerTypeStdio, Command: "x", Enabled: true}}}

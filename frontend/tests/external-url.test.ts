@@ -32,7 +32,7 @@ describe('isWebUrl', () => {
     expect(isWebUrl('https://例子.测试/')).toBe(true)
   })
 
-  // Chromium 会把主机名里的空格转义成 %20 而不报错，这两种写法都必须被拒绝。
+  // 主机名中的空格和 %20 都应拒绝，避免依赖特定 URL 解析器的容错行为。
   it.each([
     'javascript:alert(1)',
     'file:///etc/passwd',

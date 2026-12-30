@@ -18,9 +18,7 @@ type Repository interface {
 	RecordSessionBackground(platform, sessionID string, background bool) error
 	GetPlatformSessions(platform string) ([]sessiondomain.SessionBinding, error)
 	GetRecentPlatformSessions(platform string, limit int) ([]sessiondomain.SessionBinding, error)
-	// ListSessionsBoundTo 返回绑定到给定供应商之一的会话 ID。
 	ListSessionsBoundTo(platform string, providerIDs []kernel.ProviderID) ([]string, error)
-	// ListSessionsNotBoundTo 返回绑定的供应商不在给定集合内的会话 ID（悬空绑定）。
 	ListSessionsNotBoundTo(platform string, providerIDs []kernel.ProviderID) ([]string, error)
 	UnbindSession(platform, sessionID string) error
 	CleanExpiredSessions() error
@@ -28,8 +26,7 @@ type Repository interface {
 
 type CacheInvalidator interface {
 	InvalidateSession(platform, sessionID string)
-	// InvalidateProviders 让绑定到这些供应商的缓存条目失效并推进 generation：
-	// 缓存命中不再返回它们，在途请求随后用旧 generation 写回的结果会被丢弃。
+	// 失效时必须推进 generation，防止在途请求用旧版本恢复绑定。
 	InvalidateProviders(platform string, providerIDs []kernel.ProviderID)
 }
 
@@ -47,9 +44,8 @@ type sessionLock struct {
 	refs int
 }
 
-// LockSession serializes a cache's generation check, repository operation and
-// publication with Unbind. Never acquire it while holding a cache mutex.
-// Entries include waiters and are removed when the last caller releases them.
+// LockSession 让版本校验、数据库操作和缓存更新与同一会话的解绑串行执行。
+// 持有缓存锁时禁止申请会话锁。引用计数包含等待者，最后一个调用方释放后才移除锁。
 func (s *Service) LockSession(platform, sessionID string) func() {
 	key := [2]string{platform, sessionID}
 	s.sessionLocksMu.Lock()
@@ -91,8 +87,7 @@ func (s *Service) UpdateSessionSuccess(platform, sessionID string) error {
 	return s.repo.UpdateSessionSuccess(platform, sessionID)
 }
 
-// RecordSessionBackground 只更新展示可见性，不改变路由绑定。仓储保证主会话
-// 请求具有优先性：同一 session-id 的后台请求不能重新隐藏已确认的主会话。
+// RecordSessionBackground 只影响列表展示，后台请求不会隐藏已确认的主会话。
 func (s *Service) RecordSessionBackground(platform, sessionID string, background bool) error {
 	if sessionID == "" {
 		return nil
@@ -106,8 +101,7 @@ func (s *Service) ListByPlatform(platform string) ([]sessiondomain.SessionBindin
 	return s.repo.GetPlatformSessions(platform)
 }
 
-// ListRecent 只返回绑定元数据，仪表盘不需要用量聚合。各平台由仓储只取最近 limit
-// 条（可见性与过期规则不变），合并后再按全局顺序截断。
+// 仪表盘无需聚合用量。每个平台最多取全局所需的条数，合并后再截断。
 func (s *Service) ListRecent(limit int) ([]sessiondomain.SessionBinding, error) {
 	if limit <= 0 {
 		limit = 5
@@ -147,9 +141,8 @@ func (s *Service) Unbind(platform, sessionID string) error {
 	return nil
 }
 
-// UnbindProviders 解除绑定到这些供应商的全部会话，供应商被删除或归档时调用。
-// 先让缓存失效，再逐个走 Unbind 复用会话锁协议。路由正确性不依赖这一步：
-// 标识永不复用，残留的绑定在下一次请求时解析失败，同样会被清理并回退默认供应商。
+// 续期写入有节流，数据库可能已清理仍在缓存中有效的绑定。
+// 先按供应商清理缓存，再逐个持会话锁解绑。
 func (s *Service) UnbindProviders(platform string, providerIDs []kernel.ProviderID) error {
 	if platform == "" || len(providerIDs) == 0 {
 		return nil
@@ -162,17 +155,15 @@ func (s *Service) UnbindProviders(platform string, providerIDs []kernel.Provider
 	return s.unbindAll(platform, sessionIDs)
 }
 
-// ProvidersRetired 满足 routing 的 ProviderLifecycleSink：供应商被删除或归档并落库后，
-// 解除指向它们的会话绑定。失败只记日志——路由正确性由"标识不复用 + 使用时校验"保证，
-// 残留绑定会在下一次请求或下次启动对账时清掉。
+// 删除或归档操作已提交，解绑失败只记日志。供应商标识不会复用，
+// 中继会在下次请求或启动对账时重新校验残留绑定。
 func (s *Service) ProvidersRetired(platform kernel.Platform, providerIDs []kernel.ProviderID) {
 	if err := s.UnbindProviders(platform.String(), providerIDs); err != nil {
 		log.Printf("[WARN] 解除已退役供应商的会话绑定失败: platform=%s err=%v\n", platform, err)
 	}
 }
 
-// ReconcileProviders 解除绑定到 live 之外供应商的会话。启动时执行，收敛
-// "供应商已删除、但进程在通知会话前退出"以及升级迁移留下的悬空绑定。
+// ReconcileProviders 在启动时清理退役通知中断或升级迁移留下的悬空绑定。
 func (s *Service) ReconcileProviders(platform string, live []kernel.ProviderID) error {
 	if platform == "" {
 		return nil

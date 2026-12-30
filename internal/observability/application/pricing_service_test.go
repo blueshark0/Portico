@@ -2,8 +2,10 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
+	"os"
 	"strings"
 	"testing"
 
@@ -133,5 +135,32 @@ func TestSearchModelsReturnsPricesPerMillionTokens(t *testing.T) {
 	}
 	if got := svc.SearchModels("   ", 5); len(got) != 0 {
 		t.Fatalf("空查询不应返回结果: %+v", got)
+	}
+}
+
+func TestCustomPriceMatchesFormPreview(t *testing.T) {
+	data, err := os.ReadFile("testdata/model_price_at_limit.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var candidate observabilitydomain.PricingCandidate
+	if err := json.Unmarshal(data, &candidate); err != nil {
+		t.Fatal(err)
+	}
+	if candidate.OutputPerMTok != MaxPricePerMTok {
+		t.Fatalf("price limit = %v, want %v", MaxPricePerMTok, candidate.OutputPerMTok)
+	}
+	svc, pricing, _ := newTestService(t, nil)
+	price := observabilitydomain.CustomPrice{
+		Model:         candidate.Key,
+		InputPerMTok:  candidate.InputPerMTok,
+		OutputPerMTok: candidate.OutputPerMTok,
+	}
+	if _, err := svc.SaveCustomPrice(context.Background(), price); err != nil {
+		t.Fatal(err)
+	}
+	cost := pricing.CalculateCost(price.Model, modelpricing.UsageSnapshot{CacheReadTokens: 1_000_000, CacheCreateTokens: 1_000_000})
+	if math.Abs(cost.CacheReadCost-candidate.CacheReadPerMTok) > 1e-9 || math.Abs(cost.CacheCreateCost-candidate.CacheWritePerMTok) > 1e-9 {
+		t.Fatalf("cache costs = %+v, want %+v", cost, candidate)
 	}
 }

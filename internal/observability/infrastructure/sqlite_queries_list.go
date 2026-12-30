@@ -75,15 +75,13 @@ func (q *SQLiteQueries) ListRequestLogs(platform string, providerID kernel.Provi
 	return result, tx.Commit()
 }
 
-// requestLogPageIDsSQL 按 created_at 倒序取当前页 ID：WHERE 以 created_at 范围
-// 过滤，排序必须与之同列才能沿索引提前终止；若按 id 排序，SQLite 需要把范围内
-// 所有行取出再排序（7 天十几万行时每页数百毫秒）。created_at 是请求结束入队的
-// 时刻，与 id 顺序基本一致，同一秒内再以 id 倒序打破平局，保证分页稳定。
+// 按请求入队时间倒序，SQLite 可沿时间索引取满一页后停止，避免对整个范围排序。
+// 入队时间只精确到秒，同秒再按 ID 倒序，保证分页顺序稳定。
 func requestLogPageIDsSQL(where string) string {
 	return "SELECT id FROM request_log" + where + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
 }
 
-// requestLogPageSQL 先物化当前页 ID，再按主键读取这些宽行，深分页时不必为跳过的行回表。
+// 先确定当前页的 ID，再读取完整记录，避免读取被跳过记录的全部字段。
 func requestLogPageSQL(where string) string {
 	return "WITH page_ids AS MATERIALIZED (" + requestLogPageIDsSQL(where) + ") SELECT " + requestLogSelectColumns +
 		" FROM request_log WHERE id IN (SELECT id FROM page_ids) ORDER BY created_at DESC, id DESC"
@@ -93,6 +91,14 @@ func requestLogListWhere(platform string, providerID kernel.ProviderID, rangeKey
 	rangeSpec := buildLogRangeSpec(rangeKey, timeNow())
 	where := " WHERE created_at >= ? AND created_at < ?"
 	args := []any{rangeSpec.startUTCString(), rangeSpec.endUTCString()}
+	where, args = appendRequestLogFilters(where, args, platform, providerID, normalizeRequestLogCostTier(costTier))
+	statusClause, statusArgs := httpStatusSQLClause(normalizeRequestLogHTTPStatus(httpStatus))
+	where += statusClause
+	args = append(args, statusArgs...)
+	return where, args
+}
+
+func appendRequestLogFilters(where string, args []any, platform string, providerID kernel.ProviderID, normalizedCostTier string) (string, []any) {
 	if platform != "" {
 		where += " AND platform = ?"
 		args = append(args, platform)
@@ -101,12 +107,9 @@ func requestLogListWhere(platform string, providerID kernel.ProviderID, rangeKey
 		where += " AND provider_id = ?"
 		args = append(args, providerID.String())
 	}
-	costClause, costArgs := costTierSQLClause(normalizeRequestLogCostTier(costTier))
+	costClause, costArgs := costTierSQLClause(normalizedCostTier)
 	where += costClause
 	args = append(args, costArgs...)
-	statusClause, statusArgs := httpStatusSQLClause(normalizeRequestLogHTTPStatus(httpStatus))
-	where += statusClause
-	args = append(args, statusArgs...)
 	return where, args
 }
 
@@ -150,7 +153,6 @@ func (q *SQLiteQueries) queryRequestLogs(db requestLogQuerier, query string, arg
 		); err != nil {
 			return nil, err
 		}
-		// 费用在写入时冻结，这里只按落库值归档，不重算。
 		logEntry.CostTier = classifyRequestLogCostTier(logEntry.HasPricing, logEntry.TotalCost)
 		logs = append(logs, logEntry)
 	}
@@ -160,8 +162,7 @@ func (q *SQLiteQueries) queryRequestLogs(db requestLogQuerier, query string, arg
 	return logs, nil
 }
 
-// requestLogProvidersSQL 用递归 CTE 做松散索引扫描：每一步沿索引跳到下一个供应商标识，
-// 耗时只与供应商数量有关；SELECT DISTINCT 则要遍历 30 天内的全部索引项。
+// 递归 CTE 每次沿索引跳到下一个供应商标识，避免遍历所有日志逐条去重。
 func requestLogProvidersSQL(platform string) (string, []any) {
 	filter := ""
 	var args []any
@@ -176,13 +177,10 @@ func requestLogProvidersSQL(platform string) (string, []any) {
 		" SELECT provider_id FROM providers WHERE provider_id IS NOT NULL", args
 }
 
-// requestLogLatestProviderSnapshotSQL 取某个标识最近一条日志的平台与名称快照，
-// 走 (provider_id, created_at DESC) 索引，每个标识只读一行。
 const requestLogLatestProviderSnapshotSQL = `SELECT COALESCE(platform, ''), COALESCE(provider, '')
 	FROM request_log WHERE provider_id = ? ORDER BY created_at DESC LIMIT 1`
 
-// ListProviders 返回日志里出现过的供应商（按标识去重）。名称是日志里最近的快照，
-// 由 facade 换成当前名称并标记已删除的供应商。
+// ListProviders 取每个供应商最近的名称快照，由 facade 补上当前名称或标记已删除。
 func (q *SQLiteQueries) ListProviders(platform string) ([]observabilitydomain.LogProviderOption, error) {
 	db, err := q.readDB()
 	if err != nil {

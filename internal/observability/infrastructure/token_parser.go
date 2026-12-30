@@ -24,17 +24,14 @@ func GetTokenParser(platform kernel.Platform) TokenUsageParser {
 	}
 }
 
-// applyTokenField 只在字段存在时覆盖目标值。三个平台的 usage 均为绝对值
-// （初始值或累计值），必须用"最后值覆盖"而非 += 累加，否则 message_start
-// 与 message_delta 双事件、或逐 chunk 携带的固定值会被重复计入。
+// Claude 的初始用量和后续累计值可能包含相同的 token。只覆盖事件中出现的字段，避免重复计数。
 func applyTokenField(data, path string, target *int) {
 	if result := gjson.Get(data, path); result.Exists() {
 		*target = int(result.Int())
 	}
 }
 
-// applyResponseModel 只接受非空字符串。后给出的路径优先，让 Claude/Codex
-// 事件中的嵌套响应模型覆盖顶层兼容字段；空值和无效字段不得清掉已采集结果。
+// 嵌套响应模型优先于顶层兼容字段。空值和无效字段不能清除已采集的模型。
 func applyResponseModel(data string, usage *observabilitydomain.RequestLog, paths ...string) {
 	for _, path := range paths {
 		result := gjson.Get(data, path)
@@ -90,9 +87,7 @@ func (p *CodexTokenParser) applyUsage(node gjson.Result, usage *observabilitydom
 
 type GeminiTokenParser struct{}
 
-// Parse 以最后一个携带 usageMetadata 的 chunk 为准：Gemini 流式响应的每个
-// chunk 都带 usageMetadata，promptTokenCount 是固定值、candidatesTokenCount
-// 是累计值，逐 chunk 累加会把 input 放大数十倍。
+// Parse 只更新 Gemini 流中当前块提供的用量字段。输入量可能重复，候选输出量是累计值，不能逐块相加。
 func (p *GeminiTokenParser) Parse(data string, usage *observabilitydomain.RequestLog) {
 	meta := gjson.Get(data, "usageMetadata")
 	if !meta.Exists() {
@@ -107,8 +102,7 @@ func (p *GeminiTokenParser) Parse(data string, usage *observabilitydomain.Reques
 	if v := meta.Get("cachedContentTokenCount"); v.Exists() {
 		usage.CacheReadTokens = int(v.Int())
 	}
-	// totalTokenCount 包含 thoughts tokens：当 total 比 prompt+candidates 大时，
-	// 把差值（思考 token）计入 output。
+	// 总量还包含思考 token，超出输入和候选输出的部分也计入输出。
 	if total := meta.Get("totalTokenCount").Int(); total > 0 {
 		remaining := int(total) - usage.InputTokens
 		if remaining > usage.OutputTokens {

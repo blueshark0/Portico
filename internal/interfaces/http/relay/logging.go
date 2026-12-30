@@ -11,8 +11,7 @@ import (
 	"portico/internal/shared/kernel"
 )
 
-// maxUpstreamErrorBodyBytes 限制写入应用日志的上游错误体大小，避免超大 HTML
-// 错误页撑爆单条日志（app_log_reader 的回扫窗口为 2MB）。
+// 限制单条错误日志的大小，避免 HTML 错误页占满日志回扫窗口。
 const maxUpstreamErrorBodyBytes = 8 * 1024
 
 var relayDebugEnabled = os.Getenv("PORTICO_DEBUG_RELAY") == "1"
@@ -28,8 +27,6 @@ func relayWarnf(format string, args ...any) {
 	log.Printf("[WARN] [relay] "+format, args...)
 }
 
-// upstreamErrorCollector 收集非 2xx 响应体用于应用日志：只保留一份截断副本，
-// hook 始终原样放行数据，不影响透传给客户端的内容。
 type upstreamErrorCollector struct {
 	buf       bytes.Buffer
 	truncated bool
@@ -49,8 +46,6 @@ func (c *upstreamErrorCollector) hook(data []byte) (bool, []byte) {
 	return true, data
 }
 
-// logWith 把状态码与错误体打成一条 [WARN] 日志（应用日志页可按级别筛出），
-// 紧邻"请求失败"行、时间戳相邻，便于与请求日志对照。
 func (c *upstreamErrorCollector) logWith(providerName, model string, status int) {
 	body := strings.TrimSpace(c.buf.String())
 	if body == "" {
@@ -106,8 +101,7 @@ func (s *Server) enqueueRequestLog(logEntry *observabilitydomain.RequestLog) {
 		return
 	}
 	if logEntry.CreatedAt == "" {
-		// 批量落盘会延迟写入；时间必须表示请求结束并入队的时刻，而不是
-		// worker 真正拿到数据库连接的时刻，避免统计区间随批量间隔漂移。
+		// 按请求完成时间统计，避免批量写入延迟把请求划到下一个统计区间。
 		logEntry.CreatedAt = time.Now().UTC().Format(time.DateTime)
 	}
 	if s.requestLogWorker == nil {
@@ -155,8 +149,7 @@ func parseEventPayload(payload string, parser TokenUsageParser, usage *observabi
 			parser.Parse(data, usage)
 		}
 	}
-	// 非流式响应（stream:false、/responses/compact、Gemini generateContent）
-	// 是纯 JSON 而非 SSE：没有 data: 行时把整个 payload 交给解析器。
+	// 非流式响应用整个 JSON 对象解析用量。
 	if !foundData && strings.HasPrefix(strings.TrimSpace(payload), "{") {
 		parser.Parse(payload, usage)
 	}

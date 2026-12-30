@@ -19,8 +19,7 @@ func SQLiteDSN(path string) string {
 		"&_pragma=wal_autocheckpoint(1000)", path)
 }
 
-// SQLiteReadOnlyDSN 打开已存在的 WAL 数据库，不改动其日志设置。
-// query_only 作用于池内每个连接，作为第二道防线。
+// SQLiteReadOnlyDSN 保留现有数据库的日志模式，并在只读模式下为每个连接再启用 query_only。
 func SQLiteReadOnlyDSN(path string) string {
 	return SQLiteReadOnlyDSNWithBusyTimeout(path, 15*time.Second)
 }
@@ -35,14 +34,12 @@ func SQLiteReadOnlyDSNWithBusyTimeout(path string, timeout time.Duration) string
 	return fmt.Sprintf("%s?mode=ro&_pragma=busy_timeout(%d)&_pragma=query_only(1)", u.String(), timeout.Milliseconds())
 }
 
-// ColumnDef 描述补列迁移中的一个列。
 type ColumnDef struct {
 	Name       string
 	Definition string
 }
 
-// EnsureColumns 为已存在的表补齐缺失列（轻量前向迁移）。
-// table 与 Definition 必须来自编译期常量，不能拼接任何外部输入。
+// EnsureColumns 直接将表名、列名和列定义拼入 SQL，三者都必须来自编译期常量。
 func EnsureColumns(db *sql.DB, table string, columns []ColumnDef) error {
 	for _, column := range columns {
 		var count int

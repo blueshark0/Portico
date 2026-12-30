@@ -3,6 +3,7 @@ import { useRoute } from 'vue-router'
 import { fetchSessionRequestLogs } from '../../services/sessions'
 import type { RequestLog } from '../../services/logs'
 import { formatLocalDateTime } from '../../utils/dateTime'
+import { isFailure, isSuccess } from './requestLogDisplay'
 
 export type SessionTraceRange = 'day' | 'full'
 export type SessionTraceStatus = 'all' | 'success' | 'failed'
@@ -35,8 +36,8 @@ export const summarizeSessionLogs = (logs: RequestLog[]): SessionTraceMetrics =>
     totalCost: 0,
   }
   for (const log of logs) {
-    if (log.http_code >= 200 && log.http_code < 300) summary.successful += 1
-    if (log.http_code >= 400) summary.failed += 1
+    if (isSuccess(log)) summary.successful += 1
+    if (isFailure(log)) summary.failed += 1
     if (log.cache_read_tokens > 0) summary.cacheHits += 1
     summary.inputTokens += log.input_tokens
     summary.outputTokens += log.output_tokens
@@ -71,12 +72,12 @@ export const useSessionTrace = () => {
     loading.value = true
     loadFailed.value = false
     try {
-      const result = await fetchSessionRequestLogs(platform.value, sessionId.value)
+      const sessionLogs = await fetchSessionRequestLogs(platform.value, sessionId.value)
       if (currentSequence !== sequence) return
-      logs.value = result ?? []
+      logs.value = sessionLogs ?? []
       range.value = 'day'
       status.value = 'all'
-      const requested = logs.value.find((item) => item.id === sourceRequestId.value)
+      const requested = logs.value.find((log) => log.id === sourceRequestId.value)
       selectedRequestId.value = requested?.id ?? logs.value[0]?.id ?? 0
     } catch (error) {
       if (currentSequence !== sequence) return
@@ -92,23 +93,23 @@ export const useSessionTrace = () => {
   watch([platform, sessionId], () => void load(), { immediate: true })
   watch(sourceRequestId, (requestId) => {
     if (!logs.value.length) return
-    selectedRequestId.value = logs.value.some((item) => item.id === requestId) ? requestId : logs.value[0].id
+    selectedRequestId.value = logs.value.some((log) => log.id === requestId) ? requestId : logs.value[0].id
     range.value = 'day'
     status.value = 'all'
   })
 
   const sourceRequest = computed(() => sourceRequestId.value > 0
-    ? logs.value.find((item) => item.id === sourceRequestId.value) ?? null
+    ? logs.value.find((log) => log.id === sourceRequestId.value) ?? null
     : null)
   const anchorRequest = computed(() => sourceRequest.value ?? logs.value[0] ?? null)
-  const selectedRequest = computed(() => logs.value.find((item) => item.id === selectedRequestId.value) ?? anchorRequest.value)
+  const selectedRequest = computed(() => logs.value.find((log) => log.id === selectedRequestId.value) ?? anchorRequest.value)
   const referenceDay = computed(() => requestDayKey(anchorRequest.value))
   const scopedLogs = computed(() => range.value === 'day'
-    ? logs.value.filter((item) => requestDayKey(item) === referenceDay.value)
+    ? logs.value.filter((log) => requestDayKey(log) === referenceDay.value)
     : logs.value)
-  const visibleLogs = computed(() => scopedLogs.value.filter((item) => {
-    if (status.value === 'success') return item.http_code >= 200 && item.http_code < 300
-    if (status.value === 'failed') return item.http_code >= 400
+  const visibleLogs = computed(() => scopedLogs.value.filter((log) => {
+    if (status.value === 'success') return isSuccess(log)
+    if (status.value === 'failed') return isFailure(log)
     return true
   }))
   const fullMetrics = computed(() => summarizeSessionLogs(logs.value))

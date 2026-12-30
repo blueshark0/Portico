@@ -1,4 +1,3 @@
-/* Portico 设计令牌（对齐 Figma · Portico 设计系统页） */
 @font-face {
   font-family: "Inter";
   font-style: normal;
@@ -59,7 +58,6 @@
   --cs-shadow-modal: 0 24px 64px rgba(32, 36, 45, 0.16);
   --cs-shadow-menu: 0 8px 24px rgba(32, 36, 45, 0.12);
 
-  /* 兼容旧别名：heatmap 等暂未迁移的模块仍在使用 */
   --contrib-surface: #f6f8fa;
   --contrib-text: #20242d;
   --contrib-muted: #747c89;
@@ -140,8 +138,7 @@ body {
   transition: background 0.25s ease, color 0.25s ease;
 }
 
-/* WebKitGTK 会把真正溢出的滚动容器提升为透明合成层，亚像素（LCD）文字画在透明像素上
-   边缘会发黑变粗。Linux 下统一改用灰阶抗锯齿；Chromium 忽略该属性，macOS 不打 linux 类。 */
+/* WebKitGTK 滚动容器的透明合成层会让亚像素文字边缘发黑变粗，Linux 下改用灰阶抗锯齿。 */
 html.linux {
   -webkit-font-smoothing: antialiased;
 }

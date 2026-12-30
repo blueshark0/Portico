@@ -117,8 +117,7 @@ func TestListRequestLogs_FiltersByCostTier(t *testing.T) {
 	seedRequestLogWithUsage(t, db, time.Date(2026, time.March, 16, 10, 0, 0, 0, loc), "claude", "alpha", "gpt-4.1", 1, 100000, 0)
 
 	queries := newRangeTestQueries(t)
-	// seed 直接 INSERT 模拟补列前的历史行（total_cost 为 NULL）：
-	// tier 过滤已下推到落库列，必须先经回填才可见。
+	// 测试数据绕过了写入器，回填费用后才能按档位筛选。
 	if err := backfillRequestLogCosts(db, newTestPricing(t)); err != nil {
 		t.Fatalf("backfillRequestLogCosts: %v", err)
 	}
@@ -172,7 +171,6 @@ func TestListRequestLogs_FiltersByHTTPStatus(t *testing.T) {
 		t.Fatalf("expected one 200 log, got total=%d items=%d", successLogs.Total, len(successLogs.Items))
 	}
 
-	// 空串/非法值都按默认的 success 处理。
 	defaultLogs, err := queries.ListRequestLogs("claude", testProviderID("alpha"), "today", "all", "", 1, 15)
 	if err != nil {
 		t.Fatalf("ListRequestLogs default: %v", err)
@@ -242,8 +240,6 @@ func TestListRequestLogs_FastCostDoublesBaseCost(t *testing.T) {
 	createdAt := time.Date(2026, time.March, 16, 9, 0, 0, 0, loc)
 	seedRequestLogWithUsage(t, db, createdAt, "codex", "alpha", "gpt-5", 100, 50, 0)
 	seedFastRequestLogWithUsage(t, db, createdAt.Add(time.Minute), "codex", "alpha", "gpt-5", 100, 50, 0)
-	// seed 直接 INSERT 模拟尚未计算费用的历史行：费用只在写入或回填时计算一次，
-	// 查询读落库值，不再按当前价格重算。
 	if err := backfillRequestLogCosts(db, newTestPricing(t)); err != nil {
 		t.Fatalf("backfillRequestLogCosts: %v", err)
 	}
@@ -282,8 +278,7 @@ func TestListRequestLogs_FastCostDoublesBaseCost(t *testing.T) {
 }
 
 func TestStatsSince_UsesAdaptiveBucketsForRange(t *testing.T) {
-	// 分桶 SQL 使用 SQLite 的 'localtime'（进程时区），这里必须跟随 time.Local，
-	// 不能用固定 UTC+8，否则在 UTC 的 CI 上分桶会整体偏移。
+	// SQLite 按进程时区分桶，测试须使用相同时区，避免在 UTC 环境中偏移。
 	loc := time.Local
 	now := time.Date(2026, time.March, 16, 12, 0, 0, 0, loc)
 	db := setupRangeQueryTestDB(t)
@@ -382,7 +377,7 @@ func setRangeTestClock(t *testing.T, now time.Time) {
 	})
 }
 
-// testProviderID 是种子日志的供应商标识。故意与名称不同：按名称而不是按标识筛选的回归会让测试失败。
+// 测试标识刻意与名称不同，以便发现误用名称筛选的回归。
 func testProviderID(name string) kernel.ProviderID {
 	return kernel.ProviderID("id-" + name)
 }

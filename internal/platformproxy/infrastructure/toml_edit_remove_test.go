@@ -23,8 +23,7 @@ func TestTOMLRemoveSubtreeStandardTables(t *testing.T) {
 			"\n" +
 			"[profiles.fast]\n" +
 			"model = \"o4-mini\"\n"
-		// Only the lines that define the subtree go. Blank lines are not part
-		// of it and stay where they were.
+		// 表之间的空行不属于子树，删除时应保留。
 		want := "# top comment\n" +
 			"model = \"gpt-5\"  # keep me\n" +
 			"\n" +

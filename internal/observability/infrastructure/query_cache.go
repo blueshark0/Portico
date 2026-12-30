@@ -11,9 +11,7 @@ type ttlCacheEntry[T any] struct {
 	version   uint64
 }
 
-// ttlCache 是按 key 的查询结果缓存。可选的 version 函数提供数据版本号：
-// 条目记录的是开始查询前读到的版本，版本变化（有新数据写入）后条目立即失效，
-// TTL 只作为兜底。
+// ttlCache 可按数据版本提前使查询结果失效。
 type ttlCache[T any] struct {
 	ttl     time.Duration
 	clone   func(T) T
@@ -36,8 +34,7 @@ func newVersionedTTLCache[T any](ttl time.Duration, clone func(T) T, version fun
 	}
 }
 
-// Version 返回当前数据版本；调用方须在查询数据库之前读取并传给 SetVersion，
-// 这样查询期间发生的写入会让刚写入的条目直接失效，而不是被当成最新结果。
+// Version 须在查询前读取并传给 SetVersion，确保查询期间的写入会使本次结果失效。
 func (c *ttlCache[T]) Version() uint64 {
 	if c == nil || c.version == nil {
 		return 0
@@ -79,7 +76,7 @@ func (c *ttlCache[T]) SetVersion(key string, value T, version uint64) T {
 	now := time.Now()
 	current := c.Version()
 	c.mu.Lock()
-	// 顺带清掉过期/失效条目：key 含日期边界，旧 key 不会再被 Get 到。
+	// 含日期的旧缓存键跨天后不会再被读取，需在写入时清理。
 	for k, entry := range c.values {
 		if now.After(entry.expiresAt) || entry.version != current {
 			delete(c.values, k)

@@ -1,6 +1,7 @@
 import type { ModelMappingScheme } from '../../services/routing'
 import type { ProviderRecord } from '../../services/providers'
 import { normalizeWebUrl } from '../../utils/externalUrl'
+import { schemeMapping } from '../../utils/modelMapping'
 import {
   activeProviderAPIKey,
   createProviderAPIKey,
@@ -67,9 +68,7 @@ export const providerToForm = (provider: ProviderRecord): ProviderForm => {
     modelMappingSchemes: (provider.modelMappingSchemes ?? []).map((scheme) => ({
       ...scheme,
       name: scheme.name,
-      mapping: Object.fromEntries(
-        Object.entries(scheme.mapping ?? {}).map(([key, value]) => [key, value ?? '']),
-      ),
+      mapping: schemeMapping(scheme),
     })),
     activeModelMappingScheme: provider.activeModelMappingScheme ?? '',
     requestBodyReplacements: (provider.requestBodyReplacements ?? []).map((r) => ({
@@ -97,7 +96,7 @@ export const formToProviderPatch = (form: ProviderForm) => {
     apiKey: active?.value ?? '',
     apiKeys: keys,
     activeApiKeyId: active?.id ?? '',
-    // 没写协议时补全 https://；合法性由编辑器保存前校验。
+    // 保存高级配置也会提交官网地址，且不会触发供应商编辑器的地址校验。
     officialSite: normalizeWebUrl(form.officialSite),
     supportedModels: { ...(form.supportedModels ?? {}) },
     modelMapping: { ...(form.modelMapping ?? {}) },

@@ -141,7 +141,6 @@ const checkConnection = async () => {
   }
 }
 
-// 查看云端版本：拉取远端快照元数据后打开版本弹窗。
 const openVersions = async () => {
   if (!ensureSaved()) return
   inspecting.value = true
@@ -175,7 +174,7 @@ const openRestore = () => {
   restoreOpen.value = true
 }
 
-// 确认恢复：若口令被修改先保存设置；随后本地回滚备份 → 拉取 → 应用。
+// 加密本地回滚备份和解密云端快照都要用已保存的口令。
 const confirmRestore = async (passphrase: string) => {
   if (restoring.value) return
   restoring.value = true

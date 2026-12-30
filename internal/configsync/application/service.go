@@ -97,9 +97,7 @@ func (s *Service) GetRemoteSnapshotMeta(ctx context.Context) (configsyncdomain.R
 	return meta, nil
 }
 
-// downloadLatestSnapshot 返回云端最新的一份快照：v2 是当前格式，v1 是未升级的
-// v1.0.0 设备仍在写入的旧格式。两份都在时按信封里的 updatedAt 取较新的，
-// 未升级设备后来推送的配置不会被忽略；时间相同时取 v2。
+// 未升级的设备仍会推送 v1 快照。按更新时间选最新的一份，时间相同优先 v2。
 func (s *Service) downloadLatestSnapshot(
 	ctx context.Context,
 	settings configsyncdomain.SyncSettings,
@@ -174,7 +172,7 @@ func (s *Service) PullSnapshot(ctx context.Context) (configsyncdomain.ConfigSnap
 		return configsyncdomain.ConfigSnapshot{}, err
 	}
 
-	// v1 快照在这里换算成当前格式，前端与 ApplySnapshot 只会见到 v2 形态。
+	// 解密时将旧快照转换为当前格式，调用方无需区分版本。
 	snapshot, _, err := DecryptSnapshot(payload, settings.SyncPassphrase)
 	if err != nil {
 		return configsyncdomain.ConfigSnapshot{}, err
@@ -216,7 +214,7 @@ func (s *Service) ApplySnapshot(ctx context.Context, snapshot configsyncdomain.B
 	if err := validateBackendSnapshot(snapshot); err != nil {
 		return err
 	}
-	// 单事务替换：任一平台失败都不能留下半应用的混合配置。
+	// 所有平台与偏好设置必须一起提交或回滚。
 	return s.routing.ReplaceAll(ctx, snapshot.AppPreferences,
 		snapshot.ClaudeProfile, snapshot.CodexProfile, snapshot.GeminiProfile)
 }
@@ -299,12 +297,6 @@ func normalizeUI(ui configsyncdomain.UIPreferences) configsyncdomain.UIPreferenc
 	return ui
 }
 
-func normalizeSnapshot(snapshot configsyncdomain.ConfigSnapshot) configsyncdomain.ConfigSnapshot {
-	snapshot.UI = normalizeUI(snapshot.UI)
-	snapshot.Backend = normalizeBackendSnapshot(snapshot.Backend)
-	return snapshot
-}
-
 func normalizeBackendSnapshot(snapshot configsyncdomain.BackendSnapshot) configsyncdomain.BackendSnapshot {
 	snapshot.ClaudeProfile = snapshot.ClaudeProfile.Normalize()
 	snapshot.CodexProfile = snapshot.CodexProfile.Normalize()
@@ -340,7 +332,8 @@ func validateConnectionSettings(settings configsyncdomain.SyncSettings) error {
 }
 
 func validateSnapshot(snapshot configsyncdomain.ConfigSnapshot) (configsyncdomain.ConfigSnapshot, error) {
-	snapshot = normalizeSnapshot(snapshot)
+	snapshot.UI = normalizeUI(snapshot.UI)
+	snapshot.Backend = normalizeBackendSnapshot(snapshot.Backend)
 	if err := validateBackendSnapshot(snapshot.Backend); err != nil {
 		return configsyncdomain.ConfigSnapshot{}, err
 	}

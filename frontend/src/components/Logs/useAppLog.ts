@@ -7,7 +7,7 @@ import {
 
 const FOLLOW_INTERVAL_MS = 3000
 const KEYWORD_DEBOUNCE_MS = 300
-// 跟随模式长时间运行时限制内存占用；超出后仍保留最新日志。
+// 限制长期跟随日志时的内存占用。
 const MAX_KEPT_ENTRIES = 2000
 
 export const useAppLog = () => {
@@ -57,7 +57,7 @@ export const useAppLog = () => {
     return loadPromise
   }
 
-  // 过滤条件变化/手动刷新：等在途增量请求结束后，从尾部窗口重新读取。
+  // 并发加载会复用同一个请求，重读前要先等上一次加载结束。
   const reload = async () => {
     if (loadPromise) {
       try {

@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Resolve 返回新请求现在会用的计价种类与条目，不计算费用。
+// Resolve 只按模型名返回计价种类和条目，不考虑用量触发的长上下文估价。
 func (s *Service) Resolve(model string) (MatchKind, string) {
 	if s == nil || strings.TrimSpace(model) == "" {
 		return MatchNone, ""
@@ -17,15 +17,13 @@ func (s *Service) Resolve(model string) (MatchKind, string) {
 	return lookup.kind, lookup.key
 }
 
-// Candidate 是价格表中的一个条目。
 type Candidate struct {
 	Key      string
 	Provider string
 	Entry    PricingEntry
 }
 
-// Search 在价格表（不含自定义价格）中按名称查找，最多返回 limit 条：
-// 最后一段名称完全相同的优先，其次是以查询开头的，再按原厂优先、名称短的优先排序。
+// Search 排除自定义价格。名称末段完全匹配的排在前缀匹配之前，同类结果按供应商优先级和键名长度排序。
 func (s *Service) Search(query string, limit int) []Candidate {
 	q := normalizeName(strings.TrimSpace(query))
 	if s == nil || q == "" || limit <= 0 {
@@ -76,7 +74,6 @@ func (s *Service) Search(query string, limit int) []Candidate {
 	return result
 }
 
-// Counts 返回各层的条目数：内置表、下载表、覆盖文件、自定义价格。
 func (s *Service) Counts() (builtin, downloaded, override, custom int) {
 	if s == nil {
 		return 0, 0, 0, 0

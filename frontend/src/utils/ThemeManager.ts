@@ -1,4 +1,3 @@
-// src/utils/ThemeManager.ts
 const THEME_KEY = 'theme'
 const SYSTEM_THEME_QUERY = '(prefers-color-scheme: dark)'
 

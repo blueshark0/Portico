@@ -10,7 +10,6 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// ConnectionConfig describes a named database/sql connection pool.
 type ConnectionConfig struct {
 	Name        string
 	Driver      string
@@ -22,12 +21,11 @@ type ConnectionConfig struct {
 var connections = struct {
 	sync.RWMutex
 	dbs map[string]*sql.DB
-	// order lists registered names, oldest first; see CloseConnections.
+	// 按注册顺序记录名称，供关闭连接池时逆序遍历。
 	order []string
 }{dbs: make(map[string]*sql.DB)}
 
-// OpenConnections opens and registers all connection pools. Pools opened by
-// this call are closed again if a later configuration fails.
+// OpenConnections 注册失败时只关闭本次已成功注册的连接池。
 func OpenConnections(configs []ConnectionConfig) error {
 	opened := make([]string, 0, len(configs))
 	for _, config := range configs {
@@ -42,7 +40,6 @@ func OpenConnections(configs []ConnectionConfig) error {
 	return nil
 }
 
-// OpenConnection opens and registers a named database/sql connection pool.
 func OpenConnection(config ConnectionConfig) error {
 	if config.Name == "" {
 		return errors.New("database connection name is empty")
@@ -77,7 +74,6 @@ func OpenConnection(config ConnectionConfig) error {
 	return nil
 }
 
-// DB returns a previously registered connection pool.
 func DB(name string) (*sql.DB, error) {
 	connections.RLock()
 	db, ok := connections.dbs[name]
@@ -88,8 +84,7 @@ func DB(name string) (*sql.DB, error) {
 	return db, nil
 }
 
-// CloseConnection unregisters and closes one connection pool. Unknown names
-// are ignored so cleanup remains idempotent.
+// CloseConnection 忽略未注册的名称，允许重复清理。
 func CloseConnection(name string) error {
 	connections.Lock()
 	db, ok := connections.dbs[name]
@@ -104,10 +99,8 @@ func CloseConnection(name string) error {
 	return db.Close()
 }
 
-// CloseConnections closes every registered connection pool, newest first. A
-// read-only pool opens after the writer on the same file and must close before
-// it: SQLite only checkpoints and removes -wal/-shm when the last connection to
-// close can write.
+// CloseConnections 从最后注册的连接池开始关闭，让只读池先于写入池退出。
+// SQLite 需要最后关闭的连接可写，才能完成最终检查点并清理 -wal 和 -shm 文件。
 func CloseConnections() error {
 	connections.Lock()
 	dbs := connections.dbs

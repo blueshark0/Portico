@@ -18,8 +18,8 @@ const (
 	sessionPersistInterval = 60 * time.Second
 )
 
-// sessionVisibility 是已经写入数据库的会话可见性（session_provider_binding.hidden）。
-// 新绑定的条目总是 unknown；可见（主会话）是终态，后台会话只能被提升为可见。
+// sessionVisibility 记录当前缓存条目已提交的分类。缓存重建后可能只见过后台请求，
+// 而数据库已确认该会话是主会话，仍会保持可见。
 type sessionVisibility uint8
 
 const (
@@ -37,10 +37,8 @@ type sessionCacheEntry struct {
 	visibility       sessionVisibility
 }
 
-// Cache 的 entry 会被 gin 请求 goroutine、sessionUpdateWorker 后台 goroutine
-// 与 Wails UI goroutine（Unbind→InvalidateSession）并发读写；lru.Cache 只保证
-// 自身 Get/Add 线程安全，entry 字段的读改写必须由 mu 统一串行化。
-// mu 只保护内存状态；数据库 I/O 在锁外执行，并通过 Service 的会话锁与解绑串行化。
+// LRU 的锁不保护条目字段。请求、后台续期和界面解绑都必须持有 mu 才能读写条目。
+// 数据库操作在 mu 外执行，通过会话锁与解绑串行化。
 type Cache struct {
 	mu      sync.Mutex
 	cache   *lru.Cache[string, *sessionCacheEntry]
@@ -76,7 +74,7 @@ func (sc *Cache) GetSessionProviderSnapshot(platform, sessionID string) (kernel.
 	if sessionID == "" {
 		return "", 0, nil
 	}
-	// Hits never wait for repository I/O, even for another session's write.
+	// 缓存命中时无需等待持有会话锁的数据库操作。
 	sc.mu.Lock()
 	providerID, generation, hit := sc.cachedProviderLocked(platform, sessionID)
 	sc.mu.Unlock()
@@ -94,7 +92,7 @@ func (sc *Cache) GetSessionProviderSnapshot(platform, sessionID string) (kernel.
 	providerID, err := sc.service.GetSessionProvider(platform, sessionID)
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
-	// Direct invalidation or a success recorded during the query takes priority.
+	// 查询期间收到的失效通知或续期记录优先于数据库结果。
 	currentProvider, currentGeneration, currentHit := sc.cachedProviderLocked(platform, sessionID)
 	if currentGeneration != generation || currentHit {
 		return currentProvider, currentGeneration, nil
@@ -113,26 +111,22 @@ func (sc *Cache) GetSessionProviderSnapshot(platform, sessionID string) (kernel.
 }
 
 func (sc *Cache) cachedProviderLocked(platform, sessionID string) (kernel.ProviderID, uint64, bool) {
-	if sc.cache != nil {
-		if entry, ok := sc.cache.Get(sc.cacheKey(platform, sessionID)); ok {
-			if !sc.isExpired(platform, entry.lastSuccessAt) {
-				return entry.providerID, entry.generation, true
-			}
-			entry.providerID = ""
-			entry.lastSuccessAt = time.Time{}
-			entry.lastPersistedAt = time.Time{}
-			entry.pendingPersistAt = time.Time{}
-			entry.visibility = sessionVisibilityUnknown
-			return "", entry.generation, false
-		}
+	if sc.cache == nil {
+		return "", 0, false
 	}
-	return "", 0, false
+	entry, ok := sc.cache.Get(sc.cacheKey(platform, sessionID))
+	if !ok {
+		return "", 0, false
+	}
+	if !isExpired(platform, entry.lastSuccessAt) {
+		return entry.providerID, entry.generation, true
+	}
+	clearBindingLocked(entry)
+	return "", entry.generation, false
 }
 
 func (sc *Cache) BindSessionToProvider(platform, sessionID string, providerID kernel.ProviderID) error {
-	sc.mu.Lock()
-	generation := sc.sessionGenerationLocked(platform, sessionID)
-	sc.mu.Unlock()
+	generation := sc.SessionGeneration(platform, sessionID)
 	return sc.BindSessionToProviderGeneration(platform, sessionID, providerID, generation)
 }
 
@@ -173,9 +167,7 @@ func (sc *Cache) BindSessionToProviderGeneration(platform, sessionID string, pro
 }
 
 func (sc *Cache) UpdateSessionSuccess(platform, sessionID string) error {
-	sc.mu.Lock()
-	generation := sc.sessionGenerationLocked(platform, sessionID)
-	sc.mu.Unlock()
+	generation := sc.SessionGeneration(platform, sessionID)
 	return sc.UpdateSessionSuccessGeneration(platform, sessionID, generation)
 }
 
@@ -215,15 +207,13 @@ func (sc *Cache) UpdateSessionSuccessGeneration(platform, sessionID string, gene
 }
 
 func (sc *Cache) RecordSessionSuccess(platform, sessionID string, providerID kernel.ProviderID) bool {
-	sc.mu.Lock()
-	generation := sc.sessionGenerationLocked(platform, sessionID)
-	sc.mu.Unlock()
+	generation := sc.SessionGeneration(platform, sessionID)
 	_, persist := sc.RecordSessionSuccessGeneration(platform, sessionID, providerID, generation)
 	return persist
 }
 
 // RecordSessionSuccessGeneration 分别返回 generation 是否仍有效、是否需要落盘。
-// 展示状态等按请求更新的逻辑使用第一个返回值，不受持久化节流影响。
+// 续期写入受节流限制时，仍要更新内存中的活动时间。
 func (sc *Cache) RecordSessionSuccessGeneration(platform, sessionID string, providerID kernel.ProviderID, generation uint64) (bool, bool) {
 	if sessionID == "" {
 		return false, false
@@ -259,13 +249,8 @@ func (sc *Cache) RecordSessionSuccessGeneration(platform, sessionID string, prov
 	return true, true
 }
 
-// RecordSessionBackground 记录会话可见性，并跳过不会改变数据库的写入：
-// 已确认的主会话不会再被隐藏，后台会话再次收到后台请求也不变。旧实现在
-// 每次 Codex 请求成功后都同步执行一次 UPDATE。
-//
-// 已知可见性挂在缓存条目上，与绑定同生共死：新绑定（数据库行以未分类插入）
-// 会创建新条目，解绑/失效会推进 generation，LRU 淘汰后重新加载的条目为
-// unknown，这些情况都会重新写一次库。
+// 只有当前绑定已确认的分类才可用于跳过重复写入。
+// 重新绑定或从 LRU 淘汰后再加载时，必须重新写入分类。
 func (sc *Cache) RecordSessionBackground(platform, sessionID string, background bool, generation uint64) error {
 	if sessionID == "" {
 		return nil
@@ -303,8 +288,7 @@ func (sc *Cache) RecordSessionBackground(platform, sessionID string, background 
 	return nil
 }
 
-// visibilityLocked 返回已知可见性以及 generation 是否仍然有效。条目缺失或
-// 已过期时可见性为 unknown（需要写库）。
+// 返回值区分需要重新写库的未知分类和应丢弃的过期 generation。
 func (sc *Cache) visibilityLocked(platform, sessionID string, generation uint64) (sessionVisibility, bool) {
 	if !sc.isCurrentGenerationLocked(platform, sessionID, generation) {
 		return sessionVisibilityUnknown, false
@@ -313,13 +297,12 @@ func (sc *Cache) visibilityLocked(platform, sessionID string, generation uint64)
 		return sessionVisibilityUnknown, true
 	}
 	entry, ok := sc.cache.Get(sc.cacheKey(platform, sessionID))
-	if !ok || entry == nil || entry.providerID == "" || sc.isExpired(platform, entry.lastSuccessAt) {
+	if !ok || entry == nil || entry.providerID == "" || isExpired(platform, entry.lastSuccessAt) {
 		return sessionVisibilityUnknown, true
 	}
 	return entry.visibility, true
 }
 
-// InvalidateProviders 让该平台绑定到这些供应商的条目失效，语义与 InvalidateSession 相同。
 func (sc *Cache) InvalidateProviders(platform string, providerIDs []kernel.ProviderID) {
 	if len(providerIDs) == 0 {
 		return
@@ -365,16 +348,15 @@ func (sc *Cache) InvalidateSession(platform, sessionID string) {
 
 func invalidateEntryLocked(entry *sessionCacheEntry) {
 	entry.generation++
+	clearBindingLocked(entry)
+}
+
+func clearBindingLocked(entry *sessionCacheEntry) {
 	entry.providerID = ""
 	entry.lastSuccessAt = time.Time{}
 	entry.lastPersistedAt = time.Time{}
 	entry.pendingPersistAt = time.Time{}
 	entry.visibility = sessionVisibilityUnknown
-}
-
-func (sc *Cache) isExpired(platform string, lastSuccessAt time.Time) bool {
-	timeout := kernel.Platform(platform).SessionTimeout()
-	return time.Since(lastSuccessAt) > timeout
 }
 
 func (sc *Cache) ClearPendingSessionSuccess(platform, sessionID string) {

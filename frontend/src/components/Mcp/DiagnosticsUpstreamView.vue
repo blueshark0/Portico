@@ -8,7 +8,6 @@ import {
   type UpstreamStatus,
 } from '../../services/mcp'
 
-// 上游服务视图：单个上游的连接状态、探测结果与能力概览。
 const props = defineProps<{
   servers: McpServerRecord[]
   selectedServer: McpServerRecord | null

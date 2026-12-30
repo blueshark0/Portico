@@ -40,7 +40,7 @@ export const fetchInjectionStatus = (platform: string): Promise<boolean> =>
 export const injectMcp = (platform: string): Promise<void> => Inject(platform)
 export const removeMcpInjection = (platform: string): Promise<void> => RemoveInjection(platform)
 
-// 发起 OAuth 授权：返回需要在浏览器中打开的授权 URL，授权完成后上游自动重连。
+// 调用方需在浏览器中打开返回的授权链接，授权成功时由后端触发重连。
 export const startMcpOAuth = (id: number): Promise<string> => StartOAuth(id)
 export const clearMcpOAuth = (id: number): Promise<void> => ClearOAuth(id)
 export const fetchMcpOAuthRedirectURL = (): Promise<string> => OAuthRedirectURL()

@@ -3,11 +3,10 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight } from 'lucide-vue-next'
 import { formatLocalDateTime } from '../../utils/dateTime'
-import { formatUsdPrecise } from '../../utils/currency'
 import type { RequestLog } from '../../services/logs'
+import { formatCost, formatDuration, isFailure, isSuccess } from './requestLogDisplay'
 import type { SessionTraceStatus } from './useSessionTrace'
 
-// 请求时间线：状态筛选与逐请求列表。选中项和筛选值由页面持有，这里通过 v-model 回写。
 const props = defineProps<{
   logs: RequestLog[]
   scopedCount: number
@@ -32,7 +31,6 @@ const selectedRequestId = computed({
 })
 
 const timelineTime = (value: string) => formatLocalDateTime(value).slice(5).replace('-', '/')
-const duration = (value: number) => value > 0 ? `${value >= 10 ? value.toFixed(1) : value.toFixed(2)} s` : '—'
 const statusOptions = computed(() => [
   { value: 'all', label: t('sessionTrace.filters.all') },
   { value: 'success', label: t('sessionTrace.filters.success') },
@@ -69,15 +67,15 @@ const statusOptions = computed(() => [
         :class="{ active: selectedRequestId === log.id }"
         @click="selectedRequestId = log.id"
       >
-        <span class="trace-time cs-mono" :class="{ 'trace-time--failure': log.http_code >= 400 }">
+        <span class="trace-time cs-mono" :class="{ 'trace-time--failure': isFailure(log) }">
           <span class="trace-timeline-dot" />
           {{ timelineTime(log.created_at) }}
         </span>
         <span class="trace-model" :title="log.model">{{ log.model || '—' }}</span>
-        <span><span class="cs-pill trace-status" :class="log.http_code >= 200 && log.http_code < 300 ? 'cs-pill--success' : 'cs-pill--danger'">{{ log.http_code }}</span></span>
-        <span class="cs-mono trace-ttft">{{ duration(log.ttft_sec) }}</span>
-        <span class="cs-mono">{{ duration(log.duration_sec) }}</span>
-        <span class="cs-mono trace-request-cost">{{ log.has_pricing ? formatUsdPrecise(log.total_cost) : '—' }}</span>
+        <span><span class="cs-pill trace-status" :class="isSuccess(log) ? 'cs-pill--success' : 'cs-pill--danger'">{{ log.http_code }}</span></span>
+        <span class="cs-mono trace-ttft">{{ formatDuration(log.ttft_sec) }}</span>
+        <span class="cs-mono">{{ formatDuration(log.duration_sec) }}</span>
+        <span class="cs-mono trace-request-cost">{{ formatCost(log) }}</span>
         <ChevronRight v-if="selectedRequestId === log.id" :size="17" :stroke-width="2" class="trace-row-chevron" />
         <span v-else />
       </button>

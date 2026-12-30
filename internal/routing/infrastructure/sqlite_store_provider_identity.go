@@ -17,21 +17,14 @@ import (
 // ProviderIdentityBackupDirName 是标识迁移前整库备份所在的子目录（与 app.db 同级）。
 const ProviderIdentityBackupDirName = "backups"
 
-// migrateProviderIdentity 把旧版本的整数供应商 ID 换成稳定的 kernel.ProviderID。
-//
-// 旧整数 ID 由前端按 max+1 生成：删除后会被复用，两台设备也会各自生成相同的 ID；
-// 会话绑定与请求日志则只认名称。旧版本禁止改名、名称在平台内唯一，所以名称就是
-// 旧数据事实上的标识，这里按 kernel.LegacyProviderID(平台, 名称) 换算。sessions、
-// request_log 与 v1 云端快照各自独立换算，得到的是同一个标识，彼此不需要读对方的库。
-//
-// 判定依据是库的实际形态（providers.id 仍为 INTEGER），不是完成标记，因此用户手工
-// 放回旧库文件也会重新收敛。重建在单个事务内完成，失败回滚后库仍是旧版本可用的形态；
-// 升级后旧版本无法再打开这个库，所以事务前先把整库备份到同目录的 backups/。
+// 旧整数 ID 可能复用或跨设备重复，旧版名称则在平台内唯一且不可改。
+// 按平台和名称换算，各数据库和 v1 快照可独立生成相同的供应商标识。
 func migrateProviderIdentity(db *sql.DB) error {
 	legacy, err := providersUseLegacyIntegerIDs(db)
 	if err != nil || !legacy {
 		return err
 	}
+	// 旧版本无法读取新标识，须在重建事务开始前备份整库。
 	backupPath, err := backupBeforeProviderIdentityMigration(db)
 	if err != nil {
 		return fmt.Errorf("迁移前备份失败: %w", err)
@@ -44,8 +37,7 @@ func migrateProviderIdentity(db *sql.DB) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// 顺序不能换：默认供应商的翻译要经旧 providers 表（旧 ID → 名称），
-	// 所以 route_profiles 必须在 providers 换表之前重建。
+	// 转换默认供应商需要从旧表按整数 ID 查名称，必须在替换供应商表前完成。
 	legacyRows, err := loadLegacyProviderIdentities(ctx, tx)
 	if err != nil {
 		return err
@@ -71,6 +63,7 @@ func migrateProviderIdentity(db *sql.DB) error {
 	return nil
 }
 
+// 按实际列类型判断是否需要迁移，确保手动换回旧库后也能重新迁移。
 func providersUseLegacyIntegerIDs(db *sql.DB) (bool, error) {
 	var columnType string
 	err := db.QueryRow(`SELECT type FROM pragma_table_info('providers') WHERE name = 'id'`).Scan(&columnType)
@@ -83,8 +76,7 @@ func providersUseLegacyIntegerIDs(db *sql.DB) (bool, error) {
 	return strings.EqualFold(strings.TrimSpace(columnType), "INTEGER"), nil
 }
 
-// backupBeforeProviderIdentityMigration 用 VACUUM INTO 生成一致的整库副本。
-// 副本包含 API Key，因此权限收紧为 0600。内存库没有需要保护的数据，直接跳过。
+// 整库副本包含 API Key，仅允许文件所有者读写。没有文件路径的数据库跳过备份。
 func backupBeforeProviderIdentityMigration(db *sql.DB) (string, error) {
 	var file string
 	if err := db.QueryRow(`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&file); err != nil {
@@ -115,9 +107,7 @@ type legacyProviderRow struct {
 	newID    kernel.ProviderID
 }
 
-// loadLegacyProviderIdentities 读出旧行并按 (平台, 名称) 换算新标识，写入事务内的临时映射表。
-// 映射按 (平台, 名称) 关联：旧表 UNIQUE(platform, name) 保证一一对应，
-// 旧整数 ID 也就不必经过 Go 往返，原样留在 SQL 里参与 JOIN。
+// 临时表沿用旧库中唯一的平台和名称组合，旧整数 ID 另存于 Go 中供方案迁移使用。
 func loadLegacyProviderIdentities(ctx context.Context, tx *sql.Tx) ([]legacyProviderRow, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT platform, CAST(id AS TEXT), name FROM providers`)
 	if err != nil {
@@ -204,8 +194,7 @@ func rebuildProvidersWithStableIDs(ctx context.Context, tx *sql.Tx, legacyRows [
 	return nil
 }
 
-// existingProviderDataColumns 返回旧表实际拥有的数据列。旧版本缺失的列
-// 由新表的默认值补齐，拷贝不会因为历史表结构差异而失败。
+// 只复制新旧表共有的数据列，让旧版缺少的列使用新表默认值。
 func existingProviderDataColumns(ctx context.Context, tx *sql.Tx) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info('providers')`)
 	if err != nil {
@@ -232,9 +221,8 @@ func existingProviderDataColumns(ctx context.Context, tx *sql.Tx) ([]string, err
 	return columns, nil
 }
 
-// rewriteCopiedFromProviderIDs 把映射方案 JSON 里的来源整数 ID 翻译成新标识：
-// 来源只可能是同平台的供应商；来源已被删除时去掉标识、保留展示用的来源名称。
-// 不翻译的话，新代码按字符串解码这段 JSON 会直接失败。
+// 新版方案按字符串解码来源标识，旧整数 ID 必须按同平台的供应商换算。
+// 找不到来源时仅移除标识，保留界面展示用的名称。
 func rewriteCopiedFromProviderIDs(ctx context.Context, tx *sql.Tx, legacyRows []legacyProviderRow) error {
 	newIDs := make(map[[2]string]kernel.ProviderID, len(legacyRows))
 	for _, row := range legacyRows {
@@ -308,8 +296,7 @@ func rewriteCopiedFromProviderIDs(ctx context.Context, tx *sql.Tx, legacyRows []
 	return nil
 }
 
-// rebuildRouteProfilesWithStableIDs 经旧 providers 表把默认供应商的整数 ID 换成新标识；
-// 默认指向已不存在的行时置空，与 Validate 的约束一致。必须在 providers 换表之前执行。
+// 默认供应商已不存在时用左连接将其标识置空，避免配置校验失败。
 func rebuildRouteProfilesWithStableIDs(ctx context.Context, tx *sql.Tx) error {
 	for _, stmt := range []string{
 		`DROP TABLE IF EXISTS route_profiles_next`,

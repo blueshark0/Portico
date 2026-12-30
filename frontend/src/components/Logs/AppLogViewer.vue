@@ -45,7 +45,7 @@ const nearBottom = () => {
   return el.scrollHeight - el.scrollTop - el.clientHeight < 40
 }
 
-// 跟随模式或初始加载时吸底；用户上翻浏览时不打断当前位置。
+// 新日志会改变列表高度，需在 DOM 更新前判断用户是否接近底部。
 watch(
   () => entries.value,
   async (next, prev) => {

@@ -6,7 +6,6 @@ import type { McpServerRecord, ToolInfo, UpstreamStatus } from '../../services/m
 import { getErrorMessage } from '../../utils/errors'
 import { showToast } from '../../utils/toast'
 
-// 网关视图：监听地址、聚合指标、客户端注入情况与工具目录预览。
 const props = defineProps<{
   servers: McpServerRecord[]
   statuses: UpstreamStatus[]

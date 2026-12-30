@@ -3,9 +3,9 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatUsdPrecise } from '../../utils/currency'
 import type { RequestLog } from '../../services/logs'
+import { formatCost, formatDuration, isSuccess } from './requestLogDisplay'
 import type { SessionTraceMetrics, SessionTraceRange } from './useSessionTrace'
 
-// 右侧栏：当前范围的用量汇总，以及选中请求的概要。
 const props = defineProps<{
   range: SessionTraceRange
   metrics: SessionTraceMetrics
@@ -14,14 +14,13 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
-const duration = (value: number) => value > 0 ? `${value >= 10 ? value.toFixed(1) : value.toFixed(2)} s` : '—'
 const usageItems = computed(() => [
   { key: 'input', label: t('sessionTrace.usage.input'), value: props.metrics.inputTokens },
   { key: 'output', label: t('sessionTrace.usage.output'), value: props.metrics.outputTokens },
   { key: 'cacheRead', label: t('sessionTrace.usage.cacheRead'), value: props.metrics.cacheReadTokens },
   { key: 'cacheCreate', label: t('sessionTrace.usage.cacheCreate'), value: props.metrics.cacheCreateTokens },
 ])
-const selectedIsSuccess = computed(() => !!props.request && props.request.http_code >= 200 && props.request.http_code < 300)
+const selectedIsSuccess = computed(() => !!props.request && isSuccess(props.request))
 </script>
 
 <template>
@@ -50,9 +49,9 @@ const selectedIsSuccess = computed(() => !!props.request && props.request.http_c
       </div>
       <p class="trace-source-id cs-mono">{{ t('sessionTrace.source.id', { id: request.id }) }}</p>
       <div class="trace-source-metrics">
-        <div><p>{{ t('sessionTrace.source.cost') }}</p><strong>{{ request.has_pricing ? formatUsdPrecise(request.total_cost) : '—' }}</strong></div>
-        <div><p>{{ t('sessionTrace.source.ttft') }}</p><strong class="trace-source-ttft">{{ duration(request.ttft_sec) }}</strong></div>
-        <div><p>{{ t('sessionTrace.source.duration') }}</p><strong>{{ duration(request.duration_sec) }}</strong></div>
+        <div><p>{{ t('sessionTrace.source.cost') }}</p><strong>{{ formatCost(request) }}</strong></div>
+        <div><p>{{ t('sessionTrace.source.ttft') }}</p><strong class="trace-source-ttft">{{ formatDuration(request.ttft_sec) }}</strong></div>
+        <div><p>{{ t('sessionTrace.source.duration') }}</p><strong>{{ formatDuration(request.duration_sec) }}</strong></div>
       </div>
       <p class="trace-source-note">{{ t('sessionTrace.source.note') }}</p>
     </section>

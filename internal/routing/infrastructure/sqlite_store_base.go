@@ -69,7 +69,7 @@ func (s *SQLiteStore) EnsureSchema() error {
 	if err := migrateModelMappingSchemes(db); err != nil {
 		return err
 	}
-	// 必须在补列与旧回填之后执行：重建表时按完整列集拷贝。
+	// 先补列并回填旧数据，重建供应商表时只复制旧表中已有的列。
 	if err := migrateProviderIdentity(db); err != nil {
 		return fmt.Errorf("迁移供应商标识失败: %w", err)
 	}
@@ -83,9 +83,7 @@ func (s *SQLiteStore) EnsureSchema() error {
 
 const providersPositionIndexSQL = `CREATE INDEX IF NOT EXISTS idx_providers_platform_position ON providers(platform, position ASC)`
 
-// providersTableSQL 是 providers 表的唯一定义，新建与标识迁移重建共用；
-// table 只能传编译期常量。id 是 kernel.ProviderID（UUID 文本），全局唯一：
-// UNIQUE(id) 让跨平台的重复标识在落库时直接失败。
+// 建表和标识迁移共用此定义。表名只能传编译期常量，供应商标识必须跨平台唯一。
 func providersTableSQL(table string) string {
 	return `CREATE TABLE IF NOT EXISTS ` + table + ` (
 			platform TEXT NOT NULL,

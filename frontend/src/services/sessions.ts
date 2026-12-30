@@ -3,8 +3,7 @@ import { ListSessionRequestLogs } from '../../bindings/portico/internal/interfac
 import type { SessionSummary } from '../../bindings/portico/internal/interfaces/wails/models'
 import type { RequestLog } from './logs'
 
-// ListByPlatform 现在返回「绑定 + 用量聚合」的 SessionSummary，
-// 它覆盖原 SessionBinding 的全部字段，这里保留旧名以免改动各消费方。
+// 保留原有绑定类型名，供会话列表同时读取绑定信息和汇总用量。
 export type SessionBinding = SessionSummary
 
 export const fetchRecentSessions = (limit = 5) => ListRecent(limit)

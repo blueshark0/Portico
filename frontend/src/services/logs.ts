@@ -39,7 +39,7 @@ export type LogHttpStatus = (typeof LOG_HTTP_STATUS_OPTIONS)[number]
 export type LogPageSize = (typeof LOG_PAGE_SIZE_OPTIONS)[number]
 
 export const DEFAULT_LOG_RANGE: LogRangeKey = 'today'
-// 请求日志默认展示今天的成功请求；总览统计仍显式使用 all。
+// 用量总览需要计入失败请求，不能沿用列表的默认筛选。
 export const DEFAULT_LOG_HTTP_STATUS: LogHttpStatus = 'success'
 
 export const normalizeLogRangeKey = (value?: string): LogRangeKey => {
@@ -78,43 +78,7 @@ export const normalizeLogPageSize = (value?: number): LogPageSize => {
     : DEFAULT_LOG_PAGE_SIZE
 }
 
-// 供应商一律按稳定标识筛选；日志里的名称只是展示快照。
-type RequestLogQuery = {
-  platform?: string
-  providerId?: ProviderID
-  rangeKey?: LogRangeKey
-  costTier?: LogCostTier
-  httpStatus?: LogHttpStatus
-  page?: number
-  pageSize?: number
-}
-
-export const fetchRequestLogs = async (query: RequestLogQuery = {}): Promise<RequestLogPage> => {
-  const platform = query.platform ?? ''
-  const providerId = query.providerId ?? ''
-  const rangeKey = normalizeLogRangeKey(query.rangeKey)
-  const costTier = normalizeLogCostTier(query.costTier)
-  const httpStatus = normalizeLogHttpStatus(query.httpStatus)
-  const page = Math.max(1, Math.floor(query.page ?? 1))
-  const pageSize = normalizeLogPageSize(query.pageSize)
-  return ListRequestLogs(platform, providerId, rangeKey, costTier, httpStatus, page, pageSize)
-}
-
-// 导出当前筛选条件下的日志：后端一次查询取回，行数上限也由后端决定。
-export const fetchRequestLogsForExport = async (query: RequestLogQuery = {}): Promise<RequestLog[]> => {
-  return ExportRequestLogs(
-    query.platform ?? '',
-    query.providerId ?? '',
-    normalizeLogRangeKey(query.rangeKey),
-    normalizeLogCostTier(query.costTier),
-    normalizeLogHttpStatus(query.httpStatus),
-  )
-}
-
-export const fetchLogProviders = async (platform = ''): Promise<LogProviderOption[]> => {
-  return ListProviders(platform)
-}
-
+// 同名供应商可能来自不同平台，筛选只用稳定 ID。
 type LogStatsQuery = {
   platform?: string
   providerId?: ProviderID
@@ -123,13 +87,37 @@ type LogStatsQuery = {
   httpStatus?: LogHttpStatus
 }
 
+type RequestLogQuery = LogStatsQuery & {
+  page?: number
+  pageSize?: number
+}
+
+const logFilterArgs = (query: LogStatsQuery) => [
+  query.platform ?? '',
+  query.providerId ?? '',
+  normalizeLogRangeKey(query.rangeKey),
+  normalizeLogCostTier(query.costTier),
+  normalizeLogHttpStatus(query.httpStatus),
+] as const
+
+export const fetchRequestLogs = async (query: RequestLogQuery = {}): Promise<RequestLogPage> => {
+  const filters = logFilterArgs(query)
+  const page = Math.max(1, Math.floor(query.page ?? 1))
+  const pageSize = normalizeLogPageSize(query.pageSize)
+  return ListRequestLogs(...filters, page, pageSize)
+}
+
+// 后端限制导出行数并一次取回，避免并发写入导致跨页重复。
+export const fetchRequestLogsForExport = async (query: RequestLogQuery = {}): Promise<RequestLog[]> => {
+  return ExportRequestLogs(...logFilterArgs(query))
+}
+
+export const fetchLogProviders = async (platform = ''): Promise<LogProviderOption[]> => {
+  return ListProviders(platform)
+}
+
 export const fetchLogStats = async (query: LogStatsQuery = {}): Promise<LogStats> => {
-  const platform = query.platform ?? ''
-  const providerId = query.providerId ?? ''
-  const rangeKey = normalizeLogRangeKey(query.rangeKey)
-  const costTier = normalizeLogCostTier(query.costTier)
-  const httpStatus = normalizeLogHttpStatus(query.httpStatus)
-  return StatsSince(platform, providerId, rangeKey, costTier, httpStatus)
+  return StatsSince(...logFilterArgs(query))
 }
 
 export const fetchProviderDailyStats = async (platform = ''): Promise<ProviderDailyStat[]> => {

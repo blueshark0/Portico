@@ -94,7 +94,6 @@ func TestLegacyImporterEnsureImported_MigratesLegacyFiles(t *testing.T) {
 		t.Fatal("expected legacy import to be marked done")
 	}
 
-	// Claude 平台：两个 provider，标识按 (平台, 名称) 换算，默认供应商按名字 "Beta" 回填为其标识。
 	betaID := kernel.LegacyProviderID(kernel.PlatformClaude, "Beta")
 	alphaID := kernel.LegacyProviderID(kernel.PlatformClaude, "Alpha")
 	claude, err := store.GetProfile(ctx, kernel.PlatformClaude)
@@ -107,7 +106,7 @@ func TestLegacyImporterEnsureImported_MigratesLegacyFiles(t *testing.T) {
 	if len(claude.Providers) != 2 {
 		t.Fatalf("expected 2 claude providers, got %d", len(claude.Providers))
 	}
-	// Beta 旧 position=0 → 兜底 idx+1=2；Normalize 后排在 Alpha(5) 之前并重排为 1。
+	// Beta 的排序值无效，按文件中的序号补齐后排在 Alpha 前面。
 	beta := claude.Providers[0]
 	if beta.ID != betaID || beta.Name != "Beta" || beta.Position != 1 {
 		t.Fatalf("unexpected first claude provider: %+v", beta)
@@ -142,7 +141,6 @@ func TestLegacyImporterEnsureImported_MigratesLegacyFiles(t *testing.T) {
 		t.Fatalf("legacy API key was not normalized during import: %+v", alpha)
 	}
 
-	// 迁移语义锁定：旧 enabled 字段被丢弃，落库列保持默认 0。
 	var enabledCount int
 	if err := db.QueryRow(
 		"SELECT COUNT(*) FROM providers WHERE platform = 'claude' AND enabled != 0",
@@ -153,7 +151,7 @@ func TestLegacyImporterEnsureImported_MigratesLegacyFiles(t *testing.T) {
 		t.Fatalf("expected legacy enabled flag to be discarded, got %d enabled rows", enabledCount)
 	}
 
-	// Codex 平台：默认供应商名 "Missing" 不存在 → 不设置默认 ID。
+	// 该平台找不到旧配置指定的默认供应商。
 	codex, err := store.GetProfile(ctx, kernel.PlatformCodex)
 	if err != nil {
 		t.Fatalf("GetProfile codex: %v", err)
@@ -165,7 +163,6 @@ func TestLegacyImporterEnsureImported_MigratesLegacyFiles(t *testing.T) {
 		t.Fatalf("expected no default codex provider, got %v", *codex.DefaultProviderID)
 	}
 
-	// gemini.json 不存在 → 平台跳过。
 	gemini, err := store.GetProfile(ctx, kernel.PlatformGemini)
 	if err != nil {
 		t.Fatalf("GetProfile gemini: %v", err)
@@ -182,7 +179,6 @@ func TestLegacyImporterEnsureImported_MigratesLegacyFiles(t *testing.T) {
 		t.Fatalf("expected app preferences show_heatmap=false show_home_title=true, got %+v", prefs)
 	}
 
-	// 备份目录：单个时间戳目录，含且仅含存在过的 3 个旧文件，内容与原文件一致。
 	backupRoot := filepath.Join(legacyDir, "legacy-backup")
 	entries, err := os.ReadDir(backupRoot)
 	if err != nil {
@@ -227,7 +223,6 @@ func TestLegacyImporterEnsureImported_SecondCallIsNoOp(t *testing.T) {
 		t.Fatalf("first EnsureImported: %v", err)
 	}
 
-	// 篡改旧文件后再次调用：不得重新导入，也不得再新建备份。
 	writeLegacyFixture(t, legacyDir, "claude-code.json",
 		`{"providers":[{"id":9,"name":"Intruder","apiUrl":"https://intruder.example","apiKey":"sk-intruder","position":1}]}`)
 	if err := importer.EnsureImported(ctx); err != nil {
@@ -268,7 +263,7 @@ func TestLegacyImporterEnsureImported_NoLegacyFiles(t *testing.T) {
 		t.Fatalf("EnsureImported: %v", err)
 	}
 
-	// 现状行为：即使没有任何旧文件也会标记 imported（避免每次启动重复扫描）。
+	// 没有旧文件也要标记完成，避免每次启动重复扫描。
 	imported, err := store.HasLegacyImport(ctx)
 	if err != nil {
 		t.Fatalf("HasLegacyImport: %v", err)
@@ -300,7 +295,6 @@ func TestLegacyImporterEnsureImported_NoLegacyFiles(t *testing.T) {
 	}
 }
 
-// 同平台重名会让换算出的标识相同而互相覆盖：导入失败并保持"未导入"，而不是静默合并。
 func TestLegacyImporterEnsureImported_RejectsDuplicateNames(t *testing.T) {
 	store, _ := newLegacyImporterTestStore(t)
 	legacyDir := t.TempDir()

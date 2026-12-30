@@ -3,7 +3,7 @@ import { cloneWithActiveAPIKey } from '../components/Providers/providerAPIKeys'
 
 export type { ProviderRecord } from './routing'
 
-// 快切始终基于服务端最新完整 Profile，避免覆盖其他入口刚保存的默认供应商或高级配置。
+// 切换密钥要保存整份配置，先重新读取以免覆盖其他入口刚保存的改动。
 export const saveActiveProviderAPIKey = async (
   platform: string,
   providerID: ProviderID,

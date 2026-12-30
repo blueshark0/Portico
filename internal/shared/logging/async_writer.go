@@ -10,9 +10,7 @@ import (
 
 var errAsyncWriterClosed = errors.New("async log writer is closed")
 
-// asyncWriter keeps log calls short by queueing records and flushing them in
-// batches. The queue is bounded; writers wait when it is full so log records
-// are not silently discarded.
+// 日志队列满时阻塞写入，避免丢弃记录。
 type asyncWriter struct {
 	target        io.WriteCloser
 	queue         chan []byte
@@ -62,8 +60,7 @@ func (w *asyncWriter) Write(p []byte) (int, error) {
 	if w.closed {
 		return 0, errAsyncWriterClosed
 	}
-	// Keep the read lock while queueing so Close cannot stop the worker before
-	// this record is accepted and drained.
+	// 持有读锁直到入队，确保 Close 开始排空队列前已收到这条记录。
 	w.queue <- data
 	return len(p), nil
 }

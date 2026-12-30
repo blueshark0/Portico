@@ -202,7 +202,7 @@ const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
 const entries = computed(() => props.modelValue ?? [])
-// matchValue 非空为条件替换，为空为覆写；带原始下标供删除用。
+// 分组后仍需按原始下标删除规则。
 const withIndex = computed(() => entries.value.map((entry, index) => ({ entry, index })))
 const overrideEntries = computed(() => withIndex.value.filter(({ entry }) => !entry.matchValue))
 const replaceEntries = computed(() => withIndex.value.filter(({ entry }) => !!entry.matchValue))
@@ -230,7 +230,7 @@ const focusReplaceValueInput = () => {
   replaceValueInputRef.value?.focus()
 }
 
-// 覆写在前、替换在后稳定分区，保证存储顺序与两个分区的展示顺序一致。
+// 后端依次应用规则，保存顺序需与展示顺序一致。
 const emitEntries = (next: RequestBodyReplacement[]) => {
   emit('update:modelValue', [
     ...next.filter((entry) => !entry.matchValue),

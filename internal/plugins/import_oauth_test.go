@@ -167,7 +167,7 @@ func TestEarlierOfficialImportCanEnableOAuthOnUpdate(t *testing.T) {
 		t.Fatal("deferred login should be available without a gateway client")
 	}
 
-	// 旧版按无认证保存了同一提交。重新检查时应仅更新配置，保留资源 ID 与选择。
+	// 模拟旧版把同一提交中的服务保存为无认证。
 	st, err := s.load()
 	check(t, err)
 	data := st.Data[r.ID]

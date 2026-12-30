@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import priceAtLimit from '../../internal/observability/application/testdata/model_price_at_limit.json'
 import {
+  MAX_PRICE_PER_MTOK,
   applyCandidate,
   customPriceToForm,
   derivedCachePlaceholder,
@@ -55,7 +57,6 @@ describe('form conversions', () => {
     })).toEqual({ model: 'glm-5.1', input: '1.4', output: '4.4', cacheRead: '0.26', cacheWrite: '' })
   })
 
-  // 参照只预填数值；与推算结果相同的缓存价留空，保持「留空即推算」。
   it('prefills from a candidate and leaves derived cache prices empty', () => {
     const form = applyCandidate(emptyModelPriceForm('MiniMax-M2.7-highspeed'), {
       key: 'minimax/MiniMax-M2.7',
@@ -72,5 +73,16 @@ describe('form conversions', () => {
     expect(derivedCachePlaceholder(emptyModelPriceForm(), 0.1, t)).toBe('modelPricing.dialog.derivedPlaceholder:{"factor":0.1}')
     expect(derivedCachePlaceholder({ ...emptyModelPriceForm(), input: '3' }, 1.25, t))
       .toBe('modelPricing.dialog.derivedValue:{"factor":1.25,"value":3.75}')
+  })
+})
+
+it('matches the backend price limit and leaves both derived cache prices unset', () => {
+  expect(MAX_PRICE_PER_MTOK).toBe(priceAtLimit.output_per_mtok)
+  const form = applyCandidate(emptyModelPriceForm(priceAtLimit.key), priceAtLimit)
+  expect(validateModelPriceForm(form, t).price).toMatchObject({
+    input_per_mtok: priceAtLimit.input_per_mtok,
+    output_per_mtok: priceAtLimit.output_per_mtok,
+    cache_read_per_mtok: null,
+    cache_write_per_mtok: null,
   })
 })

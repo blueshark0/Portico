@@ -5,15 +5,14 @@ import (
 	"path/filepath"
 )
 
-// AtomicWriteFile 同目录临时文件 + rename 的原子写，避免留下写半截的活文件
-// （~/.claude.json 这类被 CLI 持续读写的文件、下载的价格表都需要）。
+// AtomicWriteFile 在目标目录内完成临时文件写入后再替换，避免并发读取到不完整的内容。
 func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".portico-*.tmp")
 	if err != nil {
 		return err
 	}
 	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }() // rename 成功后目标不存在，Remove 为 no-op
+	defer func() { _ = os.Remove(tmpName) }()
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return err

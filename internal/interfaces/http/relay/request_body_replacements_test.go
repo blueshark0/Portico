@@ -85,9 +85,7 @@ func TestApplyRequestBodyReplacementsConditionalHit(t *testing.T) {
 		[]byte(`{"model":"claude-sonnet-4","temperature":1,"thinking":{"type": "enabled"}}`),
 		[]routingdomain.RequestBodyReplacement{
 			{Path: "model", MatchValue: `"claude-sonnet-4"`, Value: `"vendor/claude-sonnet-4"`},
-			// 数字语义等价：1 与 1.0 视为相等。
 			{Path: "temperature", MatchValue: `1.0`, Value: `0.2`},
-			// 对象忽略空格差异。
 			{Path: "thinking", MatchValue: `{"type":"enabled"}`, Value: `{"type":"disabled"}`},
 		},
 	)
@@ -144,9 +142,7 @@ func TestPrepareForwardContextAppliesOverrideThenReplaceInOrder(t *testing.T) {
 		APIURL: "https://alpha.example",
 		APIKey: "secret",
 		RequestBodyReplacements: []routingdomain.RequestBodyReplacement{
-			// 覆写先把 tier 改成 pro。
 			{Path: "metadata.tier", Value: `"pro"`},
-			// 替换随后看到覆写结果并命中。
 			{Path: "metadata.tier", MatchValue: `"pro"`, Value: `"enterprise"`},
 		},
 	}
@@ -240,5 +236,36 @@ func TestPrepareForwardContextIgnoresRequestBodyReplacementsForNonClaude(t *test
 	}
 	if got := gjson.GetBytes(forward.BodyBytes, "model").String(); got != "gpt-5" {
 		t.Fatalf("expected non-Claude body to remain unchanged, got %q", got)
+	}
+}
+
+func TestPrepareForwardContextGeminiModelAndQuery(t *testing.T) {
+	server := &Server{}
+	handler := NewGeminiHandler()
+	provider := &routingdomain.Provider{ModelMapping: map[string]string{"requested": "mapped"}}
+	for _, tc := range []struct {
+		path, body, wantEndpoint, wantBody string
+	}{
+		{"/gemini/v1/models/requested:generateContent", `{"extra": 1}`, "/v1/models/mapped:generateContent", `{"extra": 1}`},
+		{"/gemini/v1beta/models/other:streamGenerateContent", `{"model":"models/requested","extra": 1}`, "/v1beta/models/mapped:streamGenerateContent", `{"model":"models/mapped","extra": 1}`},
+		{"/gemini/v1/models", `{}`, "/v1/models", `{}`},
+	} {
+		query := map[string]string{"key": "portico", "alt": "sse"}
+		body := []byte(tc.body)
+		forward, err := server.prepareForwardContext(&RelayContext{
+			Platform:    kernel.PlatformGemini,
+			BodyBytes:   body,
+			Query:       query,
+			RequestMeta: handler.ExtractRequestMeta(tc.path, body, query, nil),
+		}, provider)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.path, err)
+		}
+		if forward.Endpoint != tc.wantEndpoint || string(forward.BodyBytes) != tc.wantBody {
+			t.Fatalf("%s: endpoint=%q body=%s", tc.path, forward.Endpoint, forward.BodyBytes)
+		}
+		if len(forward.Query) != 1 || forward.Query["alt"] != "sse" || query["key"] != "portico" {
+			t.Fatalf("%s: upstream query=%v, original=%v", tc.path, forward.Query, query)
+		}
 	}
 }
