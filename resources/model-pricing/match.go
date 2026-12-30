@@ -81,9 +81,8 @@ func (s *Service) rebuildIndexesLocked() {
 		}
 	}
 	for _, index := range []map[string][]string{s.byTail, s.byStem} {
-		for norm, candidates := range index {
+		for _, candidates := range index {
 			s.sortCandidatesLocked(candidates)
-			index[norm] = candidates
 		}
 	}
 	s.lookupCache = make(map[string]pricingLookup)
@@ -134,36 +133,30 @@ func (s *Service) resolvePricingLocked(model string) pricingLookup {
 	if entry, ok := s.custom[customKey(model)]; ok {
 		return pricingLookup{entry: entry, kind: MatchCustom, key: entry.customModel}
 	}
-	if lookup, ok := s.exactLocked(model); ok {
-		return lookup
-	}
-	if lookup, ok := s.tailLocked(model); ok {
+	if lookup, ok := s.matchNameLocked(model); ok {
 		return lookup
 	}
 
-	base := baseModelName(model)
-	stem := stripNeutralSuffix(lastSegment(base))
+	tail := lastSegment(baseModelName(model))
+	stem := stripNeutralSuffix(tail)
 	if stem == "" {
 		return pricingLookup{kind: MatchNone}
 	}
-	if normalizeName(stem) != normalizeName(lastSegment(base)) {
-		if lookup, ok := s.exactLocked(stem); ok {
-			lookup.kind = MatchEstimated
-			return lookup
-		}
-		if lookup, ok := s.tailLocked(stem); ok {
+	stemNorm := normalizeName(stem)
+	if stemNorm != normalizeName(tail) {
+		if lookup, ok := s.matchNameLocked(stem); ok {
 			lookup.kind = MatchEstimated
 			return lookup
 		}
 	}
-	if candidates := s.byStem[normalizeName(stem)]; len(candidates) > 0 {
+	if candidates := s.byStem[stemNorm]; len(candidates) > 0 {
 		key := candidates[0]
 		return pricingLookup{entry: s.pricingMap[key], kind: MatchEstimated, key: key}
 	}
 	return pricingLookup{kind: MatchNone}
 }
 
-func (s *Service) exactLocked(model string) (pricingLookup, bool) {
+func (s *Service) matchNameLocked(model string) (pricingLookup, bool) {
 	withoutRegion := stripRegionPrefix(model)
 	withoutProvider := strings.TrimPrefix(withoutRegion, "anthropic.")
 	for _, name := range []string{model, withoutRegion, withoutProvider} {
@@ -176,11 +169,8 @@ func (s *Service) exactLocked(model string) (pricingLookup, bool) {
 			return pricingLookup{entry: s.pricingMap[key], kind: MatchExact, key: key}, true
 		}
 	}
-	return pricingLookup{}, false
-}
 
-// 按名称末段匹配时，原厂或缺少供应商信息的无前缀条目算精确命中，转售报价算估算。
-func (s *Service) tailLocked(model string) (pricingLookup, bool) {
+	// 按名称末段匹配时，原厂或缺少供应商信息的无前缀条目算精确命中，转售报价算估算。
 	candidates := s.byTail[normalizeName(lastSegment(baseModelName(model)))]
 	if len(candidates) == 0 {
 		return pricingLookup{}, false

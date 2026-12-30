@@ -263,15 +263,20 @@ func (s *Service) getEphemeral1hPricing(model string) float64 {
 	}
 }
 
+const (
+	cacheReadFactor  = 0.1
+	cacheWriteFactor = 1.25
+)
+
 func ensureCachePricing(entry *PricingEntry) {
 	if entry == nil {
 		return
 	}
 	if entry.CacheCreationInputTokenCost == 0 && entry.InputCostPerToken > 0 {
-		entry.CacheCreationInputTokenCost = entry.InputCostPerToken * 1.25
+		entry.CacheCreationInputTokenCost = entry.InputCostPerToken * cacheWriteFactor
 	}
 	if entry.CacheReadInputTokenCost == 0 && entry.InputCostPerToken > 0 {
-		entry.CacheReadInputTokenCost = entry.InputCostPerToken * 0.1
+		entry.CacheReadInputTokenCost = entry.InputCostPerToken * cacheReadFactor
 	}
 }
 

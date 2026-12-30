@@ -1,0 +1,8 @@
+{
+  "key": "cache-pricing-example",
+  "provider": "example",
+  "input_per_mtok": 4,
+  "output_per_mtok": 10000,
+  "cache_read_per_mtok": 0.4,
+  "cache_write_per_mtok": 5
+}

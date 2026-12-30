@@ -33,12 +33,12 @@ func (s *Service) SetCustomPrices(prices []CustomPrice) {
 		if price.CacheReadPerMTok != nil {
 			entry.CacheReadInputTokenCost = *price.CacheReadPerMTok / perMillion
 		} else {
-			entry.CacheReadInputTokenCost = entry.InputCostPerToken * 0.1
+			entry.CacheReadInputTokenCost = entry.InputCostPerToken * cacheReadFactor
 		}
 		if price.CacheWritePerMTok != nil {
 			entry.CacheCreationInputTokenCost = *price.CacheWritePerMTok / perMillion
 		} else {
-			entry.CacheCreationInputTokenCost = entry.InputCostPerToken * 1.25
+			entry.CacheCreationInputTokenCost = entry.InputCostPerToken * cacheWriteFactor
 		}
 		layer[key] = entry
 	}

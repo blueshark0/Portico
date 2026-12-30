@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import priceAtLimit from '../../internal/observability/application/testdata/model_price_at_limit.json'
 import {
+  MAX_PRICE_PER_MTOK,
   applyCandidate,
   customPriceToForm,
   derivedCachePlaceholder,
@@ -71,5 +73,16 @@ describe('form conversions', () => {
     expect(derivedCachePlaceholder(emptyModelPriceForm(), 0.1, t)).toBe('modelPricing.dialog.derivedPlaceholder:{"factor":0.1}')
     expect(derivedCachePlaceholder({ ...emptyModelPriceForm(), input: '3' }, 1.25, t))
       .toBe('modelPricing.dialog.derivedValue:{"factor":1.25,"value":3.75}')
+  })
+})
+
+it('matches the backend price limit and leaves both derived cache prices unset', () => {
+  expect(MAX_PRICE_PER_MTOK).toBe(priceAtLimit.output_per_mtok)
+  const form = applyCandidate(emptyModelPriceForm(priceAtLimit.key), priceAtLimit)
+  expect(validateModelPriceForm(form, t).price).toMatchObject({
+    input_per_mtok: priceAtLimit.input_per_mtok,
+    output_per_mtok: priceAtLimit.output_per_mtok,
+    cache_read_per_mtok: null,
+    cache_write_per_mtok: null,
   })
 })
