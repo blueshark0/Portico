@@ -37,6 +37,16 @@ type encryptedEnvelope struct {
 	Ciphertext    string `json:"ciphertext"`
 }
 
+func (e *encryptedEnvelope) snapshotMeta() configsyncdomain.RemoteSnapshotMeta {
+	return configsyncdomain.RemoteSnapshotMeta{
+		Exists:        true,
+		UpdatedAt:     e.UpdatedAt,
+		DeviceName:    e.DeviceName,
+		AppVersion:    e.AppVersion,
+		SchemaVersion: e.SchemaVersion,
+	}
+}
+
 func EncryptSnapshot(
 	snapshot configsyncdomain.ConfigSnapshot,
 	passphrase string,
@@ -98,13 +108,7 @@ func sealEnvelope(
 	if err != nil {
 		return nil, configsyncdomain.RemoteSnapshotMeta{}, err
 	}
-	return data, configsyncdomain.RemoteSnapshotMeta{
-		Exists:        true,
-		UpdatedAt:     updatedAt,
-		DeviceName:    deviceName,
-		AppVersion:    appVersion,
-		SchemaVersion: schemaVersion,
-	}, nil
+	return data, envelope.snapshotMeta(), nil
 }
 
 func DecryptSnapshot(data []byte, passphrase string) (configsyncdomain.ConfigSnapshot, configsyncdomain.RemoteSnapshotMeta, error) {
@@ -159,14 +163,7 @@ func DecryptSnapshot(data []byte, passphrase string) (configsyncdomain.ConfigSna
 	if err != nil {
 		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, fmt.Errorf("云端配置文件损坏")
 	}
-	meta := configsyncdomain.RemoteSnapshotMeta{
-		Exists:        true,
-		UpdatedAt:     envelope.UpdatedAt,
-		DeviceName:    envelope.DeviceName,
-		AppVersion:    envelope.AppVersion,
-		SchemaVersion: envelope.SchemaVersion,
-	}
-	return snapshot, meta, nil
+	return snapshot, envelope.snapshotMeta(), nil
 }
 
 func ReadEnvelopeMeta(data []byte) (configsyncdomain.RemoteSnapshotMeta, error) {
@@ -174,13 +171,7 @@ func ReadEnvelopeMeta(data []byte) (configsyncdomain.RemoteSnapshotMeta, error) 
 	if err != nil {
 		return configsyncdomain.RemoteSnapshotMeta{}, err
 	}
-	return configsyncdomain.RemoteSnapshotMeta{
-		Exists:        true,
-		UpdatedAt:     envelope.UpdatedAt,
-		DeviceName:    envelope.DeviceName,
-		AppVersion:    envelope.AppVersion,
-		SchemaVersion: envelope.SchemaVersion,
-	}, nil
+	return envelope.snapshotMeta(), nil
 }
 
 func decodeEnvelope(data []byte) (encryptedEnvelope, error) {

@@ -297,12 +297,6 @@ func normalizeUI(ui configsyncdomain.UIPreferences) configsyncdomain.UIPreferenc
 	return ui
 }
 
-func normalizeSnapshot(snapshot configsyncdomain.ConfigSnapshot) configsyncdomain.ConfigSnapshot {
-	snapshot.UI = normalizeUI(snapshot.UI)
-	snapshot.Backend = normalizeBackendSnapshot(snapshot.Backend)
-	return snapshot
-}
-
 func normalizeBackendSnapshot(snapshot configsyncdomain.BackendSnapshot) configsyncdomain.BackendSnapshot {
 	snapshot.ClaudeProfile = snapshot.ClaudeProfile.Normalize()
 	snapshot.CodexProfile = snapshot.CodexProfile.Normalize()
@@ -338,7 +332,8 @@ func validateConnectionSettings(settings configsyncdomain.SyncSettings) error {
 }
 
 func validateSnapshot(snapshot configsyncdomain.ConfigSnapshot) (configsyncdomain.ConfigSnapshot, error) {
-	snapshot = normalizeSnapshot(snapshot)
+	snapshot.UI = normalizeUI(snapshot.UI)
+	snapshot.Backend = normalizeBackendSnapshot(snapshot.Backend)
 	if err := validateBackendSnapshot(snapshot.Backend); err != nil {
 		return configsyncdomain.ConfigSnapshot{}, err
 	}
