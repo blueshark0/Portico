@@ -131,27 +131,31 @@ func (s *Service) Start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, err := s.load()
-	if err == nil {
-		// 仅撤回与回执相符的旧连接。共享范围待确认时保留各端原有的连接。
-		for _, p := range st.Plugins {
-			for _, r := range p.Resources {
-				if r.Kind != "mcp" || r.Pending != nil || p.Pending != nil || p.Removing != nil {
+	if err != nil {
+		return err
+	}
+	// 仅撤回与回执相符的旧连接。共享范围待确认时保留各端原有的连接。
+	for _, p := range st.Plugins {
+		for _, r := range p.Resources {
+			if r.Kind != "mcp" || r.Pending != nil || p.Pending != nil || p.Removing != nil {
+				continue
+			}
+			for _, c := range clients {
+				k := key(r.ID, c)
+				if st.Written[k].Binding == "" || st.Failures[k] != "" {
 					continue
 				}
-				for _, c := range clients {
-					if rec := st.Written[key(r.ID, c)]; rec.Binding != "" && st.Failures[key(r.ID, c)] == "" {
-						if e := s.attempt(st, r, c, false); e != nil {
-							if err = s.persist(st); err != nil {
-								return err
-							}
-						}
-					}
+				if e := s.attempt(st, r, c, false); e == nil {
+					continue
+				}
+				if err = s.persist(st); err != nil {
+					return err
 				}
 			}
 		}
-		s.bind(st)
 	}
-	return err
+	s.bind(st)
+	return nil
 }
 func (s *Service) oauthState(data payload) string {
 	srv := data.Server
@@ -414,16 +418,17 @@ func (s *Service) Retry(id, rid, c string) (Catalog, error) {
 	if p != nil && p.Removing != nil {
 		return Catalog{}, errors.New("unfinished")
 	}
-	if p.item(rid) == nil || c != "claude" && c != "codex" {
+	r := p.item(rid)
+	if r == nil || c != "claude" && c != "codex" {
 		return Catalog{}, errors.New("invalid_target")
 	}
-	switch s.status(st, p, *p.item(rid), c) {
+	switch s.status(st, p, *r, c) {
 	case "failed", "retry", "conflict", "needs_auth", "gatewayConflict":
 	default:
 		return s.view(st, id, nil), nil
 	}
 	if s.agg != nil {
-		sid := p.item(rid).LegacyID
+		sid := r.LegacyID
 		if srv := st.Data[rid].Server; srv != nil {
 			sid = srv.ID
 		}

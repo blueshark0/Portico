@@ -140,14 +140,15 @@ func (s *Service) partial(st *library, r Resource, c string, rec receipt, expect
 		return proxy.ErrEntryConflict
 	}
 	merged, skips := mergeFiles(local, changes, rec.Files)
-	if merged.Digest() == expected {
+	mergedDigest := merged.Digest()
+	if mergedDigest == expected {
 		return nil
 	}
-	desired := map[string]string{rec.Key: merged.Digest()}
-	state := d.State{Installed: map[string]string{rec.Key: expected}, Bundles: map[string]d.Bundle{merged.Digest(): merged}}
+	desired := map[string]string{rec.Key: mergedDigest}
+	state := d.State{Installed: map[string]string{rec.Key: expected}, Bundles: map[string]d.Bundle{mergedDigest: merged}}
 	return store.CommitFiles(&state, d.Instructions{}, desired, func() error {
 		actual, e := store.SkillDigest(rec.Key)
-		if e != nil || actual != merged.Digest() {
+		if e != nil || actual != mergedDigest {
 			return proxy.ErrEntryConflict
 		}
 		rec.Files = maps.Clone(rec.Files)

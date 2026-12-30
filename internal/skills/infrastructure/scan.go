@@ -257,10 +257,7 @@ func scan(root string, src d.Source) (d.Snapshot, error) {
 			}
 			var custom []string
 			if len(m.Skills) > 0 {
-				var one string
-				if json.Unmarshal(m.Skills, &one) == nil {
-					custom = []string{one}
-				} else if err := json.Unmarshal(m.Skills, &custom); err != nil {
+				if err := pathsOf(m.Skills, &custom); err != nil {
 					return out, err
 				}
 			}

@@ -27,11 +27,16 @@ type Document struct {
 	Raw         string `json:"raw" yaml:"-"`
 }
 
-func parseDoc(raw string) (Document, error) {
-	var doc Document
+func splitDocument(raw string) (string, string, bool) {
 	text := strings.ReplaceAll(strings.TrimPrefix(raw, "\ufeff"), "\r\n", "\n")
 	head, body, ok := strings.Cut(strings.TrimPrefix(text, "---\n")+"\n", "\n---\n")
-	if !ok || !strings.HasPrefix(text, "---\n") || len(head) > 16384 || len(raw) > 1<<20 {
+	return head, body, ok && strings.HasPrefix(text, "---\n")
+}
+
+func parseDoc(raw string) (Document, error) {
+	var doc Document
+	head, body, ok := splitDocument(raw)
+	if !ok || len(head) > 16384 || len(raw) > 1<<20 {
 		return Document{}, errors.New("invalid_skill · SKILL.md:1")
 	}
 	if e := yaml.Unmarshal([]byte(head), &doc); e != nil {
@@ -71,7 +76,7 @@ func Convert(v Document, fromRaw bool) (Document, error) {
 		if v.Name == prev.Name && v.Description == prev.Description && v.Body == prev.Body {
 			return prev, nil
 		}
-		head, _, _ = strings.Cut(strings.TrimPrefix(strings.ReplaceAll(strings.TrimPrefix(v.Raw, "\ufeff"), "\r\n", "\n"), "---\n")+"\n", "\n---\n")
+		head, _, _ = splitDocument(v.Raw)
 		lines := strings.Split(head, "\n")
 		for field, value := range map[string]string{"name": v.Name, "description": v.Description} {
 			if field == "name" && prev.Name == value || field == "description" && prev.Description == value {
@@ -203,15 +208,10 @@ func (s *Service) Save(id, name string, v Draft) (Catalog, error) {
 		return Catalog{}, errors.New("unfinished")
 	}
 	if id == "" {
-		p = &Plugin{ID: uuid.NewString(), Kind: "custom"}
-		if name == "" {
-			name = r.Title
-		}
-		if err = st.rename(p, name); err != nil {
+		p, err = st.createPlugin(name, Plugin{Name: r.Title, Kind: "custom"})
+		if err != nil {
 			return Catalog{}, err
 		}
-		st.Plugins = append(st.Plugins, *p)
-		p = st.find(p.ID)
 	}
 	if p == nil || p.Kind != "custom" && r.Kind != "skill" {
 		return Catalog{}, errors.New("protected")

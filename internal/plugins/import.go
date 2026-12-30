@@ -387,15 +387,10 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 	preview := plan.preview
 	p := st.find(preview.Plugin.ID)
 	if !preview.Update {
-		p = &Plugin{ID: uuid.NewString(), Kind: pub.Kind, Source: pub.Source}
-		if name == "" {
-			name = pub.Name
-		}
-		if err = st.rename(p, name); err != nil {
+		p, err = st.createPlugin(name, Plugin{Name: pub.Name, Kind: pub.Kind, Source: pub.Source})
+		if err != nil {
 			return Catalog{}, err
 		}
-		st.Plugins = append(st.Plugins, *p)
-		p = st.find(p.ID)
 	}
 	p.Version, p.Source, p.Kind = pub.Version, pub.Source, pub.Kind
 	changed := map[string]bool{}
@@ -459,20 +454,23 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 				localEdits := !maps.Equal(data.Files, fingerprints(data.Bundle))
 				for _, c := range clients {
 					k := key(r.ID, c)
-					if rec, ok := st.Written[k]; ok {
-						if rec.Files == nil && rec.Digest == old.digest() {
-							rec.Files = fingerprints(old.Bundle)
-							st.Written[k] = rec
-						}
-						if cur, e := s.inspect(r, c); e == nil && cur != "" && (cur != rec.Digest || localEdits) {
-							partial[k] = partialUpdate{cur, changes}
-						}
+					rec, ok := st.Written[k]
+					if !ok {
+						continue
+					}
+					if rec.Files == nil && rec.Digest == old.digest() {
+						rec.Files = fingerprints(old.Bundle)
+						st.Written[k] = rec
+					}
+					if cur, e := s.inspect(r, c); e == nil && cur != "" && (cur != rec.Digest || localEdits) {
+						partial[k] = partialUpdate{cur, changes}
 					}
 				}
 			}
 			st.Data[r.ID] = data
-			p.item(r.ID).Files = r.Files
-			p.item(r.ID).Endpoint = r.Endpoint
+			resource := p.item(r.ID)
+			resource.Files = r.Files
+			resource.Endpoint = r.Endpoint
 			changed[r.ID] = true
 		case "keep", "skip":
 			notes = append(notes, r.Name+" · "+action)
@@ -507,8 +505,8 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			if r.Kind == "mcp" || !p.enabledFor(r, c) || r.Pending != nil || p.Pending != nil {
 				continue
 			}
-			if update, ok := partial[key(r.ID, c)]; ok {
-				k := key(r.ID, c)
+			k := key(r.ID, c)
+			if update, ok := partial[k]; ok {
 				err = s.partial(st, r, c, st.Written[k], update.digest, update.changes)
 				if err != nil {
 					notes = append(notes, deliveryNotice(c, r.Name, err))
