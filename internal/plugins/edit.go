@@ -152,7 +152,7 @@ func (s *Service) Draft(id, rid string) (Draft, error) {
 		return Draft{}, err
 	}
 	r := st.find(id).item(rid)
-	if r == nil || r.Origin == "source" {
+	if r == nil || r.Origin == "source" && r.Kind != "skill" {
 		return Draft{}, errors.New("protected")
 	}
 	data := st.Data[rid]
@@ -170,10 +170,11 @@ func (s *Service) Draft(id, rid string) (Draft, error) {
 		}
 		return v, nil
 	}
-	b, err := s.bundle(data)
+	b, err := s.bundle(rid, data)
 	if err != nil {
 		return Draft{}, err
 	}
+	v.BaseDigest = b.Digest()
 	for path, f := range b {
 		if path == "SKILL.md" {
 			if !utf8.Valid(f.Data) {
@@ -242,7 +243,7 @@ func (s *Service) Save(id, name string, v Draft) (Catalog, error) {
 	var retired int64
 	if v.ResourceID != "" {
 		prev := p.item(v.ResourceID)
-		if prev == nil || prev.Origin == "source" || prev.Kind != r.Kind || prev.Name != r.Name && (r.Kind != "skill" || st.Written[key(prev.ID, "claude")].ID != "" || st.Written[key(prev.ID, "codex")].ID != "") {
+		if !st.canEdit(prev, r) {
 			return Catalog{}, errors.New("protected")
 		}
 		if !p.Enabled || p.Pending != nil || prev.Pending != nil {
@@ -254,6 +255,20 @@ func (s *Service) Save(id, name string, v Draft) (Catalog, error) {
 			return s.editLegacy(st, p, prev, r, data, v.AuthRef)
 		}
 		r.ID = prev.ID
+		if r.Kind == "skill" {
+			prior := st.Data[r.ID]
+			r.Origin = prev.Origin
+			data.Baseline = prior.Baseline
+			data.BundleDigest = prior.BundleDigest
+			if v.BaseDigest != "" {
+				data.BundleDigest = v.BaseDigest
+			}
+			for _, c := range clients {
+				if !p.enabledFor(*prev, c) && st.Written[key(r.ID, c)].ID != "" {
+					return Catalog{}, errors.New("unfinished")
+				}
+			}
+		}
 		if data.Server != nil {
 			old := st.Data[r.ID].Server
 			data.Server.ID = old.ID
@@ -339,7 +354,7 @@ func (s *Service) Inspect(id, rid string) (string, error) {
 	if v.Server != nil {
 		return endpointHint(v), nil
 	}
-	b, err := s.bundle(v)
+	b, err := s.bundle(rid, v)
 	if err != nil {
 		return "", err
 	}
@@ -363,7 +378,7 @@ func (s *Service) CheckDraft(id string, v Draft) (map[string]string, error) {
 	}
 	if v.ResourceID != "" {
 		old := p.item(v.ResourceID)
-		if old == nil || old.Origin == "source" {
+		if !st.canEdit(old, r) {
 			return nil, errors.New("protected")
 		}
 		r.ID, r.Aliases = old.ID, old.Aliases
@@ -392,4 +407,17 @@ func (s *Service) CheckDraft(id string, v Draft) (map[string]string, error) {
 		}
 	}
 	return out, nil
+}
+
+func (st *library) canEdit(prev *Resource, next Resource) bool {
+	if prev == nil || prev.Kind != next.Kind {
+		return false
+	}
+	if prev.Origin == "source" {
+		return next.Kind == "skill" && next.Name == prev.Name
+	}
+	if prev.Name == next.Name {
+		return true
+	}
+	return next.Kind == "skill" && st.Written[key(prev.ID, "claude")].ID == "" && st.Written[key(prev.ID, "codex")].ID == ""
 }

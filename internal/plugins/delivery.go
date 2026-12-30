@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"strings"
 
@@ -17,13 +16,46 @@ import (
 func (s *Service) entry(r Resource, c, token string) proxy.PluginEntry {
 	return proxy.PluginEntry{Home: s.home, Client: c, Name: r.target(c), Endpoint: s.endpoint, Binding: token}
 }
+func linkReceipt(id string) string { return "link:" + id }
+
 func (s *Service) inspect(r Resource, c string) (string, error) {
 	if r.Kind == "mcp" {
 		return s.entry(r, c, "").Digest()
 	}
-	return (skills.Store{Home: s.home}).SkillDigest(c + "/" + r.Name)
+	path, err := s.shared().ClientPath(c, r.Name, false)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, e := os.Readlink(path)
+		if e != nil {
+			return "", e
+		}
+		expected, e := s.shared().Path(r.ID)
+		if e == nil && target == expected {
+			return linkReceipt(r.ID), nil
+		}
+	}
+	return "external", nil
 }
-func (s *Service) status(st *library, p *Plugin, r Resource, c string) string {
+
+type statusChecks struct {
+	connected map[string]bool
+	skills    map[string]error
+}
+
+func newStatusChecks() statusChecks {
+	return statusChecks{connected: map[string]bool{}, skills: map[string]error{}}
+}
+
+func (s *Service) status(st *library, p *Plugin, r Resource, c string, checks statusChecks) string {
 	rec := st.Written[key(r.ID, c)]
 	want := p.enabledFor(r, c)
 	if r.Kind == "mcp" && p.Pending == nil && r.Pending == nil {
@@ -57,7 +89,10 @@ func (s *Service) status(st *library, p *Plugin, r Resource, c string) string {
 		if st.collides(r) {
 			return "gatewayConflict"
 		}
-		if !s.connected(c) {
+		if _, ok := checks.connected[c]; !ok {
+			checks.connected[c] = s.connected(c)
+		}
+		if !checks.connected[c] {
 			return "disconnected"
 		}
 		if s.agg != nil {
@@ -83,9 +118,13 @@ func (s *Service) status(st *library, p *Plugin, r Resource, c string) string {
 			return "effective"
 		}
 		return s.agg.BoundStatus(rec.Binding)
-	case r.Kind == "skill" && cur != st.Data[r.ID].digest() &&
-		(rec.Files == nil || !maps.Equal(rec.Files, st.Data[r.ID].Files)):
-		return "retry"
+	case r.Kind == "skill":
+		if _, ok := checks.skills[r.ID]; !ok {
+			checks.skills[r.ID] = s.shared().Check(r.ID)
+		}
+		if checks.skills[r.ID] != nil {
+			return "failed"
+		}
 	}
 	return "pending"
 }
@@ -133,15 +172,6 @@ func (s *Service) Start() error {
 	st, err := s.load()
 	if err != nil {
 		return err
-	}
-	if st.Schema == 2 {
-		if err = s.persist(st); err != nil {
-			return err
-		}
-	} else if st.Schema == catalogSchema {
-		if _, err = os.Stat(s.path()); err == nil {
-			s.pruneBundles(st)
-		}
 	}
 	// 仅撤回与回执相符的旧连接。共享范围待确认时保留各端原有的连接。
 	for _, p := range st.Plugins {
@@ -191,6 +221,7 @@ func (s *Service) oauthState(data payload) (state string, checking bool) {
 }
 
 func (s *Service) view(st *library, focus string, notes []string) Catalog {
+	checks := newStatusChecks()
 	for i := range st.Plugins {
 		p := &st.Plugins[i]
 		for j, r := range p.Resources {
@@ -212,7 +243,7 @@ func (s *Service) view(st *library, focus string, notes []string) Catalog {
 			r.Status = map[string]string{}
 			r.Issues = map[string]string{}
 			for _, c := range clients {
-				r.Status[c] = s.status(st, p, r, c)
+				r.Status[c] = s.status(st, p, r, c, checks)
 				k := key(r.ID, c)
 				set(&r.Written, c, st.Written[k].ID != "")
 				r.Issues[c] = st.Failures[k]
@@ -266,6 +297,9 @@ func (s *Service) deliver(st *library, r Resource, c string, want bool) error {
 		} else {
 			delete(st.Written, k)
 		}
+		if st.batch != nil && r.Kind == "skill" {
+			return nil
+		}
 		err := s.persist(st)
 		if err != nil {
 			if ok {
@@ -282,39 +316,49 @@ func (s *Service) deliver(st *library, r Resource, c string, want bool) error {
 		}
 		return s.entry(r, c, next.Binding).Commit(prev.Digest, want, save)
 	}
-	store := skills.Store{Home: s.home}
-	current, err := store.SkillDigest(dest)
+	return s.deliverLink(r, c, want, prev, save)
+}
+
+func (s *Service) deliverLink(r Resource, c string, want bool, prev receipt, save func(string) error) (err error) {
+	store := s.shared()
+	target, err := store.Path(r.ID)
 	if err != nil {
 		return err
 	}
-	if current != "" && current != prev.Digest {
+	cur, err := s.inspect(r, c)
+	if err != nil {
+		return err
+	}
+	if cur != "" && cur != prev.Digest {
 		return proxy.ErrEntryConflict
 	}
-	state := d.State{Installed: map[string]string{}, Bundles: map[string]d.Bundle{}}
-	if ok {
-		state.Installed[dest] = prev.Digest
-	}
-	desired := map[string]string{}
 	if want {
-		v := st.Data[r.ID]
-		b, err := s.bundle(v)
-		if err != nil {
+		if err = store.Check(r.ID); err != nil {
 			return err
 		}
-		desired[dest] = v.digest()
-		state.Bundles[desired[dest]] = b
-		next.Files = fingerprints(b)
+		if cur == linkReceipt(r.ID) {
+			return nil
+		}
 	}
-	return store.CommitFiles(&state, d.Instructions{}, desired, func() error {
-		actual, e := store.SkillDigest(dest)
-		if e != nil {
-			return e
+	path, err := store.ClientPath(c, r.Name, want)
+	if err != nil {
+		return err
+	}
+	var tx skills.SkillTransaction
+	defer tx.Finish(&err)
+	if want {
+		if err = tx.Link(path, target); err != nil {
+			if os.IsExist(err) {
+				return proxy.ErrEntryConflict
+			}
+			return err
 		}
-		if actual != desired[dest] || state.Installed[dest] != desired[dest] {
-			return proxy.ErrEntryConflict
+	} else if cur != "" {
+		if err = tx.Unlink(path, target); err != nil {
+			return err
 		}
-		return save(desired[dest])
-	})
+	}
+	return save(linkReceipt(r.ID))
 }
 
 func (s *Service) attempt(st *library, r Resource, c string, want bool) error {
@@ -346,6 +390,19 @@ func deliveryNotice(client, name string, err error) string {
 }
 
 func (s *Service) commit(st *library, p *Plugin, onlyID, client string) (Catalog, error) {
+	st.checkGatewayNames(p, onlyID)
+	if err := s.persist(st); err != nil {
+		return Catalog{}, err
+	}
+	notes := s.deliverPlugin(st, p, onlyID, client)
+	if err := s.persist(st); err != nil {
+		return Catalog{}, err
+	}
+	s.bind(st)
+	return s.view(st, p.ID, notes), nil
+}
+
+func (st *library) checkGatewayNames(p *Plugin, onlyID string) {
 	// 冲突与用户选择一起保存，避免重启后替换已发布的同名服务。
 	for _, r := range p.Resources {
 		if r.Kind != "mcp" || onlyID != "" && r.ID != onlyID || r.Pending != nil || p.Pending != nil {
@@ -356,9 +413,9 @@ func (s *Service) commit(st *library, p *Plugin, onlyID, client string) (Catalog
 			st.Failures[r.ID] = "gatewayConflict"
 		}
 	}
-	if err := s.persist(st); err != nil {
-		return Catalog{}, err
-	}
+}
+
+func (s *Service) deliverPlugin(st *library, p *Plugin, onlyID, client string) []string {
 	var notes []string
 	for _, r := range p.Resources {
 		if onlyID != "" && r.ID != onlyID {
@@ -387,14 +444,13 @@ func (s *Service) commit(st *library, p *Plugin, onlyID, client string) (Catalog
 			}
 		}
 	}
-	if err := s.persist(st); err != nil {
-		return Catalog{}, err
-	}
-	s.bind(st)
-	return s.view(st, p.ID, notes), nil
+	return notes
 }
 
 func (s *Service) Switch(id, rid string, on bool) (Catalog, error) {
+	if rid == "" {
+		return s.SwitchPlugins(map[string]bool{id: on})
+	}
 	return s.change(id, rid, on, false)
 }
 func (s *Service) ConfirmScope(id, rid string, on bool) (Catalog, error) {
@@ -454,7 +510,7 @@ func (s *Service) Retry(id, rid, c string) (Catalog, error) {
 	if r == nil || c != "claude" && c != "codex" {
 		return Catalog{}, errors.New("invalid_target")
 	}
-	switch s.status(st, p, *r, c) {
+	switch s.status(st, p, *r, c, newStatusChecks()) {
 	case "failed", "retry", "conflict", "needs_auth", "gatewayConflict":
 	default:
 		return s.view(st, id, nil), nil

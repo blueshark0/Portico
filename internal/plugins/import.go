@@ -1,7 +1,6 @@
 package plugins
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -43,13 +42,14 @@ type publication struct {
 	Titles              map[string]string
 }
 type plan struct {
-	unresolved          *publication
-	choiceToken         string
-	selected            map[string]string
-	oauth               map[string]Draft
-	input               Import
-	preview             Preview
-	hash, base, targets string
+	unresolved  *publication
+	choiceToken string
+	selected    map[string]string
+	oauth       map[string]Draft
+	input       Import
+	preview     Preview
+	hash, base  string
+	targets     map[string]string
 }
 
 func hash(v any) string { b, _ := json.Marshal(v); return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -59,7 +59,7 @@ func (pub *publication) put(kind, name, title string, v payload) error {
 		return errors.New("duplicate_resource")
 	}
 	v.Baseline = v.digest()
-	v.Files = fingerprints(v.Bundle)
+
 	pub.Items[k] = v
 	pub.Titles[k] = title
 	return nil
@@ -79,27 +79,6 @@ func endpointHint(data payload) string {
 		return ""
 	}
 	return u.Scheme + "://" + u.Host
-}
-
-func fileDiff(a, b d.Bundle) []string {
-	changes := map[string]string{}
-	for path, old := range a {
-		if next, ok := b[path]; !ok {
-			changes[path] = "− "
-		} else if old.Executable != next.Executable || !bytes.Equal(old.Data, next.Data) {
-			changes[path] = "~ "
-		}
-	}
-	for path := range b {
-		if _, ok := a[path]; !ok {
-			changes[path] = "+ "
-		}
-	}
-	var list []string
-	for _, path := range slices.Sorted(maps.Keys(changes)) {
-		list = append(list, changes[path]+path)
-	}
-	return list
 }
 
 func (pub *publication) servers(raw []byte) error {
@@ -214,10 +193,10 @@ func read(ctx context.Context, in Import) (publication, error) {
 			return pub, err
 		}
 	}
-	if len(pub.Items) == 0 {
+	if len(pub.Items) == 0 && pub.Kind == "custom" {
 		return pub, errors.New("empty_plugin")
 	}
-	if pub.Name == "" {
+	if pub.Name == "" && len(pub.Items) > 0 {
 		pub.Name = pub.Titles[slices.Sorted(maps.Keys(pub.Items))[0]]
 	}
 	if pub.Version == "" && pub.Kind != "custom" {
@@ -297,6 +276,7 @@ func (s *Service) review(st *library, in Import, pub publication, selected map[s
 	out := Preview{Token: uuid.NewString(), Plugin: Plugin{Name: pub.Name, Kind: pub.Kind, Source: pub.Source, Version: pub.Version}}
 	oauth := map[string]Draft{}
 	old := map[string]Resource{}
+	personalNames := map[string]string{}
 	if pub.Kind != "custom" {
 		for _, q := range st.Plugins {
 			if q.Kind != "custom" && (in.UpdateID == "" || q.ID == in.UpdateID) && sameRoot(q.Source, pub.Source) {
@@ -308,7 +288,11 @@ func (s *Service) review(st *library, in Import, pub publication, selected map[s
 				out.Plugin.Name = q.Name
 				out.Plugin.Enabled, out.Plugin.Pending = q.Enabled, q.Pending
 				for _, r := range q.Resources {
-					old[r.Kind+"/"+r.Name] = r
+					k := r.Kind + "/" + r.Name
+					old[k] = r
+					if r.Kind == "skill" && r.Origin == "personal" {
+						personalNames[strings.ToLower(r.Name)] = k
+					}
 				}
 				break
 			}
@@ -316,6 +300,9 @@ func (s *Service) review(st *library, in Import, pub publication, selected map[s
 		if in.UpdateID != "" && !out.Update {
 			return Preview{}, errors.New("invalid_target")
 		}
+	}
+	if len(pub.Items) == 0 && !out.Update {
+		return Preview{}, errors.New("empty_plugin")
 	}
 	if len(pub.Variants) > 0 && selected == nil {
 		out.Plugin.Resources = []Resource{}
@@ -330,8 +317,12 @@ func (s *Service) review(st *library, in Import, pub publication, selected map[s
 		kind, name, _ := strings.Cut(k, "/")
 		data := pub.Items[k]
 		r := Resource{Endpoint: endpointHint(data), ID: k, Kind: kind, Name: name, Title: pub.Titles[k], Files: slices.Sorted(maps.Keys(data.Bundle)), Status: map[string]string{}, Change: "add"}
-		if prev, ok := old[k]; ok {
-			delete(old, k)
+		match := k
+		if personal, ok := personalNames[strings.ToLower(name)]; kind == "skill" && ok && old[k].ID == "" {
+			match = personal
+		}
+		if prev, ok := old[match]; ok {
+			delete(old, match)
 			r.ID, r.Selected, r.Aliases, r.Pending, r.Origin = prev.ID, prev.Selected, prev.Aliases, prev.Pending, prev.Origin
 			saved := st.Data[prev.ID]
 			switch {
@@ -339,20 +330,21 @@ func (s *Service) review(st *library, in Import, pub publication, selected map[s
 				r = prev
 				r.Status = map[string]string{}
 				r.Change = "keep"
-			case kind == "skill":
-				b, err := s.bundle(saved)
-				if err != nil {
-					return Preview{}, err
+				if kind == "skill" {
+					r.Change = "nameConflict"
 				}
-				saved.Bundle = b
-				s.compareSkill(st, st.find(out.Plugin.ID), &r, saved, data)
+			case kind == "skill":
+				if saved.Baseline == data.Baseline {
+					r.Change = "same"
+				} else {
+					r.Change = "update"
+				}
 			case saved.digest() != saved.Baseline:
 				r.Change = "skip"
 			case saved.Baseline == data.Baseline && saved.ManifestClient == data.ManifestClient:
 				r.Change = "same"
 			default:
 				r.Change = "update"
-				r.Diff = fileDiff(saved.Bundle, data.Bundle)
 			}
 		}
 		if prev := st.Data[r.ID]; data.Server != nil && prev.Server != nil && r.Change != "skip" && r.Change != "keep" {
@@ -378,14 +370,9 @@ func (s *Service) review(st *library, in Import, pub publication, selected map[s
 				}
 			}
 		}
-		for _, c := range clients {
-			if kind == "mcp" && st.nameInUse(name, r.ID) {
+		if kind == "mcp" && st.nameInUse(name, r.ID) {
+			for _, c := range clients {
 				r.Status[c] = "gatewayConflict"
-				continue
-			}
-			cur, e := s.inspect(r, c)
-			if e != nil || cur != "" && cur != st.Written[key(r.ID, c)].Digest {
-				r.Status[c] = "conflict"
 			}
 		}
 		out.Plugin.Resources = append(out.Plugin.Resources, r)
@@ -393,12 +380,18 @@ func (s *Service) review(st *library, in Import, pub publication, selected map[s
 	for _, k := range slices.Sorted(maps.Keys(old)) {
 		r := old[k]
 		r.Change = "keep"
+		r.Status = map[string]string{}
+		if r.Kind == "skill" && r.Origin == "source" {
+			r.Change = "remove"
+		}
 		if data := st.Data[r.ID]; data.Override != nil || data.OAuthOverride != nil {
 			r.OverrideNotice = "overrideRemoved"
 		}
 		out.Plugin.Resources = append(out.Plugin.Resources, r)
 	}
 	// 深拷贝表单和预览，防止调用方在确认前改写操作或授权引用。
+	targets := s.snapshot(out.Plugin)
+	reviewTargets(st, &out.Plugin, targets)
 	type review struct {
 		Input   Import
 		Preview Preview
@@ -411,7 +404,7 @@ func (s *Service) review(st *library, in Import, pub publication, selected map[s
 	if err = json.Unmarshal(frozen, &saved); err != nil {
 		return Preview{}, err
 	}
-	s.pending = &plan{selected: selected, oauth: oauth, input: saved.Input, preview: saved.Preview, hash: hash(pub), base: hash(st), targets: s.snapshot(out.Plugin)}
+	s.pending = &plan{selected: selected, oauth: oauth, input: saved.Input, preview: saved.Preview, hash: hash(pub), base: hash(st), targets: targets}
 	return out, nil
 }
 
@@ -437,7 +430,7 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 	if err != nil {
 		return Catalog{}, err
 	}
-	if plan != s.pending || plan.base != hash(st) || plan.targets != s.snapshot(plan.preview.Plugin) {
+	if plan != s.pending || plan.base != hash(st) || !maps.Equal(plan.targets, s.snapshot(plan.preview.Plugin)) {
 		if s.pending == plan {
 			s.discardPreview()
 		}
@@ -455,21 +448,10 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 	changed := map[string]bool{}
 	var notes []string
 	var retired []int64
-	type partialUpdate struct {
-		digest  string
-		changes d.Bundle
-	}
-	partial := map[string]partialUpdate{}
+	var deleted []Resource
 	for _, r := range preview.Plugin.Resources {
 		data := pub.Items[r.Kind+"/"+r.Name]
 		action := r.Change
-		if hasSkipped(r.Diff) {
-			for _, diff := range r.Diff {
-				if strings.HasPrefix(diff, "! ") {
-					notes = append(notes, r.Name+"/"+diff[2:]+" · skip")
-				}
-			}
-		}
 		if r.OverrideNotice == "overrideConfirm" && !choices[r.ID] {
 			return Catalog{}, errors.New("overrideConfirm")
 		}
@@ -521,34 +503,17 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 					data.OAuthDetected = st.Data[r.ID].OAuthDetected
 				}
 			} else {
-				old := st.Data[r.ID]
-				old.Bundle, err = s.bundle(old)
-				if err != nil {
-					return Catalog{}, err
-				}
-				var changes d.Bundle
-				data, changes = s.compareSkill(st, p, &r, old, data)
-				localEdits := !maps.Equal(data.Files, fingerprints(data.Bundle))
-				for _, c := range clients {
-					k := key(r.ID, c)
-					rec, ok := st.Written[k]
-					if !ok {
-						continue
-					}
-					if rec.Files == nil && rec.Digest == old.digest() {
-						rec.Files = fingerprints(old.Bundle)
-						st.Written[k] = rec
-					}
-					if cur, e := s.inspect(r, c); e == nil && cur != "" && (cur != rec.Digest || localEdits) {
-						partial[k] = partialUpdate{cur, changes}
-					}
-				}
+				data.BundleDigest = plan.targets[r.ID]
 			}
 			st.Data[r.ID] = data
 			resource := p.item(r.ID)
 			resource.Files = r.Files
 			resource.Endpoint = r.Endpoint
 			changed[r.ID] = true
+		case "remove":
+			deleted = append(deleted, r)
+		case "changedConflict", "removedConflict", "nameConflict":
+			notes = append(notes, r.Name+" · "+action+"Reason")
 		case "keep", "skip":
 			notes = append(notes, r.Name+" · "+action)
 		}
@@ -563,7 +528,16 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			}
 		}
 	}
-	if err = s.persistImport(st, p, drafts); err != nil {
+	var tx skills.SkillTransaction
+	for _, r := range deleted {
+		if err = s.deleteUpstreamSkill(&tx, st, p, r); err != nil {
+			tx.Finish(&err)
+			return Catalog{}, err
+		}
+	}
+	err = s.persistImport(st, p, drafts)
+	tx.Finish(&err)
+	if err != nil {
 		return Catalog{}, err
 	}
 	s.discardPreview()
@@ -582,14 +556,6 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			if r.Kind == "mcp" || !p.enabledFor(r, c) || r.Pending != nil || p.Pending != nil {
 				continue
 			}
-			k := key(r.ID, c)
-			if update, ok := partial[k]; ok {
-				err = s.partial(st, r, c, st.Written[k], update.digest, update.changes)
-				if err != nil {
-					notes = append(notes, deliveryNotice(c, r.Name, err))
-				}
-				continue
-			}
 			if err = s.attempt(st, r, c, true); err != nil {
 				notes = append(notes, deliveryNotice(c, r.target(c), err))
 			}
@@ -599,7 +565,7 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 		return Catalog{}, err
 	}
 	s.bind(st)
-	notes = append(notes, fmt.Sprintf("%d · applied", len(changed)))
+	notes = append(notes, fmt.Sprintf("%d · applied", len(changed)+len(deleted)))
 	return s.view(st, p.ID, notes), nil
 }
 

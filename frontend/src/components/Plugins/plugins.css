@@ -36,6 +36,31 @@
   accent-color: var(--cs-brand);
   vertical-align: middle;
 }
+.pg-batch {
+  position: sticky;
+  bottom: 12px;
+  z-index: 2;
+  padding: 12px 18px;
+  border-color: var(--cs-brand);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 10%);
+}
+.pg-master {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+}
+.pg .pg-master .pg-planned {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  margin: 0;
+  white-space: nowrap;
+  color: var(--cs-brand);
+}
+.pg [inert] {
+  opacity: 0.65;
+}
 .pg-loading {
   position: fixed;
   top: 15px;
@@ -502,6 +527,13 @@
   background: var(--cs-brand-tint);
   color: var(--cs-brand);
 }
+.pg-skill-conflicts ul {
+  margin: 6px 0 0;
+  padding-inline-start: 18px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.pg-badge.remove,
 .pg-badge.skip {
   background: var(--cs-warning-tint);
   color: var(--cs-warning);

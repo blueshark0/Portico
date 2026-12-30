@@ -33,7 +33,8 @@ func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 	local := Plugin{ID: uuid.NewString(), Kind: "custom", Enabled: p.Enabled, Pending: p.Pending}
 	if rid == "" {
 		for _, r := range p.Resources {
-			if r.Origin == "personal" {
+			if r.Origin == "personal" || r.Kind == "skill" && r.Origin == "source" && s.modified(st, r) {
+				p.item(r.ID).Origin = "personal"
 				r.Origin = "custom"
 				local.Resources = append(local.Resources, r)
 			}
@@ -111,6 +112,16 @@ func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 			return false
 		}
 		if rid != "" || r.Origin != "personal" {
+			if r.Kind == "skill" {
+				if !s.modified(st, r) {
+					if st.removed == nil {
+						st.removed = map[string]string{}
+					}
+					st.removed[r.ID] = st.Data[r.ID].BundleDigest
+				} else {
+					notes = append(notes, r.Name+" · keptModified")
+				}
+			}
 			delete(st.Data, r.ID)
 			delete(st.Failures, r.ID)
 		}
@@ -128,7 +139,6 @@ func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 	if err = s.persist(st); err != nil {
 		return Catalog{}, err
 	}
-	s.pruneBundles(st)
 	if s.OAuth != nil {
 		for _, sid := range retired {
 			if err = s.OAuth.Clear(context.Background(), sid); err != nil {
@@ -138,4 +148,10 @@ func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 	}
 	s.bind(st)
 	return s.view(st, focus, notes), nil
+}
+
+func (s *Service) modified(st *library, r Resource) bool {
+	v := st.Data[r.ID]
+	b, e := s.shared().Load(r.ID)
+	return e != nil || b.Digest() != v.BundleDigest || r.Origin == "source" && v.BundleDigest != v.Baseline
 }

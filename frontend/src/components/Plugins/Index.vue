@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Plus, ChevronRight, RefreshCw } from 'lucide-vue-next'
 import {
   api,
@@ -184,8 +184,9 @@ function details(r: Resource) {
   return clients.map((c) => label[c] + ' · ' + resultText(r, c)).join(' / ')
 }
 function explain(note: string) {
-  const [item, code] = note.split(' · ')
-  return code && te('plugins.' + code) ? item + ' · ' + tr(code) : note
+  const split = note.lastIndexOf(' · ')
+  const code = note.slice(split + 3)
+  return split >= 0 && te('plugins.' + code) ? note.slice(0, split + 3) + tr(code) : note
 }
 function skillConflict(r: Resource, c: Client) {
   return r.kind === 'skill' && r.status[c] === 'conflict' && !r.written?.[c]
@@ -243,7 +244,7 @@ function accept(result: Catalog, focus = false) {
   notes.value = []
   const owner = result.plugins.find((p) => p.id === result.focus)
   for (const note of result.notices || []) {
-    if (!focus && notifyConflict(note, owner)) continue
+    if (!focus && owner && notifyConflict(note, owner)) continue
     notes.value.push(note)
   }
 }
@@ -273,8 +274,42 @@ function back() {
   }
   navigate(originView.value)
 }
-function toggle(p: Plugin, r?: Resource, on = !(r ? r.selected : p.enabled)) {
-  void run(async () => accept(await api.Switch(p.id, r?.id || '', on)))
+const staged = ref(new Map<string, boolean>())
+const changes = computed(() =>
+  cat.value.plugins.filter((p) => staged.value.has(p.id) && staged.value.get(p.id) !== p.enabled),
+)
+function planned(p: Plugin) {
+  return staged.value.get(p.id) ?? p.enabled
+}
+function switchHint(p: Plugin) {
+  if (planned(p) !== p.enabled) return tr(planned(p) ? 'willEnable' : 'willDisable')
+  if (p.pending) return tr('awaiting')
+  if (!p.enabled) return tr('pausedHint')
+  return tr(empty(p) ? 'emptySelection' : 'switchHint')
+}
+function stage(p: Plugin) {
+  if (busy.value) return
+  if (planned(p) === p.enabled) staged.value.set(p.id, !p.enabled)
+  else staged.value.delete(p.id)
+  error.value = ''
+  notes.value = []
+}
+function discardSwitches() {
+  staged.value.clear()
+  error.value = ''
+}
+function applySwitches() {
+  const targets = changes.value
+  if (!targets.length) return
+  void run(async () => {
+    const result = await api.SwitchPlugins(Object.fromEntries(targets.map((p) => [p.id, planned(p)])))
+    staged.value.clear()
+    accept(result)
+  })
+}
+onBeforeRouteLeave(() => !changes.value.length || (!busy.value && window.confirm(tr('discardSwitches'))))
+function toggle(p: Plugin, r: Resource, on = !r.selected) {
+  void run(async () => accept(await api.Switch(p.id, r.id, on)))
 }
 function editor(kind: string, r?: Resource, asManual = false) {
   const p = plugin.value
@@ -345,7 +380,7 @@ function destroy() {
 const outdated = ref(false)
 const previewName = ref(false)
 const changing = computed(
-  () => review.value?.plugin.resources.filter((r) => ['add', 'update'].includes(r.change)).length || 0,
+  () => review.value?.plugin.resources.filter((r) => ['add', 'update', 'remove'].includes(r.change)).length || 0,
 )
 const sourceLabel = (p: Plugin) =>
   [
@@ -357,8 +392,12 @@ const sourceLabel = (p: Plugin) =>
     .filter(Boolean)
     .join(' · ')
 
-const mixed = computed(() =>
-  review.value?.plugin.resources.some((r) => r.diff?.some((line) => line.startsWith('! '))),
+const isSkillConflict = (r: Resource) => r.kind === 'skill' && r.change.endsWith('Conflict')
+const skillConflicts = computed(() =>
+  review.value?.plugin.resources.filter(isSkillConflict) ?? [],
+)
+const updateRows = computed(() =>
+  review.value?.plugin.resources.filter((r) => !isSkillConflict(r)) ?? [],
 )
 const actionable = computed(
   () =>
@@ -508,7 +547,7 @@ const hasIssue = (p: Plugin) =>
     </button>
     <p v-if="error && !confirm && !scope && !failed && !clientEditor" class="pg-alert" role="alert">{{ error }}</p>
     <div v-if="notes.length" class="pg-hint" role="status">
-      <div v-for="msg in notes" :key="msg">{{ explain(msg) }}</div>
+      <div v-for="(msg, index) in notes" :key="index">{{ explain(msg) }}</div>
     </div>
     <div v-if="busy" class="pg-loading">{{ tr('working') }}</div>
     <template v-if="tabs.includes(screen)">
@@ -537,6 +576,7 @@ const hasIssue = (p: Plugin) =>
           </button>
           <div v-else class="pg-menu">
             <button
+              :disabled="changes.length > 0"
               class="cs-btn cs-btn--primary"
               :aria-expanded="!!menu"
               @click.stop="menu = menu ? '' : 'add'"
@@ -603,18 +643,21 @@ const hasIssue = (p: Plugin) =>
                 >
               </td>
               <td>
-                <button v-if="p.pending" class="pg-link" @click="askScope(p)">
+                <button v-if="p.pending" class="pg-link" :disabled="changes.length > 0" @click="askScope(p)">
                   {{ tr('confirmScope') }}
                 </button>
-                <button
-                  v-else
-                  class="pg-switch"
-                  role="switch"
-                  :disabled="!!p.removing"
-                  :aria-label="p.name"
-                  :aria-checked="p.enabled"
-                  @click="toggle(p)"
-                />
+                <span v-else class="pg-master">
+                  <button
+                    class="pg-switch"
+                    role="switch"
+                    :disabled="!!p.removing"
+                    :aria-label="p.name"
+                    :aria-checked="planned(p)"
+                    :aria-description="switchHint(p)"
+                    @click="stage(p)"
+                  />
+                  <small v-if="planned(p) !== p.enabled" class="pg-planned">{{ switchHint(p) }}</small>
+                </span>
                 <small v-if="empty(p)">{{ tr('emptySelection') }}</small>
                 <button
                   v-if="p.resources.some((r) => clients.some((c) => skillConflict(r, c)))"
@@ -671,7 +714,7 @@ const hasIssue = (p: Plugin) =>
             </p>
           </div>
         </div>
-        <div class="pg-row">
+        <div class="pg-row" :inert="changes.length > 0">
           <button v-if="plugin.kind !== 'custom'" class="cs-btn" @click="preview(plugin)">
             {{ tr('check') }}</button
           ><button class="pg-link pg-danger" @click="remove()">{{ tr('uninstall') }}</button>
@@ -684,21 +727,9 @@ const hasIssue = (p: Plugin) =>
       <div class="cs-card pg-box pg-between pg-masters" :inert="!!plugin.removing">
         <div>
           <h2 class="cs-section-title">{{ tr('enablePlugin') }}</h2>
-          <p class="cs-page-sub">
-            {{
-              tr(
-                plugin.pending
-                  ? 'awaiting'
-                  : !plugin.enabled
-                    ? 'pausedHint'
-                    : empty(plugin)
-                      ? 'emptySelection'
-                      : 'switchHint',
-              )
-            }}
-          </p>
+          <p class="cs-page-sub">{{ switchHint(plugin) }}</p>
         </div>
-        <button v-if="plugin.pending" class="pg-link" @click="askScope(plugin)">
+        <button v-if="plugin.pending" class="pg-link" :disabled="changes.length > 0" @click="askScope(plugin)">
           {{ tr('confirmScope') }}
         </button>
         <button
@@ -706,8 +737,8 @@ const hasIssue = (p: Plugin) =>
           class="pg-switch"
           role="switch"
           :aria-label="plugin.name"
-          :aria-checked="plugin.enabled"
-          @click="toggle(plugin)"
+          :aria-checked="planned(plugin)"
+          @click="stage(plugin)"
         />
       </div>
     </template>
@@ -917,14 +948,20 @@ const hasIssue = (p: Plugin) =>
             >
           </div>
         </div>
-        <p v-if="mixed" class="pg-alert">{{ tr('mixed') }}</p>
-        <p v-if="!actionable" class="pg-hint">{{ tr('noChange') }}</p>
+        <section v-if="skillConflicts.length" class="pg-alert pg-skill-conflicts" role="alert">
+          <strong>{{ t('plugins.conflictCount', { count: skillConflicts.length }) }}</strong>
+          <ul>
+            <li v-for="r in skillConflicts" :key="r.id">
+              <b>{{ r.name }}</b> · {{ tr(r.change + 'Reason') }}
+            </li>
+          </ul>
+        </section>
+        <p v-if="!actionable && !skillConflicts.length" class="pg-hint">{{ tr('noChange') }}</p>
         <div v-if="review.update">
-          <div v-for="r in review.plugin.resources" :key="r.id" class="pg-row pg-difference">
+          <div v-for="r in updateRows" :key="r.id" class="pg-row pg-difference">
             <span class="pg-badge" :class="r.change">{{ tr(r.change === 'add' ? 'added' : r.change) }}</span>
             <div>
               <strong>{{ r.title }}</strong> · {{ tr(r.kind + 'Tag') }}
-              <small v-for="line in r.diff" :key="line">{{ line }}</small>
               <small v-if="r.overrideNotice === 'overrideConfirm'" class="pg-danger">
                 <label><input v-model="targets[r.id]" type="checkbox" /> {{ tr(r.overrideNotice) }} · {{ r.endpoint }}</label>
               </small>
@@ -1032,7 +1069,7 @@ const hasIssue = (p: Plugin) =>
     >
       <div v-if="screen === 'detail'" class="pg-between pg-pad">
         <h2 class="cs-section-title">{{ tr('contents') }}</h2>
-        <div v-if="screen === 'detail' && plugin" class="pg-row">
+        <div v-if="screen === 'detail' && plugin" class="pg-row" :inert="planned(plugin) !== plugin.enabled">
           <button class="pg-link" :title="tr('refresh')" @click="refresh"><RefreshCw :size="16" /></button>
           <button v-if="plugin.kind === 'custom'" class="cs-btn" @click="editor('mcp')">
             ＋ {{ tr('newMcp') }}
@@ -1059,7 +1096,11 @@ const hasIssue = (p: Plugin) =>
               <th>{{ tr('sharedSwitch') }}</th>
               <th>{{ tr('actions') }}</th>
             </tr>
-            <tr v-for="{ p, r } in rows.filter((row) => row.r.kind === kind)" :key="r.id">
+            <tr
+              v-for="{ p, r } in rows.filter((row) => row.r.kind === kind)"
+              :key="r.id"
+              :inert="planned(p) !== p.enabled"
+            >
               <td v-if="screen === 'detail'">
                 <span class="pg-badge" :class="kind">{{ tr(kind + 'Tag') }}</span>
               </td>
@@ -1174,7 +1215,10 @@ const hasIssue = (p: Plugin) =>
                   :disabled="!!p.removing"
                   @click="configure(p, r)"
                 >{{ tr('configure') }}</button>
-                <button class="pg-link" v-else @click="showResource(p, r)">{{ tr('view') }}</button>
+                <div v-else class="pg-row">
+                  <button class="pg-link" @click="showResource(p, r)">{{ tr('view') }}</button>
+                  <button v-if="r.kind === 'skill'" class="pg-link" @click="actOn(p, r, true)">{{ tr('edit') }}</button>
+                </div>
               </td>
             </tr>
           </template>
@@ -1198,6 +1242,16 @@ const hasIssue = (p: Plugin) =>
       </table>
       <div v-if="!rows.length && !independent.length" class="pg-empty">{{ tr('empty') }}</div>
     </section>
+    <div
+      v-if="changes.length && (tabs.includes(screen) || screen === 'detail')"
+      class="cs-card pg-between pg-batch"
+    >
+      <span role="status">{{ t('plugins.switchCount', { count: changes.length }) }}</span>
+      <div class="pg-row">
+        <button class="cs-btn" @click="discardSwitches">{{ tr('cancel') }}</button>
+        <button class="cs-btn cs-btn--primary" @click="applySwitches">{{ tr('applySwitches') }}</button>
+      </div>
+    </div>
     <BaseModal
       :open="!!scope"
       :width="590"

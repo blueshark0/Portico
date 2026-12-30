@@ -79,29 +79,3 @@ func (s BundleStore) Save(b d.Bundle) (string, error) {
 	}
 	return digest, nil
 }
-
-func (s BundleStore) Prune(keep map[string]bool) error {
-	dir, err := safePath(s.Root, "plugins/bundles")
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	var failures error
-	for _, entry := range entries {
-		digest := entry.Name()
-		if !entry.IsDir() || keep[digest] || !ValidBundleDigest(digest) {
-			continue
-		}
-		if _, err := s.Load(digest); err != nil {
-			continue
-		}
-		failures = errors.Join(failures, os.RemoveAll(filepath.Join(dir, digest)))
-	}
-	return failures
-}

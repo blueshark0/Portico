@@ -127,7 +127,7 @@ func TestConfirmOldScope(t *testing.T) {
 		check(t, e)
 		backups, e := filepath.Glob(filepath.Join(s.home, ".portico", "backups", "plugins-v1-*.json"))
 		check(t, e)
-		if len(backups) != 1 || readFile(t, backups[0]) != old || !strings.Contains(readFile(t, s.path()), `"Schema":3`) {
+		if len(backups) != 1 || readFile(t, backups[0]) != old || !strings.Contains(readFile(t, s.path()), `"Schema":4`) {
 			t.Fatal("missing original scope backup or migrated index")
 		}
 		if cat.Plugins[0].Resources[0].Written.Codex || cat.Plugins[0].Resources[0].Pending == nil || cat.Plugins[0].Resources[1].Pending == nil {
@@ -186,8 +186,10 @@ func TestWithdrawalAfterRestart(t *testing.T) {
 				v, err := s.Draft(id, rid)
 				check(t, err)
 				v.Source += " edited"
-				cat, err = s.Save(id, "", v)
-				check(t, err)
+				_, err = s.Save(id, "", v)
+				if err == nil || err.Error() != "unfinished" {
+					t.Fatal("allowed edit while withdrawal was pending")
+				}
 				if !cat.Plugins[0].Resources[0].Written.Codex || readFile(t, filepath.Join(root, "bug", "SKILL.md")) != skill("bug").Source {
 					t.Fatal("paused edit retried or replaced a failed withdrawal")
 				}

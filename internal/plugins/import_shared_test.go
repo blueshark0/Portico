@@ -83,8 +83,15 @@ func TestUpdateKeepsPluginAndPersonalIdentity(t *testing.T) {
 	v, err = s.Preview(ctx, Import{UpdateID: cat.Focus})
 	check(t, err)
 	r := v.Plugin.Resources[1]
-	if !v.Update || !v.Plugin.Enabled || r.ID != cat.Plugins[0].Resources[1].ID || !r.Selected || r.Origin != "personal" || r.Change != "keep" || r.Title != personal.Title {
+	if !v.Update || !v.Plugin.Enabled || r.ID != cat.Plugins[0].Resources[1].ID || !r.Selected || r.Origin != "personal" || r.Change != "nameConflict" || r.Title != personal.Title {
 		t.Fatal("lost scope or replaced personal skill in preview")
+	}
+	cat, err = s.Apply(ctx, v.Token, "", nil)
+	check(t, err)
+	body, err := s.Inspect(cat.Focus, r.ID)
+	check(t, err)
+	if body != personal.Source || len(cat.Plugins[0].Resources) != 2 {
+		t.Fatal("replaced same-name personal skill")
 	}
 	other := filepath.Join(root, "other.yaml")
 	check(t, os.Rename(path, other))
@@ -117,18 +124,18 @@ func TestUpdateSkipsLibraryEditsOnBothClients(t *testing.T) {
 	put(t, filepath.Join(src, "template"), "v2")
 	v, err = s.Preview(ctx, Import{UpdateID: cat.Focus})
 	check(t, err)
-	if !hasSkipped(v.Plugin.Resources[0].Diff) {
-		t.Fatal("missing skipped file")
+	if v.Plugin.Resources[0].Change != "changedConflict" {
+		t.Fatal("missing skill conflict")
 	}
 	cat, err = s.Apply(ctx, v.Token, "", nil)
 	check(t, err)
 	for _, c := range clients {
 		clientRoot := filepath.Join(s.home, "."+c, "skills", "notes")
-		if readFile(t, filepath.Join(clientRoot, "SKILL.md")) != skill("notes").Source || readFile(t, filepath.Join(clientRoot, "template")) != "v2" {
-			t.Fatal("propagated skipped library edit or missed safe change", c)
+		if readFile(t, filepath.Join(clientRoot, "SKILL.md")) != skill("notes").Source+" library edit" || readFile(t, filepath.Join(clientRoot, "template")) != "v1" {
+			t.Fatal("partially updated conflicting skill", c)
 		}
-		if r := cat.Plugins[0].Resources[0]; r.Issues[c] != "" || r.Status[c] != "pending" {
-			t.Fatal("successful partial write incorrectly marked for retry", c, r.Status[c])
+		if r := cat.Plugins[0].Resources[0]; c == "codex" && r.Issues[c] != "ioError" || c == "claude" && r.Status[c] != "pending" {
+			t.Fatal("changed previous delivery state", c, r.Status[c])
 		}
 	}
 	_, err = s.Switch(cat.Focus, "", false)
@@ -143,7 +150,7 @@ func TestUpdateSkipsLibraryEditsOnBothClients(t *testing.T) {
 	check(t, err)
 	for _, c := range clients {
 		clientRoot := filepath.Join(s.home, "."+c, "skills", "notes")
-		if r := cat.Plugins[0].Resources[0]; !r.Selected || r.Status[c] != "pending" || readFile(t, filepath.Join(clientRoot, "SKILL.md")) != skill("notes").Source+" library edit" || readFile(t, filepath.Join(clientRoot, "template")) != "v2" {
+		if r := cat.Plugins[0].Resources[0]; !r.Selected || r.Status[c] != "pending" || readFile(t, filepath.Join(clientRoot, "SKILL.md")) != skill("notes").Source+" library edit" || readFile(t, filepath.Join(clientRoot, "template")) != "v1" {
 			t.Fatal("did not restore current library after explicit enable", c, r.Status[c])
 		}
 	}
@@ -166,13 +173,13 @@ func TestUpdateDoesNotAdoptMatchingExternalEdit(t *testing.T) {
 	put(t, filepath.Join(src, "SKILL.md"), skill("notes").Source+" v2")
 	v, err = s.Preview(ctx, Import{UpdateID: cat.Focus})
 	check(t, err)
-	if !hasSkipped(v.Plugin.Resources[0].Diff) {
+	if v.Plugin.Resources[0].Change != "changedConflict" {
 		t.Fatal("unmarked external change")
 	}
 	cat, err = s.Apply(ctx, v.Token, "", nil)
 	check(t, err)
-	if cat.Plugins[0].Resources[0].Status["claude"] != "conflict" || readFile(t, filepath.Join(dest, "SKILL.md")) != skill("notes").Source+" v2" {
-		t.Fatal("incorrect partial receipt")
+	if cat.Plugins[0].Resources[0].Status["claude"] != "pending" || readFile(t, filepath.Join(dest, "SKILL.md")) != skill("notes").Source {
+		t.Fatal("conflict was partially applied")
 	}
 	_, err = s.Remove(cat.Focus, "", "")
 	check(t, err)

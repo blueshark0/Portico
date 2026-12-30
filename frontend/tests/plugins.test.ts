@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   List: vi.fn(),
   Rename: vi.fn(),
   Switch: vi.fn(),
+  SwitchPlugins: vi.fn(),
   ConfirmScope: vi.fn(),
   Retry: vi.fn(),
   Remove: vi.fn(),
@@ -35,7 +36,7 @@ const api = vi.hoisted(() => ({
 vi.mock('../bindings/portico/internal/interfaces/wails/pluginsfacade', () => api)
 const ui = vi.hoisted(() => ({ push: vi.fn(), toast: vi.fn(), listServers: vi.fn(), statuses: vi.fn() }))
 const useRoute = vi.hoisted(() => vi.fn(() => ({ query: {} })))
-vi.mock('vue-router', () => ({ useRoute, useRouter: () => ({ push: ui.push }) }))
+vi.mock('vue-router', () => ({ onBeforeRouteLeave: vi.fn(), useRoute, useRouter: () => ({ push: ui.push }) }))
 vi.mock('../src/utils/toast', () => ({ showToast: ui.toast }))
 vi.mock('../bindings/portico/internal/interfaces/wails/mcpgatewayfacade', () => ({ List: ui.listServers, Statuses: ui.statuses }))
 const fixture = () => {
@@ -148,6 +149,53 @@ describe('plugin management', () => {
     expect(api.Switch).not.toHaveBeenCalled()
     wrapper.unmount()
   })
+  it('stages plugin switches across filters and sends only final changes once', async () => {
+    const p = fixture()
+    const q = new Plugin({ ...fixture(), id: 'q', name: '工具', kind: 'official', enabled: false })
+    const r = new Plugin({ ...fixture(), id: 'r', name: '报表' })
+    api.List.mockResolvedValueOnce(new Catalog({ plugins: [p, q, r] }))
+    const { wrapper, click } = await render()
+    const toggle = (name: string) => wrapper.get('[role=switch][aria-label="' + name + '"]').trigger('click')
+    await toggle('助手')
+    expect(wrapper.text()).toContain('待停用')
+    await toggle('助手')
+    expect(wrapper.find('.pg-batch').exists()).toBe(false)
+    await toggle('报表')
+    await click('取消')
+    expect(wrapper.find('.pg-batch').exists()).toBe(false)
+    await toggle('助手')
+    await toggle('报表')
+    await toggle('报表')
+    await click('官方')
+    await toggle('工具')
+    expect(wrapper.text()).toContain('2 个插件')
+    expect(api.Switch).not.toHaveBeenCalled()
+    expect(api.SwitchPlugins).not.toHaveBeenCalled()
+    api.SwitchPlugins.mockRejectedValueOnce(Error('failed')).mockResolvedValueOnce(
+      new Catalog({ plugins: [new Plugin({ ...p, enabled: false }), new Plugin({ ...q, enabled: true }), r] }),
+    )
+    await click('应用更改')
+    expect(wrapper.find('[role=alert]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('待启用')
+    expect(api.SwitchPlugins).toHaveBeenCalledExactlyOnceWith({ p: false, q: true })
+    await click('应用更改')
+    expect(wrapper.find('.pg-batch').exists()).toBe(false)
+    expect(wrapper.get('[role=switch]').attributes('aria-checked')).toBe('true')
+    expect(api.List).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+  it('shares the staged plugin switch between details and overview', async () => {
+    const { wrapper, click } = await render()
+    await click('详情')
+    await wrapper.get('.pg-masters [role=switch]').trigger('click')
+    expect(wrapper.text()).toContain('待停用')
+    await wrapper.get('.pg-back').trigger('click')
+    expect(wrapper.get('[role=switch]').attributes('aria-checked')).toBe('false')
+    await click('取消')
+    expect(wrapper.get('[role=switch]').attributes('aria-checked')).toBe('true')
+    expect(api.SwitchPlugins).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
   it('shows a transient conflict notice and keeps the affected skill accessible', async () => {
     const initial = fixture()
     initial.enabled = false
@@ -156,11 +204,11 @@ describe('plugin management', () => {
     const p = fixture()
     p.resources[0].status.claude = 'conflict'
     p.resources[0].issues.claude = 'conflict'
-    api.Switch.mockResolvedValue(
+    api.SwitchPlugins.mockResolvedValue(
       new Catalog({ plugins: [p], focus: p.id, notices: ['claude/changes · conflict'] }),
     )
     await wrapper.get('[role=switch]').trigger('click')
-    await flushPromises()
+    await click('应用更改')
     expect(ui.toast).toHaveBeenCalledWith('Claude Code 中已有同名技能 changes，已保留本地配置。', 'error', {
       tag: '未写入',
     })
@@ -169,21 +217,21 @@ describe('plugin management', () => {
     await click('查看技能')
     expect(wrapper.text()).toContain('同名技能未写入')
     expect(wrapper.text()).toContain(zh.plugins.retryAction)
-    expect(api.Switch).toHaveBeenCalledTimes(1)
-    expect(api.Switch).toHaveBeenCalledWith('p', '', true)
+    expect(api.SwitchPlugins).toHaveBeenCalledTimes(1)
+    expect(api.SwitchPlugins).toHaveBeenCalledWith({ p: true })
     wrapper.unmount()
   })
   it('distinguishes local edits to a previously written skill from a name collision', async () => {
-    const { wrapper } = await render()
+    const { wrapper, click } = await render()
     const p = fixture()
     p.enabled = false
     p.resources[0].written.claude = true
     p.resources[0].status.claude = 'conflict'
-    api.Switch.mockResolvedValue(
+    api.SwitchPlugins.mockResolvedValue(
       new Catalog({ plugins: [p], focus: p.id, notices: ['claude/changes · conflict'] }),
     )
     await wrapper.get('[role=switch]').trigger('click')
-    await flushPromises()
+    await click('应用更改')
     expect(ui.toast).toHaveBeenCalledWith('Claude Code 中的 changes 存在冲突，已保留本地配置。', 'error', {
       tag: '未写入',
     })
@@ -378,18 +426,23 @@ it('invalidates a stale update, reloads differences and prevents empty apply', a
   const p = fixture()
   p.kind = 'official'
   p.resources[0].origin = 'source'
-  p.resources[0].change = 'update'
-  p.resources[0].diff = ['! SKILL.md', '~ template']
+  p.resources[0].change = 'remove'
+  p.resources.push(...['changedConflict', 'removedConflict', 'nameConflict'].map((change) => new Resource({ id: change, kind: 'skill', name: change, change })))
   const { wrapper, click } = await render(p)
   api.Preview.mockResolvedValue(new Preview({ token: 'old', plugin: p, update: true }))
   await click('详情')
   await click('检查更新')
-  expect(wrapper.text()).toContain(zh.plugins.mixed)
+  const warning = wrapper.get('[role=alert]').text()
+  expect(warning).toContain(zh.plugins.changedConflictReason)
+  expect(warning).toContain(zh.plugins.removedConflictReason)
+  expect(warning).toContain(zh.plugins.nameConflictReason)
+  expect(wrapper.text()).toContain(zh.plugins.removeReason)
+  expect(wrapper.findAll('.pg-difference')).toHaveLength(1)
   api.Apply.mockRejectedValue(Error('stale'))
   await click('更新 1 项')
   expect(wrapper.text()).toContain(zh.plugins.stale)
   p.resources[0].change = 'same'
-  p.resources[0].diff = []
+  p.resources.splice(1)
   api.Preview.mockResolvedValue(new Preview({ token: 'fresh', plugin: p, update: true }))
   await click('重新读取差异')
   expect(wrapper.text()).toContain(zh.plugins.noChange)

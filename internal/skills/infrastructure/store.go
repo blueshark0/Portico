@@ -311,19 +311,3 @@ func (s Store) CommitFiles(st *d.State, old d.Instructions, desired map[string]s
 	}
 	return save()
 }
-
-// InstalledBundle 复核摘要，防止合并时使用检查后又被修改的目录。
-func (s Store) InstalledBundle(key string) (d.Bundle, error) {
-	dir, digest, err := s.inspect(key)
-	if err != nil {
-		return nil, err
-	}
-	if digest == "" || digest == "external" {
-		return nil, errors.New("conflict")
-	}
-	b, err := readBundle(dir, &budget{})
-	if err != nil || b.Digest() != digest {
-		return nil, errors.New("conflict")
-	}
-	return b, nil
-}

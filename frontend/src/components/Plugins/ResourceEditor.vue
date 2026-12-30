@@ -214,7 +214,8 @@ function move(path: string, event: Event) {
 <template>
   <form class="pg-stack" @submit.prevent="action('save')">
     <h1 class="cs-page-title">{{ code(v.resourceId ? 'edit' : isMcp ? 'newMcp' : 'newSkill') }}</h1>
-    <p class="pg-muted">{{ parent ? code('append') : manual ? code('previewHint') : code('autoCreate') }}</p>
+    <p v-if="v.resourceId && !isMcp" class="pg-muted">{{ code('skillHint') }}</p>
+    <p v-else class="pg-muted">{{ parent ? code('append') : manual ? code('previewHint') : code('autoCreate') }}</p>
     <div class="pg-columns pg-edit">
       <section class="cs-card pg-box pg-stack" :inert="preview">
         <h2 class="cs-section-title">{{ code(isMcp ? 'mcp' : 'skillContent') }}</h2>
@@ -282,7 +283,7 @@ function move(path: string, event: Event) {
                 required
                 :disabled="
                   !!parent?.resources.find(
-                    (r) => r.id === v.resourceId && (r.written?.claude || r.written?.codex),
+                    (r) => r.id === v.resourceId && (r.origin === 'source' || r.written?.claude || r.written?.codex),
                   )
                 "
             /></label>

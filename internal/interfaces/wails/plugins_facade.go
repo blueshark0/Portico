@@ -23,6 +23,9 @@ func (f *PluginsFacade) Rename(id, name string) (p.Catalog, error) { return f.se
 func (f *PluginsFacade) Switch(id, rid string, on bool) (p.Catalog, error) {
 	return f.service.Switch(id, rid, on)
 }
+func (f *PluginsFacade) SwitchPlugins(changes map[string]bool) (p.Catalog, error) {
+	return f.service.SwitchPlugins(changes)
+}
 func (f *PluginsFacade) Retry(id, rid, client string) (p.Catalog, error) {
 	return f.service.Retry(id, rid, client)
 }

@@ -22,7 +22,7 @@ func legacyCatalogJSON(t *testing.T, s *Service, st *library, version int) strin
 	old.Data = maps.Clone(st.Data)
 	for id, v := range old.Data {
 		if v.BundleDigest != "" {
-			b, err := s.bundle(v)
+			b, err := s.bundle(id, v)
 			check(t, err)
 			v.Bundle, v.BundleDigest = b, ""
 			old.Data[id] = v
@@ -36,10 +36,10 @@ func legacyCatalogJSON(t *testing.T, s *Service, st *library, version int) strin
 func editStoredSkill(t *testing.T, s *Service, st *library, id, source string) {
 	t.Helper()
 	v := st.Data[id]
-	b, err := s.bundle(v)
+	b, err := s.bundle(id, v)
 	check(t, err)
 	b["SKILL.md"] = d.File{Data: []byte(source)}
-	v.Bundle, v.BundleDigest = b, ""
+	v.Bundle = b
 	st.Data[id] = v
 }
 
@@ -68,10 +68,10 @@ func TestMigrateEmbeddedSkills(t *testing.T) {
 	put(t, s.path(), old)
 	check(t, s.Start())
 	index := readFile(t, s.path())
-	if len(index) >= 10000 || strings.Contains(index, `"Bundle":`) || !strings.Contains(index, `"Schema":3`) {
+	if len(index) >= 10000 || strings.Contains(index, `"Bundle":`) || !strings.Contains(index, `"Schema":4`) {
 		t.Fatal("index still contains skill data")
 	}
-	dir := filepath.Join(s.home, ".portico", "plugins", "bundles", v.BundleDigest)
+	dir := filepath.Join(s.home, ".portico", "plugins", "skills", r.ID)
 	if readFile(t, filepath.Join(dir, "SKILL.md")) != draft.Source || readFile(t, filepath.Join(dir, "bin", "run")) != "x" {
 		t.Fatal("did not preserve original files")
 	}
@@ -100,7 +100,7 @@ func TestMigrateEmbeddedSkills(t *testing.T) {
 	got, err := s.load()
 	check(t, err)
 	if readFile(t, s.path()) != index || got.Data[r.ID].Bundle != nil || got.Data[r.ID].BundleDigest != v.BundleDigest ||
-		got.Data[r.ID].Baseline != "upstream" || hash(got.Written) != hash(st.Written) {
+		got.Data[r.ID].Baseline != "upstream" || len(got.Written) != 0 {
 		t.Fatal("restart changed index, baseline or client receipts")
 	}
 	for _, c := range clients {
@@ -111,6 +111,7 @@ func TestMigrateEmbeddedSkills(t *testing.T) {
 	restored, err := s.Draft(p.ID, r.ID)
 	check(t, err)
 	draft.ResourceID = r.ID
+	draft.BaseDigest = v.BundleDigest
 	if hash(restored) != hash(draft) {
 		t.Fatal("draft changed during migration")
 	}
@@ -133,7 +134,7 @@ func TestInterruptedBundleMigration(t *testing.T) {
 		}
 		check(t, os.Rename(block, block+".saved"))
 	}
-	pending, err := s.load()
+	pending, err := s.readCatalog()
 	check(t, err)
 	external := old + "\n"
 	put(t, s.path(), external)
@@ -158,10 +159,8 @@ func TestDamagedBundleIsIsolated(t *testing.T) {
 	cat, err = s.Save(id, "", server("docs"))
 	check(t, err)
 	mid := cat.Plugins[0].Resources[1].ID
-	st, err := s.load()
-	check(t, err)
-	path := filepath.Join(s.home, ".portico", "plugins", "bundles", st.Data[rid].BundleDigest, "SKILL.md")
-	put(t, path, "changed")
+	path := filepath.Join(s.home, ".portico", "plugins", "skills", rid, "SKILL.md")
+	check(t, os.Rename(path, path+".missing"))
 	check(t, New(s.home, endpoint, nil).Start())
 	_, err = s.List()
 	check(t, err)
@@ -170,10 +169,10 @@ func TestDamagedBundleIsIsolated(t *testing.T) {
 	_, err = s.Switch(id, mid, false)
 	check(t, err)
 	if _, err = s.Inspect(id, rid); !errors.Is(err, skills.ErrInvalidSnapshot) {
-		t.Fatal("read modified skill")
+		t.Fatal("read missing skill")
 	}
 	if _, err = s.Draft(id, rid); !errors.Is(err, skills.ErrInvalidSnapshot) {
-		t.Fatal("opened modified skill")
+		t.Fatal("opened missing skill")
 	}
 	_, err = s.Switch(id, rid, false)
 	check(t, err)
@@ -195,7 +194,7 @@ func TestDamagedBundleIsIsolated(t *testing.T) {
 	}
 }
 
-func TestSharedBundleLifetime(t *testing.T) {
+func TestSharedSkillLifetime(t *testing.T) {
 	s := New(t.TempDir(), endpoint, nil)
 	draft := skill("notes")
 	draft.Selected = false
@@ -204,45 +203,36 @@ func TestSharedBundleLifetime(t *testing.T) {
 	rid := first.Plugins[0].Resources[0].ID
 	second, err := s.Save("", "two", draft)
 	check(t, err)
-	st, err := s.load()
-	check(t, err)
-	root := filepath.Join(s.home, ".portico", "plugins", "bundles")
+	other := second.Plugins[1].Resources[0].ID
+	root := filepath.Join(s.home, ".portico", "plugins", "skills")
 	entries, err := os.ReadDir(root)
 	check(t, err)
-	old := st.Data[rid].BundleDigest
-	if len(entries) != 1 || entries[0].Name() != old {
-		t.Fatal("identical skills were not deduplicated")
+	if len(entries) != 2 {
+		t.Fatal("different resources need independent editable directories")
 	}
 	draft.ResourceID = rid
 	draft.Source += " updated"
 	_, err = s.Save(first.Focus, "", draft)
 	check(t, err)
-	body, err := s.Inspect(second.Focus, second.Plugins[1].Resources[0].ID)
+	body, err := s.Inspect(second.Focus, other)
 	check(t, err)
 	if body != skill("notes").Source {
 		t.Fatal("editing one plugin changed the other")
 	}
 	_, err = s.Remove(second.Focus, "", "")
 	check(t, err)
-	if _, err := os.Stat(filepath.Join(root, old)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, other)); !os.IsNotExist(err) {
 		t.Fatal("unreferenced skill retained")
 	}
-	draft.Source += " again"
-	_, err = s.Save(first.Focus, "", draft)
-	check(t, err)
-	entries, err = os.ReadDir(root)
-	check(t, err)
-	if len(entries) != 1 {
-		t.Fatal("replaced skill retained")
-	}
 	before := readFile(t, s.path())
-	put(t, filepath.Join(root, entries[0].Name(), "SKILL.md"), "personal")
-	if _, err := s.Save(first.Focus, "", draft); !errors.Is(err, skills.ErrInvalidSnapshot) || readFile(t, s.path()) != before {
-		t.Fatal("reused corrupt directory")
+	path := filepath.Join(root, rid, "SKILL.md")
+	put(t, path, "personal")
+	if _, err = s.Save(first.Focus, "", draft); err == nil || readFile(t, s.path()) != before {
+		t.Fatal("overwrote changed directory")
 	}
 	_, err = s.Remove(first.Focus, "", "")
 	check(t, err)
-	if readFile(t, filepath.Join(root, entries[0].Name(), "SKILL.md")) != "personal" {
+	if readFile(t, path) != "personal" {
 		t.Fatal("removed changed files")
 	}
 }
@@ -266,7 +256,7 @@ func TestBundleRecoveryKeepsUnrelatedFiles(t *testing.T) {
 	}
 	put(t, s.path(), index)
 	check(t, s.Start())
-	if _, err := os.Stat(filepath.Join(root, digest)); !os.IsNotExist(err) || readFile(t, filepath.Join(root, "other", "note")) != "kept" {
+	if _, err := os.Stat(filepath.Join(root, digest)); err != nil || readFile(t, filepath.Join(root, "other", "note")) != "kept" {
 		t.Fatal("unexpected recovery cleanup")
 	}
 }
@@ -290,7 +280,7 @@ func TestUnsafeBundlePaths(t *testing.T) {
 		}
 	}
 	put(t, s.path(), index)
-	root := filepath.Join(s.home, ".portico", "plugins", "bundles")
+	root := filepath.Join(s.home, ".portico", "plugins", "skills")
 	check(t, os.Rename(root, root+".saved"))
 	if err := os.Symlink(root+".saved", root); err != nil {
 		t.Skip(err)
@@ -305,7 +295,7 @@ func TestUnsafeBundlePaths(t *testing.T) {
 	}
 	_, err = s.Remove(cat.Focus, "", "")
 	check(t, err)
-	if readFile(t, filepath.Join(root+".saved", digest, "SKILL.md")) != skill("notes").Source {
+	if readFile(t, filepath.Join(root+".saved", rid, "SKILL.md")) != skill("notes").Source {
 		t.Fatal("pruned through symlink")
 	}
 }

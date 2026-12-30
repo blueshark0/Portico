@@ -23,6 +23,9 @@ type LegacyStore interface {
 
 func (s *Service) load() (*library, error) {
 	st, err := s.readCatalog()
+	if err == nil && st.Schema >= 2 && st.Schema < catalogSchema {
+		err = s.persist(st)
+	}
 	if err != nil || s.Legacy == nil {
 		return st, err
 	}
@@ -112,7 +115,7 @@ func (s *Service) validReceipts(st *library) bool {
 				}
 				destinations[dest] = true
 				if r.Kind == "skill" {
-					if rec.Binding != "" || rec.Server != nil {
+					if rec.Binding != "" || rec.Server != nil || st.Schema == catalogSchema && rec.Digest != linkReceipt(r.ID) {
 						return false
 					}
 					continue
@@ -280,10 +283,10 @@ func decodeCatalog(data []byte, st *library) error {
 				}
 				servers[id] = true
 			case "skill":
-				if !d.ValidName(r.Name) || v.Server != nil || r.LegacyID != 0 {
+				if !d.ValidName(r.ID) || !d.ValidName(r.Name) || v.Server != nil || r.LegacyID != 0 {
 					return invalid
 				}
-				if st.Schema == catalogSchema {
+				if st.Schema >= 3 {
 					if v.Bundle != nil || !skills.ValidBundleDigest(v.BundleDigest) {
 						return invalid
 					}

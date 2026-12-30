@@ -222,7 +222,7 @@ func TestUpdateAndUninstall(t *testing.T) {
 	}
 	cat, err = s.Remove(id, "", "")
 	check(t, err)
-	if len(cat.Plugins) != 1 || cat.Plugins[0].Name != "notes（本地）" || cat.Plugins[0].Resources[0].ID != personal || readFile(t, local) != "my work" {
+	if len(cat.Plugins) != 1 || cat.Plugins[0].Name != "notes（本地）" || len(cat.Plugins[0].Resources) != 2 || cat.Plugins[0].item(personal) == nil || readFile(t, local) != "my work" {
 		t.Fatal("uninstall")
 	}
 }
@@ -272,7 +272,10 @@ func TestPinnedPublications(t *testing.T) {
 					if len(dirs) != 1 || dirs[0].Name() != "lark-doc" {
 						t.Fatal("unexpected skills")
 					}
-					digest, err := (skills.Store{Home: home}).SkillDigest(c + "/lark-doc")
+					path, err := os.Readlink(filepath.Join(home, "."+c, "skills", "lark-doc"))
+					check(t, err)
+					b, err := s.shared().Load(filepath.Base(path))
+					digest := b.Digest()
 					check(t, err)
 					if digest != pub.Items["skill/lark-doc"].Baseline {
 						t.Fatal("mismatched bundle")
@@ -308,10 +311,12 @@ func TestPartialDeliveryAndRetry(t *testing.T) {
 	if readFile(t, path) != skill("only").Source {
 		t.Fatal("data mismatch")
 	}
+	real, err := filepath.EvalSymlinks(path)
+	check(t, err)
 	put(t, path, "local change")
 	cat, err = s.Remove(cat.Focus, r.ID, "")
 	check(t, err)
-	if len(cat.Notices) == 0 || readFile(t, path) != "local change" {
+	if len(cat.Notices) == 0 || readFile(t, real) != "local change" {
 		t.Fatal("local changes lost")
 	}
 }
@@ -428,12 +433,12 @@ func TestAddedAndRemovedResourcesOnRefresh(t *testing.T) {
 		cat, err = s.Apply(t.Context(), preview.Token, "", nil)
 		check(t, err)
 		p := cat.Plugins[0]
-		if len(p.Resources) != 2 || p.Resources[0].ID != before.ID || p.Resources[1].Selected {
+		if len(p.Resources) != 1 || p.Resources[0].ID == before.ID || p.Resources[0].Name != "two" || p.Resources[0].Selected {
 			t.Fatal("unsafe reimport")
 		}
 		for _, c := range clients {
-			if readFile(t, filepath.Join(home, "."+c, "skills", "one", "SKILL.md")) != skill("one").Source {
-				t.Fatal("removed upstream item was deleted")
+			if _, err := os.Lstat(filepath.Join(home, "."+c, "skills", "one")); !os.IsNotExist(err) {
+				t.Fatal("removed upstream skill still linked")
 			}
 		}
 	}

@@ -85,6 +85,7 @@ func TestSkillRoundTripPreview(t *testing.T) {
 	check(t, err)
 	got, err := New(s.home, endpoint, nil).Draft(cat.Focus, id)
 	check(t, err)
+	v.BaseDigest = got.BaseDigest
 	if hash(got) != hash(v) || !strings.Contains(got.Source, "requires: [hidden]") {
 		t.Fatal("round trip")
 	}
@@ -291,7 +292,7 @@ func TestUnifiedGatewayProtectsIndependentKeys(t *testing.T) {
 	}
 }
 
-func TestStaleTargetsAndPartialFiles(t *testing.T) {
+func TestStaleTargetsAndWholeSkillConflict(t *testing.T) {
 	root, home := t.TempDir(), t.TempDir()
 	s := New(home, endpoint, nil)
 	src := filepath.Join(root, "skills", "docs")
@@ -323,8 +324,12 @@ func TestStaleTargetsAndPartialFiles(t *testing.T) {
 		case "library":
 			st, e := s.load()
 			check(t, e)
-			editStoredSkill(t, s, st, st.find(id).Resources[0].ID, skill("docs").Source+" local")
-			check(t, s.persist(st))
+			rid := st.find(id).Resources[0].ID
+			draft, err := s.Draft(id, rid)
+			check(t, err)
+			draft.Source = skill("docs").Source + " local"
+			_, err = s.Save(id, "", draft)
+			check(t, err)
 		case "source":
 			put(t, filepath.Join(src, "SKILL.md"), skill("docs").Source+" remote")
 		}
@@ -335,12 +340,12 @@ func TestStaleTargetsAndPartialFiles(t *testing.T) {
 	}
 	v, e = s.Preview(ctx, in)
 	check(t, e)
-	if !hasSkipped(v.Plugin.Resources[0].Diff) {
+	if v.Plugin.Resources[0].Change != "changedConflict" {
 		t.Fatal("missing merge warning")
 	}
 	cat, e = s.Apply(ctx, v.Token, "", nil)
 	check(t, e)
-	if readFile(t, filepath.Join(target, "a")) != "mine" || readFile(t, filepath.Join(target, "b")) != "b2" {
+	if readFile(t, filepath.Join(target, "a")) != "mine" || readFile(t, filepath.Join(target, "b")) != "b1" {
 		t.Fatal("mixed update")
 	}
 	body, e := s.Inspect(id, cat.Plugins[0].Resources[0].ID)
@@ -356,7 +361,7 @@ func TestStaleTargetsAndPartialFiles(t *testing.T) {
 	s = New(home, endpoint, nil)
 	_, e = s.Switch(id, "", true)
 	check(t, e)
-	if readFile(t, filepath.Join(home, ".codex", "skills", "docs", "templates", "b")) != "b2" {
+	if readFile(t, filepath.Join(home, ".codex", "skills", "docs", "templates", "b")) != "b1" {
 		t.Fatal("wrong restored version")
 	}
 	_, e = s.Remove(id, "", "")

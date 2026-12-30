@@ -71,6 +71,7 @@ type Catalog struct {
 	Focus        string            `json:"focus"`
 }
 type Draft struct {
+	BaseDigest string            `json:"baseDigest,omitempty"`
 	Authorized bool              `json:"authorized"`
 	AuthRef    string            `json:"authRef"`
 	ResourceID string            `json:"resourceId"`
@@ -85,7 +86,6 @@ type payload struct {
 	OAuthDetected bool `json:",omitempty"` // 已在预览收到质询，不参与来源指纹
 	LegacyEnabled bool `json:",omitempty"`
 	LegacySyncing bool `json:",omitempty"`
-	Files         map[string]string
 	Server        *m.McpServer
 	Bundle        d.Bundle `json:",omitempty"`
 	BundleDigest  string   `json:",omitempty"`
@@ -107,14 +107,18 @@ func (v payload) digest() string {
 }
 
 type receipt struct {
-	Files                    map[string]string
 	Server                   *m.McpServer
 	ID, Key, Digest, Binding string
 }
 type library struct {
+	Generation   string `json:",omitempty"`
+	hasState     bool
+	batch        *switchBatch
 	Unmanaged    map[int64]bool `json:",omitempty"`
 	legacy       map[int64]m.McpServer
 	original     []byte
+	removed      map[string]string
+	lastSaved    []byte
 	Sections     map[string]string
 	Failures     map[string]string
 	Schema       int
@@ -132,6 +136,8 @@ type Service struct {
 	home, endpoint string
 	agg            *gateway.Aggregator
 	pending        *plan
+	cachedInfo     os.FileInfo
+	cachedCatalog  []byte
 }
 
 func New(home, endpoint string, agg *gateway.Aggregator) *Service {
@@ -206,13 +212,18 @@ func (st *library) defaults() {
 }
 func (s *Service) readCatalog() (*library, error) {
 	var st library
-	data, err := os.ReadFile(s.path())
+	data, err := s.catalogBytes()
 	if err == nil {
 		if decodeCatalog(data, &st) != nil || st.Data == nil || st.Written == nil || !s.validReceipts(&st) {
 			return nil, errors.New("invalid_catalog")
 		}
 		if st.Schema < catalogSchema {
 			st.original = data
+		} else {
+			st.lastSaved = data
+			if err = s.readSwitchState(&st); err != nil {
+				return nil, err
+			}
 		}
 		st.defaults()
 		return &st, nil
@@ -225,7 +236,7 @@ func (s *Service) readCatalog() (*library, error) {
 	if err != nil {
 		return nil, err
 	}
-	st = library{Schema: catalogSchema, Plugins: []Plugin{}, Instructions: old.Instructions, Data: map[string]payload{}, Written: map[string]receipt{}}
+	st = library{Schema: 2, Plugins: []Plugin{}, Instructions: old.Instructions, Data: map[string]payload{}, Written: map[string]receipt{}}
 	st.defaults()
 	claimed := map[string]string{}
 	for _, src := range old.Sources {
@@ -285,6 +296,7 @@ func (s *Service) readCatalog() (*library, error) {
 		st.Plugins = append(st.Plugins, p)
 	}
 	if len(old.Sources) == 0 && old.Instructions.Text == "" {
+		st.Schema = catalogSchema
 		return &st, nil
 	}
 	return &st, s.persist(&st)
