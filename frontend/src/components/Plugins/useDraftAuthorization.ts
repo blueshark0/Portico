@@ -1,6 +1,22 @@
 import { onUnmounted, ref } from 'vue'
 import { api } from '../../services/plugins'
 import { openExternal } from '../../utils/openExternal'
+import { getErrorMessage } from '../../utils/errors'
+
+export function oauthMessage(error: unknown, tr: (key: string) => string, fallback = 'authFailed') {
+  const match = /^(oauth(?:Challenge|Network|Timeout|Registration|Prerequisite|Discovery|NotRequired|Browser|InvalidClient)|invalid_target|stale)( · HTTP \d{3})?$/.exec(
+    getErrorMessage(error, ''),
+  )
+  return match ? tr(match[1]) + (match[2] || '') : tr(fallback)
+}
+
+export async function openAuthorization(url: string) {
+  try {
+    await openExternal(url)
+  } catch {
+    throw Error('oauthBrowser')
+  }
+}
 
 // 授权成功后，调用方负责将临时授权交给后端保存或取消。
 export function useDraftAuthorization() {
@@ -33,7 +49,7 @@ export function useDraftAuthorization() {
         return
       }
       request.ref = auth.ref
-      await openExternal(auth.url)
+      await openAuthorization(auth.url)
       const poll = async () => {
         if (active !== request) return
         const state = await api.AuthorizationState(auth.ref).catch(() => 'failed')

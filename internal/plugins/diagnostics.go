@@ -3,6 +3,9 @@ package plugins
 import (
 	"context"
 	"errors"
+	"log"
+
+	gateway "portico/internal/mcpgateway/application"
 	m "portico/internal/mcpgateway/domain"
 )
 
@@ -41,7 +44,7 @@ func (s *Service) Probe(ctx context.Context, id int64) (m.TestResult, error) {
 	}
 	for _, data := range st.Data {
 		if a := data.Server; a != nil && a.ID == id && s.agg != nil {
-			return s.agg.TestConnection(ctx, *a)
+			return s.agg.TestConnection(ctx, *data.effectiveServer())
 		}
 	}
 	return m.TestResult{}, errors.New("invalid_target")
@@ -58,11 +61,23 @@ func (s *Service) AuthorizeSaved(ctx context.Context, id, rid string) (string, e
 	p := st.find(id)
 	if r := p.item(rid); r != nil && r.LegacyID != 0 && p.Removing == nil && s.OAuth != nil {
 		if srv, ok := st.legacyServer(*r); ok {
-			return s.OAuth.Begin(ctx, srv)
+			link, err := s.OAuth.Begin(ctx, srv)
+			return link, pluginAuthError(srv.Name, err)
 		}
 	}
 	if p.item(rid) == nil || p.Removing != nil || st.Data[rid].Server == nil || s.OAuth == nil {
 		return "", errors.New("invalid_target")
 	}
-	return s.OAuth.Begin(ctx, *st.Data[rid].Server)
+	srv := st.Data[rid].effectiveServer()
+	link, err := s.OAuth.Begin(ctx, *srv)
+	return link, pluginAuthError(srv.Name, err)
+}
+
+func pluginAuthError(name string, err error) error {
+	if err == nil {
+		return nil
+	}
+	safe := gateway.OAuthErrorCode(err)
+	log.Printf("plugins: MCP %q OAuth 授权失败: %v", name, safe)
+	return safe
 }

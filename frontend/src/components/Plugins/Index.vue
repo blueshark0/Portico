@@ -10,6 +10,7 @@ import {
   Draft,
   Import,
   Input,
+  type OAuthClient,
   clients,
   label,
   type Plugin,
@@ -19,12 +20,13 @@ import {
 } from '../../services/plugins'
 import { McpServer, ServerType } from '../../services/mcp'
 import { skills } from '../../services/skills'
-import { openExternal } from '../../utils/openExternal'
 import { getErrorMessage } from '../../utils/errors'
 import { showToast } from '../../utils/toast'
 import BaseModal from '../common/BaseModal.vue'
 import ResourceEditor from './ResourceEditor.vue'
-import { useDraftAuthorization } from './useDraftAuthorization'
+import OAuthClientModal from './OAuthClientModal.vue'
+import { oauthMessage, openAuthorization, useDraftAuthorization } from './useDraftAuthorization'
+import { useOAuthRefresh } from './useOAuthRefresh'
 import './plugins.css'
 
 const { t, te } = useI18n(),
@@ -35,6 +37,7 @@ const cat = ref(new Catalog()),
   busy = ref(false),
   error = ref(''),
   notes = ref<string[]>([])
+useOAuthRefresh(cat, busy)
 const tabs = ['overview', 'mcp', 'skill']
 const sources = ['all', 'official', 'custom', 'third']
 const menu = ref(''),
@@ -80,9 +83,10 @@ onUnmounted(() => window.removeEventListener('focus', refresh))
 function authorizeSaved(p: Plugin, r: Resource) {
   void run(async () => {
     try {
-      await openExternal(await api.AuthorizeSaved(p.id, r.id))
-    } catch {
-      throw Error('authFailed')
+      await openAuthorization(await api.AuthorizeSaved(p.id, r.id))
+    } catch (e) {
+      error.value = oauthMessage(e, tr)
+      return
     }
     window.addEventListener('focus', refresh, { once: true })
     notes.value = [tr('authorizing')]
@@ -348,7 +352,30 @@ const actionable = computed(
 const { pending, start, cancel } = useDraftAuthorization()
 const grants = ref<Record<string, string>>({})
 const detecting = ref(new Set<string>())
+const detectionErrors = ref<Record<string, string>>({})
+const clientEditor = ref<{ resource: Resource; owner?: Plugin }>()
+function editClient(resource: Resource, owner?: Plugin) {
+  error.value = ''
+  clientEditor.value = { resource, owner }
+}
+function saveClient(client: OAuthClient, secret: string, clear: boolean) {
+  const target = clientEditor.value
+  if (!target) return
+  const { resource, owner } = target
+  void run(async () => {
+    if (owner) {
+      accept(await api.SaveOAuthClient(owner.id, resource.id, client, secret, clear))
+    } else {
+      const saved = await api.SetPreviewOAuthClient(review.value!.token, resource.id, client, secret, clear)
+      if (!saved) throw Error('invalid_target')
+      delete grants.value[resource.id]
+      resource.oauthClient = saved
+    }
+    clientEditor.value = undefined
+  })
+}
 async function changeSelection(r: Resource) {
+  delete detectionErrors.value[r.id]
   if (!targets.value[r.id]) {
     releaseGrant(r.id)
     return
@@ -360,9 +387,12 @@ async function changeSelection(r: Resource) {
     const required = await api.DetectPreviewOAuth(v.token, r.id)
     if (review.value === v && required) r.oauthState = 'needs_auth'
   } catch (e) {
-    if (review.value === v && getErrorMessage(e, '') === 'stale') {
+    if (review.value !== v) return
+    if (getErrorMessage(e, '') === 'stale') {
       outdated.value = true
       error.value = tr('stale')
+    } else {
+      detectionErrors.value[r.id] = oauthMessage(e, tr, 'oauthDetectionFailed')
     }
   } finally {
     if (review.value === v) detecting.value.delete(r.id)
@@ -391,7 +421,7 @@ function authorizePreview(r: Resource) {
     },
     (e) => {
       if (getErrorMessage(e, '') === 'stale') outdated.value = true
-      error.value = tr(outdated.value ? 'stale' : 'authFailed')
+      error.value = outdated.value ? tr('stale') : oauthMessage(e, tr)
     },
   )
 }
@@ -415,6 +445,7 @@ function preview(p?: Plugin) {
     outdated.value = false
     previewName.value = false
     detecting.value.clear()
+    detectionErrors.value = {}
     review.value = v
     targets.value = Object.fromEntries(v.plugin.resources.map((r) => [r.id, r.selected]))
     if (p) current.value = p.id
@@ -439,7 +470,7 @@ const hasIssue = (p: Plugin) =>
     <button v-if="!tabs.includes(screen)" class="pg-link pg-row pg-back" @click="back">
       <ArrowLeft :size="15" />{{ tr(screen === 'preview' && !review?.update ? 'backImport' : 'overview') }}
     </button>
-    <p v-if="error && !confirm && !scope && !failed" class="pg-alert" role="alert">{{ error }}</p>
+    <p v-if="error && !confirm && !scope && !failed && !clientEditor" class="pg-alert" role="alert">{{ error }}</p>
     <div v-if="notes.length" class="pg-hint" role="status">
       <div v-for="msg in notes" :key="msg">{{ explain(msg) }}</div>
     </div>
@@ -820,6 +851,12 @@ const hasIssue = (p: Plugin) =>
                   <small v-if="r.oauthState === 'auto' && targets[r.id] && detecting.has(r.id)" role="status">
                     {{ tr('detectingAuth') }}
                   </small>
+                  <small v-else-if="targets[r.id] && detectionErrors[r.id]" role="alert" class="pg-danger">
+                    {{ detectionErrors[r.id] }}
+                    <button class="pg-link" :disabled="outdated" @click="changeSelection(r)">
+                      {{ tr('retryAction') }}
+                    </button>
+                  </small>
                   <small v-else-if="r.oauthState === 'needs_auth'">
                     OAuth · {{ tr(pending === r.id ? 'authorizing' : grants[r.id] ? 'authorized' : r.oauthState) }}
                     <button v-if="pending === r.id" class="pg-link" @click="releaseGrant(r.id)">
@@ -835,6 +872,11 @@ const hasIssue = (p: Plugin) =>
                     </button>
                   </small>
                   <small v-if="r.oauthState === 'needs_auth' && !targets[r.id]">{{ tr('oauthImportHint') }}</small>
+                  <small v-if="r.oauthClient && targets[r.id]">
+                    <button class="pg-link" :disabled="!!pending || outdated || detecting.has(r.id)" @click="editClient(r)">
+                      {{ tr('oauthSettings') }}
+                    </button>
+                  </small>
                   <small v-for="diff in r.diff" :key="diff">{{ diff }}</small>
                   <details v-if="r.files?.length">
                     <summary>{{ tr('assets') }} ({{ r.files.length }})</summary>
@@ -939,6 +981,10 @@ const hasIssue = (p: Plugin) =>
                   >
                     {{ tr('authorize') }}
                   </button>
+                </small>
+                <small v-else-if="r.checkingServer" role="status">{{ tr('detectingAuth') }}</small>
+                <small v-if="r.oauthClient">
+                  <button class="pg-link" @click="editClient(r, p)">{{ tr('oauthSettings') }}</button>
                 </small>
               </td>
               <td v-if="screen !== 'detail'">
@@ -1098,6 +1144,15 @@ const hasIssue = (p: Plugin) =>
         </button>
       </template>
     </BaseModal>
+    <OAuthClientModal
+      v-if="clientEditor"
+      :resource="clientEditor.resource"
+      :authorized="clientEditor.resource.oauthState === 'authorized' || !!grants[clientEditor.resource.id]"
+      :busy="busy"
+      :error="error"
+      @save="saveClient"
+      @close="clientEditor = undefined; error = ''"
+    />
     <BaseModal :open="!!inspect" :title="inspect?.resource.title || ''" @close="inspect = undefined">
       <pre style="white-space: pre-wrap; max-height: 55vh; overflow: auto">{{ inspect?.content }}</pre>
       <p v-for="file in inspect?.resource.files" :key="file">{{ file }}</p>

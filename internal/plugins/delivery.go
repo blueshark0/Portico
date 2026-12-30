@@ -103,7 +103,7 @@ func (s *Service) bind(st *library) {
 			}
 			if p.Pending == nil && r.Pending == nil {
 				if p.Enabled && r.Selected && !st.collides(r) {
-					cfg := *st.Data[r.ID].Server
+					cfg := *st.Data[r.ID].effectiveServer()
 					cfg.Enabled = true
 					shared[cfg.ID] = cfg
 				}
@@ -119,7 +119,7 @@ func (s *Service) bind(st *library) {
 					if rec.Server != nil {
 						entries[rec.Binding] = *rec.Server
 					} else if v := st.Data[r.ID]; v.Server != nil {
-						entries[rec.Binding] = *v.Server
+						entries[rec.Binding] = *v.effectiveServer()
 					}
 				}
 			}
@@ -157,34 +157,45 @@ func (s *Service) Start() error {
 	s.bind(st)
 	return nil
 }
-func (s *Service) oauthState(data payload) string {
+func (s *Service) oauthState(data payload) (state string, checking bool) {
 	srv := data.Server
 	if srv == nil || srv.AuthType == m.AuthTypeNone {
-		return ""
+		return "", false
 	}
-	// 令牌可能被上游拒绝。授权是服务级状态，与客户端是否接入无关。
 	if s.agg != nil {
 		switch s.agg.SharedStatus(srv.ID, "") {
 		case "needs_auth":
-			return "needs_auth"
+			return "needs_auth", false
 		case "reload", "connected", "effective":
 			data.OAuthDetected = false
+		case "pending", "connecting":
+			checking = srv.AuthType == m.AuthTypeAuto
 		}
 	}
 	if s.OAuth != nil && s.OAuth.HasCredential(srv.ID) {
-		return "authorized"
+		return "authorized", checking
 	}
 	if srv.AuthType == m.AuthTypeAuto && !data.OAuthDetected {
-		return ""
+		return "", checking
 	}
-	return "needs_auth"
+	return "needs_auth", checking
 }
 
 func (s *Service) view(st *library, focus string, notes []string) Catalog {
 	for i := range st.Plugins {
 		p := &st.Plugins[i]
 		for j, r := range p.Resources {
-			r.OAuthState = s.oauthState(st.Data[r.ID])
+			data := st.Data[r.ID]
+			state, checking := s.oauthState(data)
+			r.OAuthState = state
+			if p.Removing == nil && p.Pending == nil && r.Pending == nil {
+				if r.Origin == "source" {
+					r.OAuthClient = clientInfo(data.effectiveServer())
+				}
+				if checking && p.Enabled && r.Selected && !st.collides(r) {
+					r.CheckingServer = data.Server.ID
+				}
+			}
 			r.Status = map[string]string{}
 			r.Issues = map[string]string{}
 			for _, c := range clients {
@@ -237,7 +248,7 @@ func (s *Service) deliver(st *library, r Resource, c string, want bool) error {
 	save := func(digest string) error {
 		if want {
 			next.Digest = digest
-			next.Server = st.Data[r.ID].Server
+			next.Server = st.Data[r.ID].effectiveServer()
 			next.Files = fingerprints(st.Data[r.ID].Bundle)
 			st.Written[k] = next
 		} else {

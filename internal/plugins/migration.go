@@ -263,6 +263,9 @@ func decodeCatalog(data []byte, st *library) error {
 					if v.Server == nil || v.Server.ID >= 0 || v.Server.ID < st.Next || v.Server.Name != r.Name || v.Server.Validate() != nil {
 						return invalid
 					}
+					if v.OAuthOverride != nil && (r.Origin != "source" || clientInfo(v.Server) == nil || v.effectiveServer().Validate() != nil) {
+						return invalid
+					}
 					id = v.Server.ID
 				} else if id < 0 || v.Server != nil || v.Baseline == "" {
 					return invalid

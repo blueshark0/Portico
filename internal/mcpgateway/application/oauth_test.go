@@ -866,8 +866,9 @@ func TestAutoOAuthChallenge(t *testing.T) {
 			}))
 			defer srv.Close()
 			cfg := domain.McpServer{Name: "example", Type: domain.ServerTypeHTTP, URL: srv.URL, AuthType: domain.AuthTypeAuto, Headers: map[string]string{"X-Bundle": "demo"}}
-			if got := manager.DetectOAuth(t.Context(), cfg); got != tc.want {
-				t.Errorf("preview detection = %v", got)
+			got, probeErr := manager.DetectOAuth(t.Context(), cfg)
+			if got != tc.want || (probeErr != nil) != (!tc.want && tc.status != 200) {
+				t.Errorf("preview detection = %v, error = %v", got, probeErr)
 			}
 			if tc.status != 200 {
 				_, err := defaultConnector("test", nil, manager)(t.Context(), cfg)
@@ -901,9 +902,9 @@ func TestAutoOAuthMetadataWithoutChallengeHeader(t *testing.T) {
 			writeJSON(w, 200, map[string]any{"resource": resource, "authorization_servers": []string{"https://login.example"}})
 		}))
 		cfg := domain.McpServer{Name: "test", Type: domain.ServerTypeHTTP, AuthType: domain.AuthTypeAuto, URL: srv.URL + "/mcp", Headers: map[string]string{"X-Private": "secret"}}
-		detected := manager.DetectOAuth(t.Context(), cfg)
+		detected, probeErr := manager.DetectOAuth(t.Context(), cfg)
 		srv.Close()
-		if detected != valid {
+		if detected != valid || (probeErr != nil) == valid {
 			t.Fatalf("metadata valid=%v, detection=%v", valid, detected)
 		}
 	}

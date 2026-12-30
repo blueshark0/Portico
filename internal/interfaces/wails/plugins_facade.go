@@ -42,7 +42,14 @@ func (f *PluginsFacade) Probe(ctx context.Context, id int64) (m.TestResult, erro
 	return f.service.Probe(ctx, id)
 }
 func (f *PluginsFacade) Authorize(ctx context.Context, srv m.McpServer) (gateway.Authorization, error) {
-	return f.service.OAuth.BeginDraft(ctx, srv)
+	auth, err := f.service.OAuth.BeginDraft(ctx, srv)
+	return auth, gateway.OAuthErrorCode(err)
+}
+func (f *PluginsFacade) SetPreviewOAuthClient(token, rid string, client p.OAuthClient, secret string, clear bool) (*p.OAuthClient, error) {
+	return f.service.SetPreviewOAuthClient(token, rid, client, secret, clear)
+}
+func (f *PluginsFacade) SaveOAuthClient(id, rid string, client p.OAuthClient, secret string, clear bool) (p.Catalog, error) {
+	return f.service.SaveOAuthClient(id, rid, client, secret, clear)
 }
 func (f *PluginsFacade) DetectPreviewOAuth(ctx context.Context, token, rid string) (bool, error) {
 	return f.service.DetectPreviewOAuth(ctx, token, rid)

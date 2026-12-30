@@ -32,6 +32,7 @@ type oauthFlow struct {
 	err      error               // done 关闭后有效
 
 	published bool // 授权地址已可发送，受 OAuthManager.mu 保护
+	setupHTTP int
 }
 
 // Begin 为已保存的服务或临时草稿生成浏览器授权地址，随后在后台等候回调并换取令牌。
@@ -85,10 +86,10 @@ func (m *OAuthManager) Begin(ctx context.Context, cfg domain.McpServer) (string,
 	case authURL := <-urlCh:
 		return authURL, nil
 	case <-flow.done:
-		return "", describeAuthorizeError(flow.err)
+		return "", setupFailure(flow.err, flow.setupHTTP)
 	case <-prepare.C:
 		cancel()
-		return "", errors.New("获取授权地址超时")
+		return "", setupFailure(context.DeadlineExceeded, 0)
 	case <-ctx.Done():
 		cancel()
 		return "", ctx.Err()
@@ -96,19 +97,24 @@ func (m *OAuthManager) Begin(ctx context.Context, cfg domain.McpServer) (string,
 }
 
 // DetectOAuth 检查上游质询，必要时查询同源资源元数据，不注册客户端或启动登录。
-func (m *OAuthManager) DetectOAuth(ctx context.Context, cfg domain.McpServer) bool {
+func (m *OAuthManager) DetectOAuth(ctx context.Context, cfg domain.McpServer) (bool, error) {
 	if cfg.Type != domain.ServerTypeHTTP || cfg.AuthType != domain.AuthTypeAuto || cfg.Validate() != nil {
-		return false
+		return false, errors.New("invalid_server")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	_, resp, err := m.probe(ctx, cfg)
+	if errors.Is(err, errNoChallenge) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	resp.Body.Close()
-	return true
+	return true, nil
 }
+
+var errNoChallenge = errors.New("该服务未要求授权（不带凭证的请求已成功），请把认证方式改为“无”")
 
 // 探测请求携带配置的静态头，不额外附加 OAuth 令牌。
 func (m *OAuthManager) probe(ctx context.Context, cfg domain.McpServer) (*http.Request, *http.Response, error) {
@@ -129,27 +135,32 @@ func (m *OAuthManager) probe(ctx context.Context, cfg domain.McpServer) (*http.R
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("连接上游失败: %w", err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, nil, setupFailure(err, 0)
+		}
+		return nil, nil, &setupError{"oauthNetwork", 0, "无法连接 OAuth 上游"}
 	}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized && (cfg.AuthType != domain.AuthTypeAuto || m.oauthChallenge(ctx, req, resp)):
 		return req, resp, nil
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		resp.Body.Close()
-		return nil, nil, errors.New("该服务未要求授权（不带凭证的请求已成功），请把认证方式改为“无”")
+		return nil, nil, errNoChallenge
 	default:
 		resp.Body.Close()
-		return nil, nil, fmt.Errorf("上游未返回授权质询（HTTP %d），无法发起 OAuth 授权", resp.StatusCode)
+		return nil, nil, &setupError{"oauthChallenge", resp.StatusCode, "上游未返回可识别的 OAuth 授权质询"}
 	}
 }
 
 func (m *OAuthManager) interactiveConfig(cfg domain.McpServer, flow *oauthFlow, urlCh chan<- string) *auth.AuthorizationCodeHandlerConfig {
+	client := *m.httpClient
+	client.Transport = setupTransport{base: m.transport, flow: flow}
 	hc := &auth.AuthorizationCodeHandlerConfig{
 		RedirectURL:         m.redirectURL,
 		RequestRefreshToken: true,
 		// 回传的 iss 与预期一致即可接受，不要求授权服务器在元数据里声明支持。
 		AcceptUnadvertisedIss: true,
-		Client:                m.httpClient,
+		Client:                &client,
 		AuthorizationCodeFetcher: func(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
 			return m.awaitAuthorizationCode(ctx, flow, args.URL, urlCh)
 		},

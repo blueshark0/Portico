@@ -80,7 +80,7 @@ func (s *McpServer) Normalize() {
 	s.OAuthClientName = strings.TrimSpace(s.OAuthClientName)
 	s.OAuthClientID = strings.TrimSpace(s.OAuthClientID)
 	s.OAuthClientSecret = strings.TrimSpace(s.OAuthClientSecret)
-	if s.AuthType != AuthTypeOAuth {
+	if s.AuthType != AuthTypeOAuth && s.AuthType != AuthTypeAuto {
 		s.OAuthClientName = ""
 		s.OAuthClientID = ""
 		s.OAuthClientSecret = ""

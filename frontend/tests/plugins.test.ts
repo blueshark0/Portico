@@ -3,7 +3,7 @@ import { createI18n } from 'vue-i18n'
 import { it, describe, expect, vi, beforeEach } from 'vitest'
 import { openExternal } from '../src/utils/openExternal'
 import Index from '../src/components/Plugins/Index.vue'
-import { Catalog, Plugin, Resource, Clients, Preview } from '../src/services/plugins'
+import { Catalog, Plugin, Resource, Clients, Preview, OAuthClient } from '../src/services/plugins'
 import zh from '../src/locales/zh.json'
 import en from '../src/locales/en.json'
 
@@ -21,17 +21,19 @@ const api = vi.hoisted(() => ({
   CheckDraft: vi.fn(),
   Authorize: vi.fn(),
   DetectPreviewOAuth: vi.fn(),
+  SetPreviewOAuthClient: vi.fn(),
+  SaveOAuthClient: vi.fn(),
   AuthorizePreview: vi.fn(),
   AuthorizeSaved: vi.fn(),
   AuthorizationState: vi.fn(),
   CancelAuthorization: vi.fn(),
 }))
 vi.mock('../bindings/portico/internal/interfaces/wails/pluginsfacade', () => api)
-const ui = vi.hoisted(() => ({ push: vi.fn(), toast: vi.fn(), listServers: vi.fn() }))
+const ui = vi.hoisted(() => ({ push: vi.fn(), toast: vi.fn(), listServers: vi.fn(), statuses: vi.fn() }))
 const useRoute = vi.hoisted(() => vi.fn(() => ({ query: {} })))
 vi.mock('vue-router', () => ({ useRoute, useRouter: () => ({ push: ui.push }) }))
 vi.mock('../src/utils/toast', () => ({ showToast: ui.toast }))
-vi.mock('../bindings/portico/internal/interfaces/wails/mcpgatewayfacade', () => ({ List: ui.listServers }))
+vi.mock('../bindings/portico/internal/interfaces/wails/mcpgatewayfacade', () => ({ List: ui.listServers, Statuses: ui.statuses }))
 const fixture = () => {
   const r = new Resource({
     id: 'r',
@@ -496,6 +498,7 @@ async function oauthPreview(auto = false) {
         title: 'Figma',
         endpoint: 'https://mcp.figma.com',
         oauthState: auto ? 'auto' : 'needs_auth',
+        oauthClient: new OAuthClient(),
       }),
     ],
   })
@@ -583,4 +586,103 @@ it.each([true, false])('detects OAuth on selection without launching a browser (
   expect(openExternal).not.toHaveBeenCalled()
   expect(wrapper.get('.pg-actions .cs-btn--primary').attributes('disabled')).toBeUndefined()
   wrapper.unmount()
+})
+
+it('retries an inconclusive probe and surfaces only the registration status', async () => {
+  api.DetectPreviewOAuth.mockRejectedValueOnce(Error('oauthTimeout')).mockResolvedValue(true)
+  const { wrapper, click } = await oauthPreview(true)
+  await flushPromises()
+  expect(wrapper.text()).toContain(zh.plugins.oauthTimeout)
+  await click(zh.plugins.retryAction)
+  expect(api.DetectPreviewOAuth).toHaveBeenCalledTimes(2)
+  expect(wrapper.text()).not.toContain(zh.plugins.oauthTimeout)
+  api.AuthorizePreview.mockRejectedValueOnce(Error('oauthRegistration · HTTP 403'))
+  await click(zh.plugins.authorize)
+  expect(wrapper.text()).toContain(zh.plugins.oauthRegistration + ' · HTTP 403')
+  expect(openExternal).not.toHaveBeenCalled()
+  api.AuthorizePreview.mockRejectedValueOnce(Error('oauthRegistration · HTTP 403?state=private'))
+  await click(zh.plugins.authorize)
+  expect(wrapper.text()).toContain(zh.plugins.authFailed)
+  expect(wrapper.text()).not.toContain('private')
+  wrapper.unmount()
+})
+
+it('updates the selected preview client before requesting authorization and invalidates previous grants', async () => {
+  const { wrapper, click } = await oauthPreview()
+  api.AuthorizationState.mockResolvedValue('authorized')
+  await click(zh.plugins.authorize)
+  expect(wrapper.text()).toContain('OAuth · 已授权')
+  await click(zh.plugins.oauthSettings)
+  const form = () => wrapper.get('#plugin-oauth-client')
+  await form().get('input[placeholder=Portico]').setValue('My Desktop')
+  await flushPromises()
+  expect(form().text()).toContain(zh.plugins.oauthRevokeHint)
+  const client = new OAuthClient({ name: 'My Desktop' })
+  api.SetPreviewOAuthClient.mockResolvedValue(client)
+  await form().trigger('submit')
+  await flushPromises()
+  expect(api.SetPreviewOAuthClient).toHaveBeenCalledWith('reviewed', 'mcp/figma', client, '', false)
+  expect(wrapper.text()).toContain('OAuth · 需要授权')
+  expect(api.SaveOAuthClient).not.toHaveBeenCalled()
+  await click(zh.plugins.authorize)
+  expect(api.AuthorizePreview).toHaveBeenCalledTimes(2)
+  wrapper.unmount()
+})
+
+it('updates a read-only source client without displaying its secret or editing its endpoint', async () => {
+  const p = fixture()
+  p.kind = 'official'
+  const r = p.resources[0]
+  r.origin = 'source'
+  r.kind = 'mcp'
+  r.oauthState = 'needs_auth'
+  r.oauthClient = new OAuthClient({ serverId: -2, clientId: 'old', hasSecret: true })
+  const { wrapper, click } = await render(p)
+  await click('详情')
+  api.AuthorizeSaved.mockRejectedValueOnce(Error('oauthRegistration · HTTP 403'))
+  await click(zh.plugins.authorize)
+  expect(wrapper.text()).toContain(zh.plugins.oauthRegistration + ' · HTTP 403')
+  await click(zh.plugins.oauthSettings)
+  const form = () => wrapper.get('#plugin-oauth-client')
+  expect(form().find('input[type=url]').exists()).toBe(false)
+  expect(form().get('input[type=password]').attributes('placeholder')).toBe(zh.plugins.oauthKeepSecret)
+  await form().get('input[type=checkbox]').setValue(true)
+  expect(form().get('input[type=password]').attributes('disabled')).toBeDefined()
+  api.SaveOAuthClient.mockResolvedValue(new Catalog({ plugins: [p] }))
+  await form().trigger('submit')
+  await flushPromises()
+  expect(api.SaveOAuthClient).toHaveBeenCalledWith(p.id, r.id, r.oauthClient, '', true)
+  expect(api.Save).not.toHaveBeenCalled()
+  api.AuthorizeSaved.mockResolvedValue('https://example.org/login')
+  vi.mocked(openExternal).mockRejectedValueOnce(new Error('private url'))
+  await click(zh.plugins.authorize)
+  expect(wrapper.text()).toContain(zh.plugins.oauthBrowser)
+  expect(wrapper.text()).not.toContain('private url')
+  wrapper.unmount()
+})
+
+it('refreshes a newly enabled MCP after async detection even without a connected client', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const p = fixture()
+    const r = p.resources[0]
+    Object.assign(r, { kind: 'mcp', checkingServer: -12, status: { claude: 'disconnected', codex: 'disconnected' } })
+    ui.statuses.mockResolvedValueOnce([{ serverId: -12, state: 'connecting' }])
+      .mockResolvedValue([{ serverId: -12, state: 'needs_auth' }])
+    const { wrapper, click } = await render(p)
+    await click('详情')
+    expect(wrapper.text()).toContain(zh.plugins.detectingAuth)
+    const ready = new Resource({ ...r, checkingServer: undefined, oauthState: 'needs_auth' })
+    api.List.mockResolvedValue(new Catalog({ plugins: [new Plugin({ ...p, resources: [ready] })] }))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(api.List).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(wrapper.text()).toContain(zh.plugins.authorize)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(ui.statuses).toHaveBeenCalledTimes(2)
+    expect(api.List).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  } finally {
+    vi.useRealTimers()
+  }
 })

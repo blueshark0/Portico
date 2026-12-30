@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"net/url"
 	"path/filepath"
@@ -314,12 +315,16 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 				r.OAuthState = "needs_auth"
 			}
 			if !out.Update {
+				r.OAuthClient = clientInfo(srv)
 				if srv.AuthType == m.AuthTypeAuto {
 					r.OAuthState = "auto"
 				}
 				oauth[r.ID] = Draft{Server: srv}
-			} else if prev := st.Data[r.ID]; prev.Server != nil && prev.Server.OAuthIdentityEquals(*srv) {
-				r.OAuthState = s.oauthState(prev)
+			} else if prev := st.Data[r.ID]; prev.Server != nil {
+				data.inheritClient(prev)
+				if prev.effectiveServer().OAuthIdentityEquals(*data.effectiveServer()) {
+					r.OAuthState, _ = s.oauthState(prev)
+				}
 			}
 		}
 		for _, c := range clients {
@@ -417,9 +422,18 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			data.OAuthDetected = true
 		}
 		r.OAuthState = ""
+		r.OAuthClient = nil
 		r.Status = nil
 		switch action {
 		case "add":
+			if draft := plan.oauth[r.ID]; draft.Server != nil && choices[r.ID] {
+				if pub.Kind == "custom" {
+					srv := *draft.Server
+					data.Server = &srv
+				} else {
+					data.setClient(draft.Server)
+				}
+			}
 			r.Origin = "source"
 			if pub.Kind == "custom" {
 				r.Origin = "custom"
@@ -436,9 +450,10 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			changed[st.add(p, r, data)] = true
 		case "update":
 			if data.Server != nil {
-				old := st.Data[r.ID].Server
+				data.inheritClient(st.Data[r.ID])
+				old := st.Data[r.ID].effectiveServer()
 				data.Server.ID = old.ID
-				if !old.OAuthIdentityEquals(*data.Server) {
+				if !old.OAuthIdentityEquals(*data.effectiveServer()) {
 					if old.AuthType != m.AuthTypeNone {
 						retired = append(retired, old.ID)
 					}
@@ -564,11 +579,16 @@ func (s *Service) DetectPreviewOAuth(ctx context.Context, token, rid string) (bo
 	if srv == nil || srv.AuthType != m.AuthTypeAuto || s.OAuth == nil {
 		return false, errors.New("invalid_target")
 	}
-	required := s.OAuth.DetectOAuth(ctx, *srv)
+	required, err := s.OAuth.DetectOAuth(ctx, *srv)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if current != s.pending {
 		return false, errors.New("stale")
+	}
+	if err != nil {
+		safe := gateway.OAuthErrorCode(err)
+		log.Printf("plugins: MCP %q OAuth 检测失败: %v", srv.Name, safe)
+		return false, safe
 	}
 	if required {
 		current.preview.Plugin.item(rid).OAuthState = "needs_auth"
@@ -591,11 +611,11 @@ func (s *Service) AuthorizePreview(ctx context.Context, token, rid string) (gate
 	}
 	auth, err := s.OAuth.BeginDraft(ctx, *draft.Server)
 	if err != nil {
-		return gateway.Authorization{}, errors.New("authFailed")
+		return gateway.Authorization{}, pluginAuthError(draft.Server.Name, err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if current != s.pending {
+	if current != s.pending || current.oauth[rid].Server != draft.Server {
 		s.OAuth.CancelDraft(auth.Ref)
 		return gateway.Authorization{}, errors.New("stale")
 	}
@@ -645,7 +665,7 @@ func (s *Service) persistImport(st *library, p *Plugin, drafts []Draft) error {
 			if r.Kind != "mcp" || r.Name != item.Server.Name {
 				continue
 			}
-			a := st.Data[r.ID].Server
+			a := st.Data[r.ID].effectiveServer()
 			if err := s.OAuth.CommitDraft(item.AuthRef, *a); err != nil {
 				return err
 			}

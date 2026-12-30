@@ -4,6 +4,7 @@ export {
   Document,
   Draft,
   Import,
+  OAuthClient,
   Plugin,
   Resource,
   Preview,

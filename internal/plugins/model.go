@@ -21,23 +21,25 @@ import (
 var clients = []string{"claude", "codex"}
 
 type Resource struct {
-	OAuthState string            `json:"oauthState,omitempty"`
-	Aliases    map[string]string `json:"aliases"`
-	Issues     map[string]string `json:"issues"`
-	Written    d.Clients         `json:"written"`
-	ID         string            `json:"id"`
-	Kind       string            `json:"kind"`
-	Name       string            `json:"name"`
-	Title      string            `json:"title"`
-	Origin     string            `json:"origin"`
-	LegacyID   int64             `json:"legacyId,omitempty"`
-	Pending    *d.Clients        `json:"pending,omitempty"`
-	Selected   bool              `json:"selected"`
-	Files      []string          `json:"files"`
-	Status     map[string]string `json:"status"`
-	Diff       []string          `json:"diff"`
-	Endpoint   string            `json:"endpoint"`
-	Change     string            `json:"change"`
+	OAuthClient    *OAuthClient      `json:"oauthClient,omitempty"`
+	CheckingServer int64             `json:"checkingServer,omitempty"`
+	OAuthState     string            `json:"oauthState,omitempty"`
+	Aliases        map[string]string `json:"aliases"`
+	Issues         map[string]string `json:"issues"`
+	Written        d.Clients         `json:"written"`
+	ID             string            `json:"id"`
+	Kind           string            `json:"kind"`
+	Name           string            `json:"name"`
+	Title          string            `json:"title"`
+	Origin         string            `json:"origin"`
+	LegacyID       int64             `json:"legacyId,omitempty"`
+	Pending        *d.Clients        `json:"pending,omitempty"`
+	Selected       bool              `json:"selected"`
+	Files          []string          `json:"files"`
+	Status         map[string]string `json:"status"`
+	Diff           []string          `json:"diff"`
+	Endpoint       string            `json:"endpoint"`
+	Change         string            `json:"change"`
 }
 type Removal struct {
 	ResourceID string   `json:"resourceId"`
@@ -87,6 +89,8 @@ type payload struct {
 	Server        *m.McpServer
 	Bundle        d.Bundle
 	Baseline      string
+
+	OAuthOverride *oauthIdentity `json:",omitempty"`
 }
 
 func (v payload) digest() string {

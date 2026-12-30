@@ -4,6 +4,7 @@ import {
   Draft,
   Import,
   Input,
+  OAuthClient,
   Plugin,
   Preview,
   Resource,
@@ -38,6 +39,7 @@ function resource(v: Draft, origin = 'custom') {
     name,
     selected: v.selected,
     oauthState: v.server?.authType === AuthType.AuthTypeOAuth ? 'needs_auth' : undefined,
+    oauthClient: origin === 'source' && v.server ? new OAuthClient() : undefined,
     files: v.server ? [] : ['SKILL.md', ...Object.keys(v.assets || {})],
   })
   drafts.set(r.id, clone({ ...v, resourceId: r.id }))
@@ -102,7 +104,24 @@ const officialExamples = catalog.plugins.filter((p) => p.kind === 'official').ma
 let pending: Preview
 const demoLogin = 'https://example.com/oauth/authorize?demo=1'
 const grants = new Map<string, string>()
+function updateClient(p: Plugin, rid: string, client: OAuthClient, secret: string, clear: boolean) {
+  const r = p.resources.find((item) => item.id === rid)!
+  const old = r.oauthClient
+  const hasSecret = !clear && (!!secret || (!!old?.hasSecret && old.clientId === client.clientId))
+  r.oauthClient = new OAuthClient({ ...client, hasSecret })
+  if (r.oauthState === 'authorized') r.oauthState = 'needs_auth'
+  for (const [ref, target] of grants) if (target === rid) grants.delete(ref)
+  return clone(r.oauthClient)
+}
 export const pluginHandlers = {
+  2677459157: (token: string, rid: string, client: OAuthClient, secret: string, clear: boolean) => {
+    if (token !== pending.token) throw Error('stale')
+    return updateClient(pending.plugin, rid, client, secret, clear)
+  },
+  3199809074: (key: string, rid: string, client: OAuthClient, secret: string, clear: boolean) => {
+    updateClient(find(key), rid, client, secret, clear)
+    return result(key)
+  },
   2430703267: (token: string, rid: string) => {
     if (token !== pending.token) throw Error('stale')
     const server = pending.plugin.resources.find((r) => r.id === rid)

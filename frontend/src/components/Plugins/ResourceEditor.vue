@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { api, Document, Draft, clients, label, type Plugin } from '../../services/plugins'
 import { AuthType, McpServer, ServerType, testMcpConnection } from '../../services/mcp'
 import { formToRecord, recordToForm } from '../Mcp/useMcpServers'
-import { useDraftAuthorization } from './useDraftAuthorization'
+import { oauthMessage, useDraftAuthorization } from './useDraftAuthorization'
 import { getErrorMessage } from '../../utils/errors'
 
 const props = defineProps<{ draft: Draft; parent?: Plugin; manual: boolean; busy: boolean }>()
@@ -20,7 +20,7 @@ const v = ref(
 const isMcp = !!v.value.server
 const form = ref(recordToForm(v.value.server || new McpServer({ type: ServerType.ServerTypeHTTP })))
 const autoAuth = v.value.server?.authType === AuthType.AuthTypeAuto
-if (autoAuth && v.value.authorized) form.value.oauth = true
+if (autoAuth && (v.value.authorized || form.value.oauthClientName || form.value.oauthClientId)) form.value.oauth = true
 const args = ref(JSON.stringify(v.value.server?.args || []))
 const doc = ref(new Document({ raw: v.value.source }))
 const raw = ref(!!v.value.source)
@@ -60,8 +60,8 @@ function authorize() {
       if (grant.value && grant.value !== v.value.authRef) void api.CancelAuthorization(grant.value)
       grant.value = ref
     },
-    () => {
-      error.value = code('authFailed')
+    (e) => {
+      error.value = oauthMessage(e, code)
     },
   )
 }
