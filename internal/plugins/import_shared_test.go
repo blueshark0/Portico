@@ -78,6 +78,8 @@ func TestUpdateKeepsPluginAndPersonalIdentity(t *testing.T) {
 	personal.Title = "My notes"
 	cat, err = s.Save(cat.Focus, "", personal)
 	check(t, err)
+	cat, err = s.SetArchived(cat.Focus, true)
+	check(t, err)
 	put(t, filepath.Join(root, "notes", "SKILL.md"), skill("notes").Source+" remote")
 	put(t, path, readFile(t, path)+"\nskills: [notes]")
 	v, err = s.Preview(ctx, Import{UpdateID: cat.Focus})
@@ -88,6 +90,9 @@ func TestUpdateKeepsPluginAndPersonalIdentity(t *testing.T) {
 	}
 	cat, err = s.Apply(ctx, v.Token, "", nil)
 	check(t, err)
+	if !v.Plugin.Archived || !cat.Plugins[0].Archived {
+		t.Fatal("source update lost archive state")
+	}
 	body, err := s.Inspect(cat.Focus, r.ID)
 	check(t, err)
 	if body != personal.Source || len(cat.Plugins[0].Resources) != 2 {

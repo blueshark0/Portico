@@ -55,6 +55,7 @@ type Plugin struct {
 	Version   string     `json:"version"`
 	Pending   *d.Clients `json:"pending,omitempty"`
 	Enabled   bool       `json:"enabled"`
+	Archived  bool       `json:"archived,omitempty"`
 	Resources []Resource `json:"resources"`
 }
 type Existing struct {

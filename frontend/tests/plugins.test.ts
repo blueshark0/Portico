@@ -10,6 +10,7 @@ import en from '../src/locales/en.json'
 const api = vi.hoisted(() => ({
   List: vi.fn(),
   Rename: vi.fn(),
+  SetArchived: vi.fn(),
   Switch: vi.fn(),
   SwitchPlugins: vi.fn(),
   ConfirmScope: vi.fn(),
@@ -76,6 +77,51 @@ async function render(plugin = fixture(), existing: Catalog['existing'] = []) {
 }
 beforeEach(() => vi.resetAllMocks())
 describe('plugin management', () => {
+  it('archives plugins across lists and restores them without changing resource switches', async () => {
+    const p = fixture()
+    p.resources.push(new Resource({ id: 'm', kind: 'mcp', title: '文档', name: 'docs', selected: true }))
+    const existing = [{ kind: 'skill', name: 'local', client: 'claude' }]
+    api.SetArchived
+      .mockResolvedValueOnce(new Catalog({ plugins: [new Plugin({ ...p, archived: true })], existing }))
+      .mockResolvedValueOnce(new Catalog({ plugins: [p], existing }))
+    const { wrapper, click } = await render(p, existing)
+    await click('自建')
+    await click('归档')
+    expect(api.SetArchived).toHaveBeenCalledWith('p', true)
+    expect(wrapper.find('tbody tr').exists()).toBe(false)
+    await click('MCP')
+    expect(wrapper.find('tbody tr').exists()).toBe(false)
+    await click('技能')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+    expect(wrapper.get('tbody').text()).toContain('local')
+    await click('已归档 (1)')
+    expect(wrapper.get('[role=switch]').attributes('aria-checked')).toBe('true')
+    await click('详情')
+    expect(wrapper.get('tbody').text()).toContain('变更摘要')
+    expect(wrapper.get('tbody').text()).toContain('文档')
+    await wrapper.get('.pg-back').trigger('click')
+    await click('取消归档')
+    expect(api.SetArchived).toHaveBeenLastCalledWith('p', false)
+    expect(wrapper.text()).toContain('暂无已归档插件')
+    await click('插件')
+    expect(wrapper.get('tbody').text()).toContain('助手')
+    expect(wrapper.get('[role=switch]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.findAll('[aria-pressed=true]').map((b) => b.text())).toEqual(['插件', '自建'])
+    expect(api.Switch).not.toHaveBeenCalled()
+    expect(api.SwitchPlugins).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it('protects pending switches and keeps a failed archive visible', async () => {
+    const { wrapper, click } = await render()
+    await wrapper.get('[role=switch]').trigger('click')
+    expect(wrapper.get('.pg-archive').attributes('disabled')).toBeDefined()
+    await click('取消')
+    api.SetArchived.mockRejectedValueOnce(Error('invalid_target'))
+    await click('归档')
+    expect(wrapper.get('[role=alert]').text()).toBe(zh.plugins.invalid_target)
+    expect(wrapper.get('tbody').text()).toContain('助手')
+    wrapper.unmount()
+  })
   it.each([
     ['MCP', '添加 MCP'],
     ['技能', '新建技能'],

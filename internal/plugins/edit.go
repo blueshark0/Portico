@@ -314,6 +314,22 @@ func (s *Service) Save(id, name string, v Draft) (Catalog, error) {
 	return cat, err
 }
 func (s *Service) Rename(id, name string) (Catalog, error) {
+	return s.editPlugin(id, func(st *library, p *Plugin) error {
+		if p.Kind != "custom" {
+			return errors.New("invalid_target")
+		}
+		return st.rename(p, name)
+	})
+}
+
+func (s *Service) SetArchived(id string, archived bool) (Catalog, error) {
+	return s.editPlugin(id, func(_ *library, p *Plugin) error {
+		p.Archived = archived
+		return nil
+	})
+}
+
+func (s *Service) editPlugin(id string, edit func(*library, *Plugin) error) (Catalog, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, err := s.load()
@@ -321,13 +337,13 @@ func (s *Service) Rename(id, name string) (Catalog, error) {
 		return Catalog{}, err
 	}
 	p := st.find(id)
-	if p != nil && p.Removing != nil {
-		return Catalog{}, errors.New("unfinished")
-	}
-	if p == nil || p.Kind != "custom" {
+	if p == nil {
 		return Catalog{}, errors.New("invalid_target")
 	}
-	if err = st.rename(p, name); err != nil {
+	if p.Removing != nil {
+		return Catalog{}, errors.New("unfinished")
+	}
+	if err = edit(st, p); err != nil {
 		return Catalog{}, err
 	}
 	if err = s.persist(st); err != nil {

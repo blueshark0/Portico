@@ -174,6 +174,10 @@ export const pluginHandlers = {
     find(key).name = nameFor(name, key)
     return result(key)
   },
+  1214059795: (key: string, archived: boolean) => {
+    find(key).archived = archived
+    return result(key)
+  },
   65946997: (changes: Record<string, boolean>) => {
     const ids = Object.keys(changes)
     for (const key of ids) find(key).enabled = changes[key]

@@ -20,6 +20,9 @@ func (f *PluginsFacade) Convert(v p.Document, fromRaw bool) (p.Document, error) 
 	return p.Convert(v, fromRaw)
 }
 func (f *PluginsFacade) Rename(id, name string) (p.Catalog, error) { return f.service.Rename(id, name) }
+func (f *PluginsFacade) SetArchived(id string, archived bool) (p.Catalog, error) {
+	return f.service.SetArchived(id, archived)
+}
 func (f *PluginsFacade) Switch(id, rid string, on bool) (p.Catalog, error) {
 	return f.service.Switch(id, rid, on)
 }

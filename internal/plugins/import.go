@@ -286,6 +286,7 @@ func (s *Service) review(st *library, in Import, pub publication, selected map[s
 				out.Update = true
 				out.Plugin.ID = q.ID
 				out.Plugin.Name = q.Name
+				out.Plugin.Archived = q.Archived
 				out.Plugin.Enabled, out.Plugin.Pending = q.Enabled, q.Pending
 				for _, r := range q.Resources {
 					k := r.Kind + "/" + r.Name

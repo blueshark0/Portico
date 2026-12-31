@@ -40,7 +40,7 @@ const cat = ref(new Catalog()),
   error = ref(''),
   notes = ref<string[]>([])
 useOAuthRefresh(cat, busy)
-const tabs = ['overview', 'mcp', 'skill']
+const tabs = ['overview', 'mcp', 'skill', 'archived']
 const sources = ['all', 'official', 'custom', 'third']
 const menu = ref(''),
   filter = ref(sources.find((source) => source === route.query.source) ?? 'all'),
@@ -81,8 +81,11 @@ const current = ref(''),
   editing = ref(false),
   newName = ref('')
 const plugin = computed(() => cat.value.plugins.find((p) => p.id === current.value))
+const archived = computed(() => cat.value.plugins.filter((p) => p.archived))
 const shown = computed(() =>
-  cat.value.plugins.filter((p) => filter.value === 'all' || filter.value === p.kind),
+  screen.value === 'archived'
+    ? archived.value
+    : cat.value.plugins.filter((p) => !p.archived && (filter.value === 'all' || filter.value === p.kind)),
 )
 // 同名的插件资源和网关服务各有操作入口，不能并入本地记录。
 const independent = computed(() => {
@@ -110,12 +113,12 @@ function authorizeSaved(p: Plugin, r: Resource) {
 }
 const rows = computed(() =>
   cat.value.plugins
+    .filter((p) => (screen.value === 'detail' ? p.id === current.value : !p.archived))
     .flatMap((p) =>
       p.resources
         .filter((r) => screen.value === 'detail' || r.kind === screen.value)
         .map((r) => ({ p, r })),
-    )
-    .filter(({ p }) => screen.value !== 'detail' || p.id === plugin.value?.id),
+    ),
 )
 const draft = ref(new Draft()),
   manual = ref(false)
@@ -355,6 +358,12 @@ function rename() {
     editing.value = false
   })
 }
+function toggleArchive(p: Plugin) {
+  void run(async () => {
+    accept(await api.SetArchived(p.id, !p.archived))
+    showToast(t(p.archived ? 'plugins.restored' : 'plugins.archived', { name: p.name }), 'success')
+  })
+}
 function remove(r?: Resource) {
   removing.value = r
   confirm.value = true
@@ -568,13 +577,13 @@ const hasIssue = (p: Plugin) =>
             {{ tr('sync') }}
           </button>
           <button
-            v-if="screen !== 'overview'"
+            v-if="screen === 'mcp' || screen === 'skill'"
             class="cs-btn cs-btn--primary pg-create"
             @click="editor(screen)"
           >
             {{ tr(screen === 'mcp' ? 'newMcp' : 'newSkill') }}
           </button>
-          <div v-else class="pg-menu">
+          <div v-else-if="screen === 'overview'" class="pg-menu">
             <button
               :disabled="changes.length > 0"
               class="cs-btn cs-btn--primary"
@@ -595,6 +604,7 @@ const hasIssue = (p: Plugin) =>
         <div class="pg-filter">
           <button v-for="view in tabs" :key="view" :aria-pressed="screen === view" @click="tab(view)">
             {{ tr(view === 'overview' ? 'tab' : view + 'Tag') }}
+            <span v-if="view === 'archived' && archived.length">({{ archived.length }})</span>
           </button>
         </div>
         <span v-if="screen !== 'overview'" class="pg-muted pg-scope">{{ tr(screen + 'Hint') }}</span>
@@ -607,7 +617,7 @@ const hasIssue = (p: Plugin) =>
           </div>
         </div>
       </div>
-      <div v-if="screen === 'overview'" class="cs-card pg-table pg-overview">
+      <div v-if="screen === 'overview' || screen === 'archived'" class="cs-card pg-table pg-overview">
         <table>
           <thead>
             <tr>
@@ -660,7 +670,7 @@ const hasIssue = (p: Plugin) =>
                 </span>
                 <small v-if="empty(p)">{{ tr('emptySelection') }}</small>
                 <button
-                  v-if="p.resources.some((r) => clients.some((c) => skillConflict(r, c)))"
+                  v-if="!p.archived && p.resources.some((r) => clients.some((c) => skillConflict(r, c)))"
                   class="pg-link pg-danger pg-attention"
                   @click="tab('skill')"
                 >
@@ -671,7 +681,15 @@ const hasIssue = (p: Plugin) =>
                 }}</small>
               </td>
               <td>
-                <button v-if="showSkillLink(p)" class="pg-link" @click="tab('skill')">
+                <button
+                  class="pg-link pg-archive"
+                  :disabled="!!p.removing || changes.length > 0"
+                  :title="tr(p.archived ? 'unarchive' : 'archivedHint')"
+                  @click="toggleArchive(p)"
+                >
+                  {{ tr(p.archived ? 'unarchive' : 'archive') }}
+                </button>
+                <button v-if="!p.archived && showSkillLink(p)" class="pg-link" @click="tab('skill')">
                   {{ tr('viewSkills') }} <ChevronRight :size="13" />
                 </button>
                 <button v-else class="pg-link" @click="navigate('detail', p.id)">
@@ -681,7 +699,9 @@ const hasIssue = (p: Plugin) =>
             </tr>
           </tbody>
         </table>
-        <div v-if="!shown.length && !busy" class="pg-empty">{{ tr('empty') }}</div>
+        <div v-if="!shown.length && !busy" class="pg-empty">
+          {{ tr(screen === 'archived' ? 'emptyArchive' : 'empty') }}
+        </div>
       </div>
     </template>
 
@@ -704,6 +724,7 @@ const hasIssue = (p: Plugin) =>
             </form>
             <div v-else class="pg-row">
               <h1 class="cs-page-title">{{ plugin.name }}</h1>
+              <span v-if="plugin.archived" class="pg-badge">{{ tr('archivedTag') }}</span>
               <span class="pg-badge" :class="plugin.kind">{{ tr(plugin.kind) }}</span
               ><button v-if="plugin.kind === 'custom'" class="pg-link" @click="beginRename(plugin)">
                 {{ tr('rename') }}
@@ -1356,6 +1377,32 @@ const hasIssue = (p: Plugin) =>
 </template>
 
 <style scoped>
+.pg-archive {
+  margin-right: 16px;
+}
+
+.pg-archive:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 820px) {
+  .pg .pg-scope {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+
+  .pg-archive {
+    display: flex;
+    margin: 0 auto 6px;
+  }
+
+  .pg-overview .pg-ident {
+    gap: 8px;
+    font-size: 14px;
+  }
+}
+
 .pg-overview-actions {
   flex-wrap: wrap;
   justify-content: flex-end;

@@ -89,6 +89,44 @@ func TestCreationAndRename(t *testing.T) {
 	}
 }
 
+func TestArchivePreservesPluginState(t *testing.T) {
+	s, first, second := switchFixture(t)
+	_, err := s.SwitchPlugins(map[string]bool{first.ID: true, second.ID: false})
+	check(t, err)
+	before, err := s.List()
+	check(t, err)
+	servers, err := s.Servers()
+	check(t, err)
+	if _, err := s.SetArchived("missing", true); err == nil || err.Error() != "invalid_target" {
+		t.Fatalf("missing plugin: %v", err)
+	}
+	for _, id := range []string{first.ID, second.ID} {
+		for _, archived := range []bool{true, false} {
+			cat, err := s.SetArchived(id, archived)
+			check(t, err)
+			s = New(s.home, endpoint, nil)
+			reloaded, err := s.List()
+			check(t, err)
+			for _, p := range reloaded.Plugins {
+				if p.Archived != (p.ID == id && archived) {
+					t.Fatalf("unexpected archive flag for %s", p.Name)
+				}
+			}
+			if cat.Focus != id || hash(cat.Plugins) != hash(reloaded.Plugins) {
+				t.Fatal("archive result did not persist")
+			}
+			for i := range reloaded.Plugins {
+				reloaded.Plugins[i].Archived = false
+			}
+			after, err := s.Servers()
+			check(t, err)
+			if hash(reloaded) != hash(before) || hash(after) != hash(servers) {
+				t.Fatal("archive changed plugin resources or server state")
+			}
+		}
+	}
+}
+
 func TestMigrationAndSelection(t *testing.T) {
 	home := t.TempDir()
 	store := skills.Store{Home: home}
