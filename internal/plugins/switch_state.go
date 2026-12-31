@@ -97,6 +97,9 @@ func (s *Service) readSwitchState(st *library) error {
 	if err != nil {
 		return err
 	}
+	if st.Schema == 4 {
+		st.originalState = data
+	}
 	var state switchState
 	invalid := errors.New("invalid_plugin_state")
 	if json.Unmarshal(data, &state) != nil || state.Checksum == "" {
@@ -176,7 +179,11 @@ func (s *Service) recoverSwitch(st *library, batch *switchBatch) error {
 					}
 					k := key(r.ID, c)
 					rec := skillReceipt(r, c)
-					cur, err := s.inspect(r, c)
+					plugin := p.ID
+					if st.Schema == 4 {
+						plugin = ""
+					}
+					cur, err := s.inspect(plugin, r, c)
 					if err != nil {
 						st.Failures[k] = "ioError"
 						continue
@@ -195,6 +202,9 @@ func (s *Service) recoverSwitch(st *library, batch *switchBatch) error {
 	}
 	if len(batch.Links) != 0 || !s.validReceipts(st) {
 		return errors.New("invalid_plugin_state")
+	}
+	if st.Schema == 4 {
+		return nil
 	}
 	return s.saveSwitchState(st)
 }

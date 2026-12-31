@@ -10,6 +10,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -18,7 +20,53 @@ import (
 	skills "portico/internal/skills/infrastructure"
 )
 
-const catalogSchema = 4
+const catalogSchema = 5
+
+type skillLocation struct{ plugin, name string }
+
+func (st *library) removeSkill(plugin, name, digest string) {
+	if st.removed == nil {
+		st.removed = map[skillLocation]string{}
+	}
+	st.removed[skillLocation{plugin, name}] = digest
+}
+
+func (s *Service) checkSkillPaths(st *library) error {
+	for _, p := range st.Plugins {
+		if st.Schema == catalogSchema && !slices.ContainsFunc(p.Resources, func(r Resource) bool {
+			return r.Kind == "skill" && st.Data[r.ID].Bundle != nil
+		}) {
+			continue
+		}
+		entries, err := s.shared().Entries(p.ID)
+		if err != nil {
+			return err
+		}
+		occupied := map[string]string{}
+		for _, e := range entries {
+			key := strings.ToLower(e.Name())
+			if occupied[key] != "" {
+				return fmt.Errorf("skill_path_conflict · %s", e.Name())
+			}
+			occupied[key] = e.Name()
+		}
+		seen := map[string]bool{}
+		for _, r := range p.Resources {
+			if r.Kind != "skill" {
+				continue
+			}
+			key := strings.ToLower(r.Name)
+			v := st.Data[r.ID]
+			existing := occupied[key]
+			adding := st.Schema == catalogSchema && v.Bundle != nil && v.BundleDigest == ""
+			if seen[key] || existing != "" && (adding || existing != r.Name) {
+				return fmt.Errorf("skill_path_conflict · %s", r.Name)
+			}
+			seen[key] = true
+		}
+	}
+	return nil
+}
 
 func (s *Service) bundles() skills.BundleStore {
 	return skills.BundleStore{Root: filepath.Dir(s.path())}
@@ -26,14 +74,24 @@ func (s *Service) bundles() skills.BundleStore {
 
 func (s *Service) shared() skills.SharedSkills { return skills.SharedSkills{Home: s.home} }
 
-func (s *Service) bundle(id string, v payload) (d.Bundle, error) {
+func (s *Service) bundle(plugin, name string, v payload) (d.Bundle, error) {
 	if v.Bundle != nil {
 		return v.Bundle, nil
 	}
-	return s.shared().Load(id)
+	return s.shared().Load(plugin, name)
 }
 
 func (s *Service) backupCatalog(st *library) error {
+	if err := s.backup("plugins", st.Schema, st.original); err != nil {
+		return err
+	}
+	if st.originalState != nil {
+		return s.backup("plugin-state", st.Schema, st.originalState)
+	}
+	return nil
+}
+
+func (s *Service) backup(prefix string, schema int, data []byte) error {
 	dir := filepath.Join(filepath.Dir(s.path()), "backups")
 	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
 		return err
@@ -41,11 +99,11 @@ func (s *Service) backupCatalog(st *library) error {
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
 		return errors.New("invalid_backup_directory")
 	}
-	name := fmt.Sprintf("plugins-v%d-%x.json", st.Schema, sha256.Sum256(st.original))
+	name := fmt.Sprintf("%s-v%d-%x.json", prefix, schema, sha256.Sum256(data))
 	path := filepath.Join(dir, name)
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode().IsRegular() {
-			if data, err := os.ReadFile(path); err == nil && bytes.Equal(data, st.original) {
+			if prior, err := os.ReadFile(path); err == nil && bytes.Equal(prior, data) {
 				return nil
 			}
 		}
@@ -53,12 +111,15 @@ func (s *Service) backupCatalog(st *library) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	return storage.AtomicWriteFile(path, st.original, 0600)
+	return storage.AtomicWriteFile(path, data, 0600)
 }
 
 func (s *Service) persist(st *library) (err error) {
 	if st.batch != nil {
 		return s.saveSwitchState(st)
+	}
+	if err = s.checkSkillPaths(st); err != nil {
+		return err
 	}
 	if err = os.MkdirAll(filepath.Dir(s.path()), 0700); err != nil {
 		return err
@@ -84,8 +145,15 @@ func (s *Service) persist(st *library) (err error) {
 				continue
 			}
 			v := st.Data[r.ID]
-			if migrating && st.Schema == 3 && v.Bundle == nil {
-				v.Bundle, err = s.bundles().Load(v.BundleDigest)
+			if migrating && v.Bundle == nil {
+				switch st.Schema {
+				case 4:
+					v.Bundle, err = s.shared().Legacy(r.ID)
+				case 3:
+					v.Bundle, err = s.bundles().Load(v.BundleDigest)
+				default:
+					return skills.ErrInvalidSnapshot
+				}
 				if err != nil {
 					return err
 				}
@@ -95,34 +163,38 @@ func (s *Service) persist(st *library) (err error) {
 				if migrating {
 					expected = ""
 				}
-				if err = tx.Replace(s.shared(), r.ID, expected, v.Bundle); err != nil {
+				if err = tx.Replace(s.shared(), p.ID, r.Name, expected, v.Bundle, migrating); err != nil {
 					return err
 				}
 				if !copied {
 					next.Data = maps.Clone(st.Data)
 					copied = true
 				}
-				v.BundleDigest, v.Bundle = v.Bundle.Digest(), nil
+				if st.Schema != 4 {
+					v.BundleDigest = v.Bundle.Digest()
+				}
+				v.Bundle = nil
 				next.Data[r.ID] = v
 			}
 			if !skills.ValidBundleDigest(v.BundleDigest) {
 				return skills.ErrInvalidSnapshot
 			}
 			if migrating {
-				if err = s.migrateCopies(&tx, &next, r); err != nil {
+				if err = s.migrateCopies(&tx, &next, p.ID, r); err != nil {
 					return err
 				}
 			}
 		}
 	}
-	for id, digest := range st.removed {
-		if err = tx.Replace(s.shared(), id, digest, nil); err != nil {
+	for loc, digest := range st.removed {
+		if err = tx.Replace(s.shared(), loc.plugin, loc.name, digest, nil, false); err != nil {
 			return err
 		}
 	}
 	next.removed = nil
 	next.Schema = catalogSchema
 	next.original = nil
+	next.originalState = nil
 	if st.hasState {
 		next.Generation = uuid.NewString()
 		next.hasState = false
@@ -139,6 +211,15 @@ func (s *Service) persist(st *library) (err error) {
 		if !bytes.Equal(current, st.original) {
 			return errors.New("stale")
 		}
+		if st.Schema == 4 {
+			state, e := os.ReadFile(s.statePath())
+			if e != nil && !os.IsNotExist(e) {
+				return e
+			}
+			if !bytes.Equal(state, st.originalState) {
+				return errors.New("stale")
+			}
+		}
 	}
 	if !bytes.Equal(st.lastSaved, data) {
 		if err = storage.AtomicWriteFile(s.path(), data, 0600); err != nil {
@@ -154,8 +235,8 @@ func (s *Service) persist(st *library) (err error) {
 	return nil
 }
 
-func (s *Service) migrateCopies(tx *skills.SkillTransaction, st *library, r Resource) error {
-	target, err := s.shared().Path(r.ID)
+func (s *Service) migrateCopies(tx *skills.SkillTransaction, st *library, plugin string, r Resource) error {
+	target, err := s.shared().Path(plugin, r.Name)
 	if err != nil {
 		return err
 	}
@@ -169,9 +250,27 @@ func (s *Service) migrateCopies(tx *skills.SkillTransaction, st *library, r Reso
 		if e != nil {
 			return e
 		}
-		if cur, e := os.Readlink(path); e == nil && cur == target {
+		cur, linkErr := os.Readlink(path)
+		if linkErr == nil && cur == target {
 			rec.Digest = linkReceipt(r.ID)
 			st.Written[k] = rec
+			continue
+		}
+		if st.Schema == 4 {
+			old := filepath.Join(s.home, ".portico", "plugins", "skills", r.ID)
+			if linkErr != nil || cur != old {
+				delete(st.Written, k)
+				if !os.IsNotExist(linkErr) {
+					st.Failures[k] = "conflict"
+				}
+				continue
+			}
+			if e = tx.Unlink(path, old); e != nil {
+				return e
+			}
+			if e = tx.Link(path, target); e != nil {
+				return e
+			}
 			continue
 		}
 		digest, e := (skills.Store{Home: s.home}).SkillDigest(rec.Key)

@@ -258,10 +258,39 @@ func TestUpdateAndUninstall(t *testing.T) {
 	if readFile(t, local) != "my work" || readFile(t, filepath.Join(home, ".codex", "skills", "knowledge", "templates", "file")) != "3" {
 		t.Fatal("unsafe update")
 	}
-	cat, err = s.Remove(id, "", "")
+	review, err := s.ReviewRemoval(id)
 	check(t, err)
-	if len(cat.Plugins) != 1 || cat.Plugins[0].Name != "notes（本地）" || len(cat.Plugins[0].Resources) != 2 || cat.Plugins[0].item(personal) == nil || readFile(t, local) != "my work" {
-		t.Fatal("uninstall")
+	if len(review.Personal) != 1 || review.Token != "" {
+		t.Fatal(review)
+	}
+	if _, err = s.Remove(id, "", ""); err == nil {
+		t.Fatal("personal skill must block removal")
+	}
+	_, err = s.Remove(id, personal, "")
+	check(t, err)
+	review, err = s.ReviewRemoval(id)
+	check(t, err)
+	if len(review.Modified) != 1 || review.Modified[0] != "prep" {
+		t.Fatal(review)
+	}
+	if _, err = s.Remove(id, "", ""); err == nil {
+		t.Fatal("missing confirmation")
+	}
+	put(t, local, "new edit")
+	if _, err = s.Remove(id, "", review.Token); err == nil || readFile(t, local) != "new edit" {
+		t.Fatal("accepted stale confirmation")
+	}
+	review, err = s.ReviewRemoval(id)
+	check(t, err)
+	cat, err = s.Remove(id, "", review.Token)
+	check(t, err)
+	if len(cat.Plugins) != 0 {
+		t.Fatal("uninstall created a new plugin")
+	}
+	for _, path := range []string{filepath.Join(home, ".portico", "plugins", id), filepath.Dir(local), filepath.Join(home, ".codex", "skills", "prep")} {
+		if _, err = os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatal(path, err)
+		}
 	}
 }
 
@@ -312,7 +341,7 @@ func TestPinnedPublications(t *testing.T) {
 					}
 					path, err := os.Readlink(filepath.Join(home, "."+c, "skills", "lark-doc"))
 					check(t, err)
-					b, err := s.shared().Load(filepath.Base(path))
+					b, err := s.shared().Load(cat.Focus, filepath.Base(path))
 					digest := b.Digest()
 					check(t, err)
 					if digest != pub.Items["skill/lark-doc"].Baseline {

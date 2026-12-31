@@ -3,14 +3,80 @@ package plugins
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 
-	"github.com/google/uuid"
 	proxy "portico/internal/platformproxy/infrastructure"
 )
 
-// Remove 在资源 ID 为空时卸载插件并迁出个人扩展。撤回时跳过冲突项，其他失败可重试。
-func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
+type RemovalReview struct {
+	Token        string   `json:"token"`
+	Personal     []string `json:"personal"`
+	Unregistered []string `json:"unregistered"`
+	Modified     []string `json:"modified"`
+}
+
+func (s *Service) reviewRemoval(st *library, p *Plugin) (RemovalReview, map[string]string, error) {
+	result := RemovalReview{Personal: []string{}, Unregistered: []string{}, Modified: []string{}}
+	digests := map[string]string{}
+	names := map[string]bool{}
+	for _, r := range p.Resources {
+		if r.Kind != "skill" {
+			continue
+		}
+		names[r.Name] = true
+		if r.Origin == "personal" {
+			result.Personal = append(result.Personal, r.Name)
+		}
+	}
+	entries, err := s.shared().Entries(p.ID)
+	if err != nil {
+		return result, nil, err
+	}
+	for _, e := range entries {
+		if !names[e.Name()] {
+			result.Unregistered = append(result.Unregistered, e.Name())
+		}
+	}
+	if len(result.Personal)+len(result.Unregistered) > 0 {
+		return result, nil, nil
+	}
+	for _, r := range p.Resources {
+		if r.Kind != "skill" {
+			continue
+		}
+		b, err := s.shared().Load(p.ID, r.Name)
+		if err != nil {
+			return result, nil, fmt.Errorf("invalid_skill_snapshot · %s", r.Name)
+		}
+		digest := b.Digest()
+		digests[r.ID] = digest
+		if r.Origin == "source" && digest != st.Data[r.ID].Baseline {
+			result.Modified = append(result.Modified, r.Name)
+		}
+	}
+	result.Token = hash([]any{p, digests, result.Modified})
+	return result, digests, nil
+}
+
+func (s *Service) ReviewRemoval(id string) (RemovalReview, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.load()
+	if err != nil {
+		return RemovalReview{}, err
+	}
+	p := st.find(id)
+	if p == nil {
+		return RemovalReview{}, errors.New("invalid_target")
+	}
+	review, _, err := s.reviewRemoval(st, p)
+	return review, err
+}
+
+func (s *Service) Remove(id, rid, token string) (Catalog, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, err := s.load()
@@ -30,35 +96,37 @@ func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 			return Catalog{}, errors.New("protected")
 		}
 	}
-	local := Plugin{ID: uuid.NewString(), Kind: "custom", Enabled: p.Enabled, Pending: p.Pending}
+	var digests map[string]string
 	if rid == "" {
-		for _, r := range p.Resources {
-			if r.Origin == "personal" || r.Kind == "skill" && r.Origin == "source" && s.modified(st, r) {
-				p.item(r.ID).Origin = "personal"
-				r.Origin = "custom"
-				local.Resources = append(local.Resources, r)
-			}
+		var review RemovalReview
+		review, digests, err = s.reviewRemoval(st, p)
+		if err != nil {
+			return Catalog{}, err
 		}
-		if len(local.Resources) > 0 {
-			if localName == "" {
-				localName = p.Name + "（本地）"
-			}
-			if err = st.rename(&local, localName); err != nil {
-				return Catalog{}, err
-			}
+		if len(review.Personal) > 0 {
+			return Catalog{}, errors.New("personal_skills")
+		}
+		if len(review.Unregistered) > 0 {
+			return Catalog{}, errors.New("unregistered_skills")
+		}
+		if token == "" && len(review.Modified) > 0 {
+			return Catalog{}, errors.New("modified_skills")
+		}
+		if token != "" && token != review.Token {
+			return Catalog{}, errors.New("stale")
 		}
 	}
 	if p.Removing == nil {
 		p.Removing = &Removal{ResourceID: rid}
 	}
-	p.Removing.LocalName = localName
+
 	if err = s.persist(st); err != nil {
 		return Catalog{}, err
 	}
 	var failed []string
 	var retired []int64
 	for _, r := range p.Resources {
-		if rid != "" && rid != r.ID || rid == "" && r.Origin == "personal" {
+		if rid != "" && rid != r.ID {
 			continue
 		}
 		// 上次卸载已经删除或跳过的旧服务，不因其他资源失败而重复处理。
@@ -85,7 +153,7 @@ func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 			if _, ok := st.Written[k]; !ok {
 				continue
 			}
-			err = s.attempt(st, r, c, false)
+			err = s.attempt(st, p.ID, r, c, false)
 			if err == nil {
 				continue
 			}
@@ -111,20 +179,21 @@ func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 		if rid != "" && r.ID != rid {
 			return false
 		}
-		if rid != "" || r.Origin != "personal" {
-			if r.Kind == "skill" {
-				if !s.modified(st, r) {
-					if st.removed == nil {
-						st.removed = map[string]string{}
-					}
-					st.removed[r.ID] = st.Data[r.ID].BundleDigest
-				} else {
-					notes = append(notes, r.Name+" · keptModified")
+		if r.Kind == "skill" {
+			digest := digests[r.ID]
+			if rid != "" {
+				if b, e := s.shared().Load(id, r.Name); e == nil {
+					digest = b.Digest()
 				}
 			}
-			delete(st.Data, r.ID)
-			delete(st.Failures, r.ID)
+			if digest != "" && (r.Origin == "source" || digest == st.Data[r.ID].BundleDigest) {
+				st.removeSkill(p.ID, r.Name, digest)
+			} else {
+				notes = append(notes, r.Name+" · keptModified")
+			}
 		}
+		delete(st.Data, r.ID)
+		delete(st.Failures, r.ID)
 		return true
 	})
 	focus := id
@@ -132,12 +201,16 @@ func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 		st.Plugins = slices.DeleteFunc(st.Plugins, func(q Plugin) bool { return q.ID == id })
 		focus = ""
 	}
-	if len(local.Resources) > 0 {
-		st.Plugins = append(st.Plugins, local)
-		focus = local.ID
-	}
 	if err = s.persist(st); err != nil {
 		return Catalog{}, err
+	}
+	if focus == "" {
+		if entries, e := s.shared().Entries(id); e == nil && len(entries) == 0 {
+			dir, _ := s.shared().Directory(id)
+			if os.Remove(dir) == nil {
+				_ = os.Remove(filepath.Dir(dir))
+			}
+		}
 	}
 	if s.OAuth != nil {
 		for _, sid := range retired {
@@ -148,10 +221,4 @@ func (s *Service) Remove(id, rid, localName string) (Catalog, error) {
 	}
 	s.bind(st)
 	return s.view(st, focus, notes), nil
-}
-
-func (s *Service) modified(st *library, r Resource) bool {
-	v := st.Data[r.ID]
-	b, e := s.shared().Load(r.ID)
-	return e != nil || b.Digest() != v.BundleDigest || r.Origin == "source" && v.BundleDigest != v.Baseline
 }

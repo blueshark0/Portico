@@ -7,6 +7,8 @@ import {
   api,
   Catalog,
   type Clients,
+  type LocalScan,
+  type RemovalReview,
   Draft,
   Import,
   Input,
@@ -143,8 +145,11 @@ function changeInput(kind: string) {
 }
 const confirm = ref(false),
   removing = ref<Resource>(),
-  localName = ref('')
-const personal = computed(() => plugin.value?.resources.filter((r) => r.origin === 'personal') || [])
+  removal = ref<RemovalReview>(),
+  scan = ref<LocalScan>()
+const blocked = computed(() => !!(removal.value?.personal.length || removal.value?.unregistered.length))
+const eligible = computed(() => scan.value?.items.filter((item) => !item.issue).length ?? 0)
+const scanConflict = computed(() => scan.value?.items.some((item) => item.issue === 'skill_path_conflict'))
 const icons: Record<string, string> = {
   'figma/mcp-server-guide': 'figma.svg',
   'makenotion/claude-code-notion-plugin': 'notion.svg',
@@ -230,6 +235,10 @@ async function run(fn: () => Promise<void>) {
     await fn()
   } catch (e) {
     const [key, location] = getErrorMessage(e, 'failed').split(' · ')
+    if (key === 'stale' && (scan.value || confirm.value)) {
+      error.value = tr('localReviewStale')
+      return
+    }
     if (location && te('plugins.' + key)) {
       error.value = tr(key) + ' · ' + location
       return
@@ -398,25 +407,48 @@ function toggleArchive(p: Plugin) {
     showToast(t(p.archived ? 'plugins.restored' : 'plugins.archived', { name: p.name }), 'success')
   })
 }
-function remove(r?: Resource) {
-  removing.value = r
-  confirm.value = true
-  localName.value = (plugin.value?.name || '') + tr('localSuffix')
+function scanSkills() {
+  void run(async () => {
+    scan.value = await api.ScanLocalSkills(current.value)
+  })
+}
+function closeScan() {
+  if (busy.value) return
+  scan.value = undefined
   error.value = ''
 }
+function registerSkills() {
+  const token = scan.value?.token
+  if (!token || !eligible.value || scanConflict.value) return
+  void run(async () => {
+    accept(await api.RegisterLocalSkills(current.value, token))
+    scan.value = undefined
+  })
+}
+function remove(r?: Resource) {
+  void run(async () => {
+    removing.value = r
+    removal.value = r ? undefined : await api.ReviewRemoval(current.value)
+    confirm.value = true
+  })
+}
 function cancelRemoval() {
+  if (busy.value) return
   confirm.value = false
+  removal.value = undefined
+  error.value = ''
   if (screen.value !== 'detail') current.value = ''
 }
 function resume(p: Plugin) {
-  const pending = p.removing
-  if (!pending) return
-  run(async () => accept(await api.Remove(p.id, pending.resourceId, pending.localName), true))
+  if (!p.removing) return
+  remove(p.resources.find((r) => r.id === p.removing?.resourceId))
 }
 function destroy() {
+  if (blocked.value || (!removing.value && !removal.value?.token)) return
   void run(async () => {
-    const result = await api.Remove(current.value, removing.value?.id || '', localName.value)
+    const result = await api.Remove(current.value, removing.value?.id || '', removal.value?.token || '')
     confirm.value = false
+    removal.value = undefined
     accept(result, true)
   })
 }
@@ -444,9 +476,10 @@ const updateRows = computed(() =>
 )
 const actionable = computed(
   () =>
-    !review.value?.update ||
-    changing.value > 0 ||
-    previousSource.value?.source.branch !== review.value.plugin.source.branch,
+    !skillConflicts.value.some((r) => r.change === 'nameConflict') &&
+    (!review.value?.update ||
+      changing.value > 0 ||
+      previousSource.value?.source.branch !== review.value.plugin.source.branch),
 )
 const { pending, start, cancel } = useDraftAuthorization()
 const grants = ref<Record<string, string>>({})
@@ -597,7 +630,7 @@ const hasIssue = (p: Plugin) =>
     <button v-if="!tabs.includes(screen)" class="pg-link pg-row pg-back" @click="back">
       <ArrowLeft :size="15" />{{ tr(backLabel) }}
     </button>
-    <p v-if="error && !confirm && !scope && !failed && !clientEditor" class="pg-alert" role="alert">{{ error }}</p>
+    <p v-if="error && !confirm && !scan && !scope && !failed && !clientEditor" class="pg-alert" role="alert">{{ error }}</p>
     <div v-if="notes.length" class="pg-hint" role="status">
       <div v-for="(msg, index) in notes" :key="index">{{ explain(msg) }}</div>
     </div>
@@ -1158,6 +1191,7 @@ const hasIssue = (p: Plugin) =>
         <h2 class="cs-section-title">{{ tr('contents') }}</h2>
         <div v-if="screen === 'detail' && plugin" class="pg-row" :inert="planned(plugin) !== plugin.enabled">
           <button class="pg-link" :title="tr('refresh')" @click="refresh"><RefreshCw :size="16" /></button>
+          <button class="cs-btn" :disabled="!!plugin.removing" @click="scanSkills">{{ tr('scanLocal') }}</button>
           <button v-if="plugin.kind === 'custom'" class="cs-btn" @click="editor('mcp')">
             ＋ {{ tr('newMcp') }}
           </button>
@@ -1401,8 +1435,46 @@ const hasIssue = (p: Plugin) =>
       <pre style="white-space: pre-wrap; max-height: 55vh; overflow: auto">{{ inspect?.content }}</pre>
       <p v-for="file in inspect?.resource.files" :key="file">{{ file }}</p>
     </BaseModal>
-    <BaseModal :open="confirm" :title="tr(removing ? 'delete' : 'uninstall')" @close="cancelRemoval">
-      <div class="pg-stack">
+    <BaseModal :open="!!scan" :title="tr('scanLocal')" @close="closeScan">
+      <div v-if="scan" class="pg-stack pg-local">
+        <code>{{ scan.directory }}</code>
+        <p>{{ tr(scan.items.length ? 'localScanHint' : 'scanEmpty') }}</p>
+        <div v-for="item in scan.items" :key="item.name" class="pg-between">
+          <strong>{{ item.name }}</strong>
+          <span :class="item.issue ? 'pg-danger' : 'pg-muted'">{{ tr(item.issue || 'readyToRegister') }}</span>
+        </div>
+        <p v-if="error" role="alert" class="pg-danger">{{ error }}</p>
+      </div>
+      <template #footer>
+        <button class="cs-btn" :disabled="busy" @click="closeScan">{{ tr('cancel') }}</button>
+        <button class="cs-btn" :disabled="busy" @click="scanSkills">{{ tr('rescan') }}</button>
+        <button
+          class="cs-btn cs-btn--primary"
+          :disabled="busy || !eligible || scanConflict"
+          @click="registerSkills"
+        >
+          {{ t('plugins.registerCount', { count: eligible }) }}
+        </button>
+      </template>
+    </BaseModal>
+    <BaseModal
+      :open="confirm"
+      :title="tr(removing ? 'delete' : blocked ? 'blockedRemoval' : 'uninstall')"
+      @close="cancelRemoval"
+    >
+      <div v-if="blocked && removal" class="pg-stack pg-local">
+        <strong>{{ plugin?.name }}</strong>
+        <p v-if="removal.personal.length">{{ tr('personal_skills') }} {{ removal.personal.join('、') }}</p>
+        <p v-if="removal.unregistered.length">{{ tr('unregistered_skills') }} {{ removal.unregistered.join('、') }}</p>
+      </div>
+      <div v-else class="pg-stack pg-local">
+        <section v-if="removal?.modified.length" class="pg-alert" role="alert">
+          <strong>{{ tr('modified_skills') }}</strong>
+          <ul>
+            <li v-for="name in removal.modified" :key="name">{{ name }}</li>
+          </ul>
+          <p>{{ tr('discardWarning') }}</p>
+        </section>
         <strong
           >{{ plugin?.name }} ·
           {{
@@ -1426,16 +1498,12 @@ const hasIssue = (p: Plugin) =>
           >
         </template>
         <p v-if="removing && plugin?.resources.length === 1">{{ tr('last') }}</p>
-        <label v-if="!removing && personal.length"
-          >{{ tr('move') }} · {{ personal.map((r) => r.title).join('、')
-          }}<input class="cs-input" v-model="localName"
-        /></label>
         <p v-if="error" role="alert" class="pg-danger">{{ error }}</p>
       </div>
       <template #footer
         ><button class="cs-btn" @click="cancelRemoval">{{ tr('cancel') }}</button
-        ><button class="cs-btn cs-btn--danger" :disabled="busy" @click="destroy">
-          {{ tr(removing ? 'delete' : 'uninstall') }}
+        ><button v-if="!blocked" class="cs-btn cs-btn--danger" :disabled="busy" @click="destroy">
+          {{ tr(removing ? 'delete' : removal?.modified.length ? 'discardUninstall' : 'uninstall') }}
         </button></template
       >
     </BaseModal>
@@ -1443,6 +1511,13 @@ const hasIssue = (p: Plugin) =>
 </template>
 
 <style scoped>
+.pg-local {
+  overflow-wrap: anywhere;
+}
+.pg-local code {
+  user-select: text;
+}
+
 .pg-archive {
   margin-right: 16px;
 }

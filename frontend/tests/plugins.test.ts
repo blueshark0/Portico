@@ -16,6 +16,9 @@ const api = vi.hoisted(() => ({
   ConfirmScope: vi.fn(),
   Retry: vi.fn(),
   Remove: vi.fn(),
+  ScanLocalSkills: vi.fn(),
+  RegisterLocalSkills: vi.fn(),
+  ReviewRemoval: vi.fn(),
   Preview: vi.fn(),
   ResolveServers: vi.fn(),
   Apply: vi.fn(),
@@ -525,6 +528,11 @@ it('invalidates a stale update, reloads differences and prevents empty apply', a
   expect(warning).toContain(zh.plugins.nameConflictReason)
   expect(wrapper.text()).toContain(zh.plugins.removeReason)
   expect(wrapper.findAll('.pg-difference')).toHaveLength(1)
+  expect(wrapper.findAll('button').find((b) => b.text() === '更新 1 项')!.element.disabled).toBe(true)
+  await click('取消')
+  p.resources.pop()
+  api.Preview.mockResolvedValue(new Preview({ token: 'rechecked', plugin: p, update: true }))
+  await click('检查更新')
   api.Apply.mockRejectedValue(Error('stale'))
   await click('更新 1 项')
   expect(wrapper.text()).toContain(zh.plugins.stale)
@@ -537,34 +545,47 @@ it('invalidates a stale update, reloads differences and prevents empty apply', a
   wrapper.unmount()
 })
 
-it('cancels uninstall without mutation, then corrects a local name in the same dialog', async () => {
+it('blocks personal and unknown files before asking to discard edits', async () => {
   const p = fixture()
   p.kind = 'official'
-  p.resources[0].origin = 'personal'
+  p.resources[0].origin = 'source'
   const { wrapper, click } = await render(p)
-  await click('官方')
   await click('详情')
+  api.ReviewRemoval.mockResolvedValueOnce({ personal: ['personal-one'], unregistered: ['new-one'], modified: [] })
   await click('卸载插件')
+  const dialog = wrapper.get('[role=dialog]')
+  expect(dialog.text()).toContain('personal-one')
+  expect(dialog.text()).toContain('new-one')
+  expect(dialog.findAll('button')).toHaveLength(1)
+  await click('取消')
+  api.ReviewRemoval.mockResolvedValue({ personal: [], unregistered: [], modified: ['changes'], token: 'checked' })
+  await click('卸载插件')
+  expect(wrapper.get('[role=alert]').text()).toContain('changes')
   await click('取消')
   expect(api.Remove).not.toHaveBeenCalled()
-  const confirm = async () => {
-    const buttons = wrapper.findAll('button').filter((b) => b.text() === '卸载插件')
-    await buttons[buttons.length - 1].trigger('click')
-    await flushPromises()
-  }
   await click('卸载插件')
-  api.Remove.mockRejectedValueOnce(Error('duplicate_name'))
-  await confirm()
-  expect(wrapper.text()).toContain(zh.plugins.duplicate_name)
-  await wrapper.get('input').setValue('本地技能')
-  const local = new Plugin({ ...fixture(), name: '本地技能', id: 'local' })
-  api.Remove.mockResolvedValue(new Catalog({ plugins: [local], focus: 'local' }))
-  await confirm()
-  expect(api.Remove).toHaveBeenLastCalledWith('p', '', '本地技能')
-  await click('插件管理')
-  expect(wrapper.text()).not.toContain('本地技能')
-  await click('自建')
-  expect(wrapper.text()).toContain('本地技能')
+  api.Remove.mockResolvedValue(new Catalog())
+  await click('放弃修改并卸载')
+  expect(api.Remove).toHaveBeenCalledWith('p', '', 'checked')
+  wrapper.unmount()
+})
+
+it('scans on request, blocks colliding names and registers valid entries after review', async () => {
+  const { wrapper, click } = await render()
+  await click('详情')
+  expect(api.ScanLocalSkills).not.toHaveBeenCalled()
+  const good = { name: 'report', issue: '' }
+  api.ScanLocalSkills.mockResolvedValueOnce({ items: [good, { name: 'Report', issue: 'skill_path_conflict' }] })
+  await click('扫描本地技能')
+  expect(wrapper.get('[role=dialog]').text()).toContain(zh.plugins.skill_path_conflict)
+  await click('登记 1 个技能')
+  expect(api.RegisterLocalSkills).not.toHaveBeenCalled()
+  api.ScanLocalSkills.mockResolvedValueOnce({ token: 'latest', items: [good, { name: 'invalid', issue: 'invalid_skill' }] })
+  await click('重新扫描')
+  api.RegisterLocalSkills.mockResolvedValue(new Catalog({ plugins: [fixture()] }))
+  await click('登记 1 个技能')
+  expect(api.RegisterLocalSkills).toHaveBeenCalledWith('p', 'latest')
+  expect(wrapper.find('[role=dialog]').exists()).toBe(false)
   wrapper.unmount()
 })
 

@@ -10,19 +10,40 @@ import (
 
 type SharedSkills struct{ Home string }
 
-func (s SharedSkills) Path(id string) (string, error) {
-	if !d.ValidName(id) || !filepath.IsLocal(id) {
+func (s SharedSkills) Directory(plugin string) (string, error) {
+	if !d.ValidName(plugin) || !filepath.IsLocal(plugin) || plugin == "skills" || plugin == "bundles" {
 		return "", ErrInvalidSnapshot
 	}
-	return filepath.Join(s.Home, ".portico", "plugins", "skills", id), nil
+	return filepath.Join(s.Home, ".portico", "plugins", plugin, "skills"), nil
 }
 
-func (s SharedSkills) Check(id string) error {
-	dir, err := s.Path(id)
+func (s SharedSkills) Path(plugin, name string) (string, error) {
+	parent, err := s.Directory(plugin)
+	if err != nil || !d.ValidName(name) || !filepath.IsLocal(name) {
+		return "", ErrInvalidSnapshot
+	}
+	return filepath.Join(parent, name), nil
+}
+
+func (s SharedSkills) Entries(plugin string) ([]os.DirEntry, error) {
+	dir, err := s.Directory(plugin)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = safePath(s.Home, filepath.Join(".portico", "plugins", plugin, "skills")); os.IsNotExist(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, ErrInvalidSnapshot
+	}
+	return os.ReadDir(dir)
+}
+
+func (s SharedSkills) Check(plugin, name string) error {
+	dir, err := s.Path(plugin, name)
 	if err != nil {
 		return err
 	}
-	if _, err = safePath(s.Home, filepath.Join(".portico", "plugins", "skills", id, "SKILL.md")); err != nil {
+	if _, err = safePath(s.Home, filepath.Join(".portico", "plugins", plugin, "skills", name, "SKILL.md")); err != nil {
 		return ErrInvalidSnapshot
 	}
 	if info, e := os.Lstat(filepath.Join(dir, "SKILL.md")); e != nil || !info.Mode().IsRegular() {
@@ -31,13 +52,28 @@ func (s SharedSkills) Check(id string) error {
 	return nil
 }
 
-func (s SharedSkills) Load(id string) (d.Bundle, error) {
-	if err := s.Check(id); err != nil {
+func (s SharedSkills) Load(plugin, name string) (d.Bundle, error) {
+	if err := s.Check(plugin, name); err != nil {
 		return nil, err
 	}
-	dir, _ := s.Path(id)
-	b, err := readBundle(dir, &budget{})
+	dir, _ := s.Path(plugin, name)
+	return readShared(dir)
+}
+
+func (s SharedSkills) Legacy(id string) (d.Bundle, error) {
+	if !d.ValidName(id) {
+		return nil, ErrInvalidSnapshot
+	}
+	dir, err := safePath(s.Home, filepath.Join(".portico", "plugins", "skills", id))
 	if err != nil {
+		return nil, ErrInvalidSnapshot
+	}
+	return readShared(dir)
+}
+
+func readShared(dir string) (d.Bundle, error) {
+	b, err := readBundle(dir, &budget{})
+	if _, ok := b["SKILL.md"]; err != nil || !ok {
 		return nil, ErrInvalidSnapshot
 	}
 	return b, nil
@@ -126,13 +162,13 @@ func (tx *SkillTransaction) RemoveCopy(path, digest string) error {
 	})
 }
 
-func (tx *SkillTransaction) Replace(s SharedSkills, id, expected string, b d.Bundle) error {
-	dir, err := s.Path(id)
+func (tx *SkillTransaction) Replace(s SharedSkills, plugin, name, expected string, b d.Bundle, migrating bool) error {
+	dir, err := s.Path(plugin, name)
 	if err != nil {
 		return err
 	}
 	parent := s.Home
-	for _, part := range []string{".portico", "plugins", "skills"} {
+	for _, part := range []string{".portico", "plugins", plugin, "skills"} {
 		parent = filepath.Join(parent, part)
 		if err = os.Mkdir(parent, 0700); err != nil && !os.IsExist(err) {
 			return err
@@ -150,6 +186,9 @@ func (tx *SkillTransaction) Replace(s SharedSkills, id, expected string, b d.Bun
 	digest := b.Digest()
 	if expected == "" {
 		if _, e := os.Lstat(dir); e == nil {
+			if !migrating {
+				return errors.New("skill_path_conflict")
+			}
 			_, err = verifiedBundle(dir, digest)
 			return err
 		} else if !os.IsNotExist(e) {

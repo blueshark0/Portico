@@ -101,7 +101,7 @@ func TestConfirmOldScope(t *testing.T) {
 		sk, mc := cat.Plugins[0].Resources[0], cat.Plugins[0].Resources[1]
 		st, e := s.load()
 		check(t, e)
-		check(t, s.deliver(st, sk, "codex", false))
+		check(t, s.deliver(st, id, sk, "codex", false))
 		entry := s.entry(mc, "claude", "legacy")
 		check(t, entry.Commit("", true, func(digest string) error {
 			st.Written[key(mc.ID, "claude")] = receipt{ID: mc.ID, Key: "claude/docs", Digest: digest, Binding: "legacy", Server: st.Data[mc.ID].Server}
@@ -127,7 +127,7 @@ func TestConfirmOldScope(t *testing.T) {
 		check(t, e)
 		backups, e := filepath.Glob(filepath.Join(s.home, ".portico", "backups", "plugins-v1-*.json"))
 		check(t, e)
-		if len(backups) != 1 || readFile(t, backups[0]) != old || !strings.Contains(readFile(t, s.path()), `"Schema":4`) {
+		if len(backups) != 1 || readFile(t, backups[0]) != old || !strings.Contains(readFile(t, s.path()), `"Schema":5`) {
 			t.Fatal("missing original scope backup or migrated index")
 		}
 		if cat.Plugins[0].Resources[0].Written.Codex || cat.Plugins[0].Resources[0].Pending == nil || cat.Plugins[0].Resources[1].Pending == nil {
@@ -361,11 +361,14 @@ func TestDeleteKeepsPluginAndPersonalChoices(t *testing.T) {
 			_, e = s.Switch(id, "", false)
 			check(t, e)
 		}
-		cat, e = s.Remove(id, "", "")
+		if _, e = s.Remove(id, "", ""); e == nil {
+			t.Fatal("uninstalled personal skill")
+		}
+		cat, e = s.List()
 		check(t, e)
 		p = cat.Plugins[1]
-		if p.Enabled != on || p.ID == id || p.Resources[0].ID != pid || !p.Resources[0].Selected || p.Resources[0].Written.Any() != on {
-			t.Fatal("migration lost intent")
+		if p.Enabled != on || p.ID != id || p.item(pid) == nil || !p.item(pid).Selected || p.item(pid).Written.Any() != on {
+			t.Fatal("blocked uninstall changed selection")
 		}
 	}
 }

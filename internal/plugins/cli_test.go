@@ -472,14 +472,23 @@ func claudeReply(w http.ResponseWriter, r *http.Request, skillSeen, second, tool
 	if strings.Contains(string(data), "sample-skill") {
 		skillSeen.Store(true)
 	}
+	if bytes.Contains(data, []byte("mcp__portico__probe__echo")) && !bytes.Contains(data, []byte("toolu_probe")) {
+		sendClaudeReply(w, "mcp__portico__probe__echo", map[string]string{})
+	} else {
+		sendClaudeReply(w, "", nil)
+	}
+}
+
+func sendClaudeReply(w http.ResponseWriter, tool string, input map[string]string) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	event := func(kind, fields string) { fmt.Fprintf(w, "event: %s\ndata: {\"type\":%q,%s}\n\n", kind, kind, fields) }
 	event("message_start", `"message":{"id":"msg_test","role":"assistant","type":"message","model":"claude-sonnet-4-6","content":[],"usage":{"input_tokens":1,"output_tokens":1}}`)
 	reason := "end_turn"
-	if strings.Contains(string(data), "mcp__portico__probe__echo") && !strings.Contains(string(data), "toolu_probe") {
+	if tool != "" {
 		reason = "tool_use"
-		event("content_block_start", `"index":0,"content_block":{"type":"tool_use","id":"toolu_probe","name":"mcp__portico__probe__echo","input":{}}`)
-		event("content_block_delta", `"index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}`)
+		args, _ := json.Marshal(input)
+		event("content_block_start", fmt.Sprintf(`"index":0,"content_block":{"type":"tool_use","id":"toolu_probe","name":%q,"input":{}}`, tool))
+		event("content_block_delta", fmt.Sprintf(`"index":0,"delta":{"type":"input_json_delta","partial_json":%q}`, string(args)))
 	} else {
 		event("content_block_start", `"index":0,"content_block":{"type":"text","text":""}`)
 		event("content_block_delta", `"index":0,"delta":{"type":"text_delta","text":"done"}`)
@@ -608,5 +617,68 @@ func TestSharedGatewayOpenSessions(t *testing.T) {
 	assert(fresh, false, false)
 	if !cat.Plugins[0].Enabled || cat.Plugins[0].item(p.Resources[2].ID).Written != both {
 		t.Fatal("service deletion changed the remaining skill")
+	}
+}
+
+func TestLocalSkillReferences(t *testing.T) {
+	if os.Getenv("PORTICO_TEST_CLI") == "" {
+		t.Skip("opt in with PORTICO_TEST_CLI")
+	}
+	home := t.TempDir()
+	s := New(home, endpoint, nil)
+	main := skill("lark-im")
+	main.Source += "\n[Shared](../lark-shared/SKILL.md)"
+	shared := skill("lark-shared")
+	shared.Source += "\nsibling-marker"
+	cat, err := s.Save("", "References", main)
+	check(t, err)
+	cat, err = s.Save(cat.Focus, "", shared)
+	check(t, err)
+	base, err := s.shared().Path(cat.Focus, "lark-im")
+	check(t, err)
+	codex := openCodex(t, localCommand(t, home, "codex", "http://127.0.0.1:1")("app-server"))
+	raw, code := codex.call("skills/list", map[string]any{"cwds": []string{home}})
+	if code != 0 {
+		t.Fatal("skills/list", code)
+	}
+	var list struct {
+		Data []struct{ Skills []struct{ Name, Path string } }
+	}
+	check(t, json.Unmarshal(raw, &list))
+	found := false
+	for _, entry := range list.Data {
+		for _, sk := range entry.Skills {
+			if sk.Name == "lark-im" {
+				dir := filepath.Dir(sk.Path)
+				if dir != base || readFile(t, filepath.Join(dir, "..", "lark-shared", "SKILL.md")) != shared.Source {
+					t.Fatal("Codex cannot resolve sibling", dir)
+				}
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing Codex skill")
+	}
+	var observed atomic.Bool
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		if bytes.Contains(data, []byte("toolu_probe")) {
+			observed.Store(bytes.Contains(data, []byte("sibling-marker")))
+		} else {
+			for _, dir := range []string{base, filepath.Join(home, ".claude", "skills", "lark-im")} {
+				if bytes.Contains(data, []byte("Base directory for this skill: "+dir)) {
+					sendClaudeReply(w, "Read", map[string]string{"file_path": dir + "/../lark-shared/SKILL.md"})
+					return
+				}
+			}
+		}
+		sendClaudeReply(w, "", nil)
+	}))
+	defer mock.Close()
+	_, err = localCommand(t, home, "claude", mock.URL)("-p", "/lark-im", "--tools", "Read", "--allowedTools", "Read", "--max-turns", "3", "--no-session-persistence").Output()
+	check(t, err)
+	if !observed.Load() {
+		t.Fatal("Claude Read did not return sibling content")
 	}
 }

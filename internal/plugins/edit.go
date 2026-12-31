@@ -170,7 +170,7 @@ func (s *Service) Draft(id, rid string) (Draft, error) {
 		}
 		return v, nil
 	}
-	b, err := s.bundle(rid, data)
+	b, err := s.bundle(id, r.Name, data)
 	if err != nil {
 		return Draft{}, err
 	}
@@ -262,6 +262,10 @@ func (s *Service) Save(id, name string, v Draft) (Catalog, error) {
 			data.BundleDigest = prior.BundleDigest
 			if v.BaseDigest != "" {
 				data.BundleDigest = v.BaseDigest
+			}
+			if prev.Name != r.Name {
+				st.removeSkill(p.ID, prev.Name, data.BundleDigest)
+				data.BundleDigest = ""
 			}
 			for _, c := range clients {
 				if !p.enabledFor(*prev, c) && st.Written[key(r.ID, c)].ID != "" {
@@ -370,7 +374,7 @@ func (s *Service) Inspect(id, rid string) (string, error) {
 	if v.Server != nil {
 		return endpointHint(v), nil
 	}
-	b, err := s.bundle(rid, v)
+	b, err := s.bundle(id, r.Name, v)
 	if err != nil {
 		return "", err
 	}
@@ -414,7 +418,7 @@ func (s *Service) CheckDraft(id string, v Draft) (map[string]string, error) {
 			// 共享服务只占用网关命名空间，同名的外部连接不受影响。
 			continue
 		default:
-			cur, e := s.inspect(r, c)
+			cur, e := s.inspect(id, r, c)
 			if e != nil {
 				out[c] = "failed"
 			} else if cur != "" && cur != st.Written[key(r.ID, c)].Digest {

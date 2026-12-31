@@ -43,7 +43,6 @@ type Resource struct {
 }
 type Removal struct {
 	ResourceID string   `json:"resourceId"`
-	LocalName  string   `json:"localName"`
 	Skipped    []string `json:"skipped"`
 }
 type Plugin struct {
@@ -112,23 +111,24 @@ type receipt struct {
 	ID, Key, Digest, Binding string
 }
 type library struct {
-	Generation   string `json:",omitempty"`
-	hasState     bool
-	batch        *switchBatch
-	Unmanaged    map[int64]bool `json:",omitempty"`
-	legacy       map[int64]m.McpServer
-	original     []byte
-	removed      map[string]string
-	lastSaved    []byte
-	Sections     map[string]string
-	Failures     map[string]string
-	Schema       int
-	Next         int64
-	Plugins      []Plugin
-	Data         map[string]payload
-	Written      map[string]receipt
-	Gateway      map[string]string
-	Instructions d.Instructions
+	Generation    string `json:",omitempty"`
+	hasState      bool
+	batch         *switchBatch
+	Unmanaged     map[int64]bool `json:",omitempty"`
+	legacy        map[int64]m.McpServer
+	original      []byte
+	originalState []byte
+	removed       map[skillLocation]string
+	lastSaved     []byte
+	Sections      map[string]string
+	Failures      map[string]string
+	Schema        int
+	Next          int64
+	Plugins       []Plugin
+	Data          map[string]payload
+	Written       map[string]receipt
+	Gateway       map[string]string
+	Instructions  d.Instructions
 }
 type Service struct {
 	Legacy         LegacyStore
@@ -220,7 +220,8 @@ func (s *Service) readCatalog() (*library, error) {
 		}
 		if st.Schema < catalogSchema {
 			st.original = data
-		} else {
+		}
+		if st.Schema >= 4 {
 			st.lastSaved = data
 			if err = s.readSwitchState(&st); err != nil {
 				return nil, err

@@ -50,7 +50,7 @@ function resource(v: Draft, origin = 'custom') {
 function save(key: string, name: string, v: Draft) {
   const p = key ? find(key) : new Plugin({ id: id(), name: nameFor(name), kind: 'custom' })
   if (!key) catalog.plugins.push(p)
-  const r = resource(v, p.kind === 'custom' ? 'custom' : 'personal')
+  const r = resource(v, p.resources.find((item) => item.id === v.resourceId)?.origin || (p.kind === 'custom' ? 'custom' : 'personal'))
   p.resources = [...p.resources.filter((item) => item.id !== r.id), r]
   if (!key) p.enabled = r.selected
   return result(p.id)
@@ -214,20 +214,18 @@ export const pluginHandlers = {
     catalog.instructions = clone(v)
     for (const c of clients) if (v.clients[c]) catalog.sections[c] = v.text
   },
-  1625398179: (key: string, rid: string, name: string) => {
+  2959309831: (key: string) => ({ directory: '~/.portico/plugins/' + key + '/skills', token: key, items: [] }),
+  1998339731: (key: string) => result(key),
+  3567886305: (key: string) => ({
+    token: key,
+    personal: find(key).resources.filter((r) => r.origin === 'personal').map((r) => r.name),
+    modified: [],
+    unregistered: [],
+  }),
+  1625398179: (key: string, rid: string) => {
     const p = find(key)
-    if (rid) p.resources = p.resources.filter((r) => r.id !== rid)
-    else {
-      p.resources = p.resources.filter((r) => r.origin === 'personal')
-      if (p.resources.length) {
-        nameFor(name)
-        p.id = id()
-        for (const r of p.resources) r.origin = 'custom'
-      }
-      p.name = name
-      p.kind = 'custom'
-      p.source = new Input()
-    }
+    if (!rid && p.resources.some((r) => r.origin === 'personal')) throw new Error('personal_skills')
+    p.resources = rid ? p.resources.filter((r) => r.id !== rid) : []
     if (!p.resources.length) catalog.plugins = catalog.plugins.filter((q) => q.id !== key)
     return result(p.resources.length ? p.id : '')
   },

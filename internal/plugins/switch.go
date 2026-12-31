@@ -97,7 +97,7 @@ func (s *Service) planSwitch(st *library, ordered []*Plugin) *switchBatch {
 				if !p.Enabled {
 					releasing[dest] = true
 				} else {
-					cur, err := s.inspect(r, c)
+					cur, err := s.inspect(p.ID, r, c)
 					if err != nil || cur != "" && (!releasing[dest] || cur == linkReceipt(r.ID)) {
 						continue
 					}

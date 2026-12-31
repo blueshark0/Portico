@@ -47,7 +47,7 @@ func TestBatchSwitchHandoff(t *testing.T) {
 			check(t, err)
 			link, err := os.Readlink(path)
 			check(t, err)
-			if filepath.Base(link) != enable.Resources[0].ID {
+			if link != filepath.Join(s.home, ".portico", "plugins", enable.ID, "skills", "report") {
 				t.Fatal("wrong link owner")
 			}
 		}
@@ -119,9 +119,9 @@ func TestBatchSwitchRecovery(t *testing.T) {
 	st.batch = s.planSwitch(st, []*Plugin{disable, enable})
 	check(t, s.saveSwitchState(st))
 	for _, c := range clients {
-		check(t, s.attempt(st, disable.Resources[0], c, false))
+		check(t, s.attempt(st, disable.ID, disable.Resources[0], c, false))
 	}
-	check(t, s.attempt(st, enable.Resources[0], "claude", true))
+	check(t, s.attempt(st, enable.ID, enable.Resources[0], "claude", true))
 	s = New(s.home, endpoint, nil)
 	check(t, s.Start())
 	cat, err := s.List()
@@ -144,7 +144,7 @@ func TestBatchNeverClaimsPreexistingLink(t *testing.T) {
 	r := first.Resources[0]
 	path, err := s.shared().ClientPath("codex", r.Name, true)
 	check(t, err)
-	target, err := s.shared().Path(r.ID)
+	target, err := s.shared().Path(first.ID, r.Name)
 	check(t, err)
 	check(t, os.Symlink(target, path))
 	st, err := s.load()
@@ -197,7 +197,7 @@ func TestBatchSwitchRejectsDamagedState(t *testing.T) {
 		check(t, e)
 		link, e := os.Readlink(path)
 		check(t, e)
-		if filepath.Base(link) != first.Resources[0].ID {
+		if link != filepath.Join(s.home, ".portico", "plugins", first.ID, "skills", "report") {
 			t.Fatal("changed link after validation failure")
 		}
 	}

@@ -13,7 +13,7 @@ func (s *Service) snapshot(p Plugin) map[string]string {
 		if r.Kind == "skill" {
 			switch r.Change {
 			case "update", "remove", "changedConflict", "removedConflict":
-				b, err := s.shared().Load(r.ID)
+				b, err := s.shared().Load(p.ID, r.Name)
 				if err != nil {
 					states[r.ID] = "unreadable"
 				} else {
@@ -22,7 +22,7 @@ func (s *Service) snapshot(p Plugin) map[string]string {
 			}
 		}
 		for _, c := range clients {
-			digest, e := s.inspect(r, c)
+			digest, e := s.inspect(p.ID, r, c)
 			if e != nil {
 				digest = "unreadable"
 			}
@@ -59,14 +59,14 @@ func reviewTargets(st *library, p *Plugin, states map[string]string) {
 }
 
 func (s *Service) deleteUpstreamSkill(tx *skills.SkillTransaction, st *library, p *Plugin, r Resource) error {
-	target, err := s.shared().Path(r.ID)
+	target, err := s.shared().Path(p.ID, r.Name)
 	if err != nil {
 		return err
 	}
 	for _, c := range clients {
 		k := key(r.ID, c)
 		if rec, ok := st.Written[k]; ok {
-			cur, e := s.inspect(r, c)
+			cur, e := s.inspect(p.ID, r, c)
 			if e != nil {
 				return e
 			}
@@ -86,10 +86,7 @@ func (s *Service) deleteUpstreamSkill(tx *skills.SkillTransaction, st *library, 
 		}
 		delete(st.Failures, k)
 	}
-	if st.removed == nil {
-		st.removed = map[string]string{}
-	}
-	st.removed[r.ID] = st.Data[r.ID].Baseline
+	st.removeSkill(p.ID, r.Name, st.Data[r.ID].Baseline)
 	delete(st.Data, r.ID)
 	delete(st.Failures, r.ID)
 	p.Resources = slices.DeleteFunc(p.Resources, func(v Resource) bool { return v.ID == r.ID })

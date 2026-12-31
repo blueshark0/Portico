@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	m "portico/internal/mcpgateway/domain"
@@ -18,7 +19,7 @@ func (s *Service) entry(r Resource, c, token string) proxy.PluginEntry {
 }
 func linkReceipt(id string) string { return "link:" + id }
 
-func (s *Service) inspect(r Resource, c string) (string, error) {
+func (s *Service) inspect(plugin string, r Resource, c string) (string, error) {
 	if r.Kind == "mcp" {
 		return s.entry(r, c, "").Digest()
 	}
@@ -38,7 +39,12 @@ func (s *Service) inspect(r Resource, c string) (string, error) {
 		if e != nil {
 			return "", e
 		}
-		expected, e := s.shared().Path(r.ID)
+		var expected string
+		if plugin == "" {
+			expected = filepath.Join(s.home, ".portico", "plugins", "skills", r.ID)
+		} else {
+			expected, e = s.shared().Path(plugin, r.Name)
+		}
 		if e == nil && target == expected {
 			return linkReceipt(r.ID), nil
 		}
@@ -103,7 +109,7 @@ func (s *Service) status(st *library, p *Plugin, r Resource, c string, checks st
 	if !want && rec.ID == "" {
 		return "off"
 	}
-	cur, err := s.inspect(r, c)
+	cur, err := s.inspect(p.ID, r, c)
 	switch {
 	case err != nil:
 		return "failed"
@@ -120,7 +126,7 @@ func (s *Service) status(st *library, p *Plugin, r Resource, c string, checks st
 		return s.agg.BoundStatus(rec.Binding)
 	case r.Kind == "skill":
 		if _, ok := checks.skills[r.ID]; !ok {
-			checks.skills[r.ID] = s.shared().Check(r.ID)
+			checks.skills[r.ID] = s.shared().Check(p.ID, r.Name)
 		}
 		if checks.skills[r.ID] != nil {
 			return "failed"
@@ -153,7 +159,7 @@ func (s *Service) bind(st *library) {
 				if !p.enabledFor(r, c) || rec.Binding == "" || rec.ID != r.ID || rec.Key != c+"/"+r.target(c) {
 					continue
 				}
-				cur, err := s.inspect(r, c)
+				cur, err := s.inspect(p.ID, r, c)
 				if err == nil && cur != "" && cur == rec.Digest {
 					if rec.Server != nil {
 						entries[rec.Binding] = *rec.Server
@@ -184,7 +190,7 @@ func (s *Service) Start() error {
 				if st.Written[k].Binding == "" || st.Failures[k] != "" {
 					continue
 				}
-				if e := s.attempt(st, r, c, false); e == nil {
+				if e := s.attempt(st, p.ID, r, c, false); e == nil {
 					continue
 				}
 				if err = s.persist(st); err != nil {
@@ -271,7 +277,7 @@ func (s *Service) List() (Catalog, error) {
 }
 
 // 按客户端和资源分别保存回执，便于单独重试失败项。
-func (s *Service) deliver(st *library, r Resource, c string, want bool) error {
+func (s *Service) deliver(st *library, plugin string, r Resource, c string, want bool) error {
 	k := key(r.ID, c)
 	prev, ok := st.Written[k]
 	if !want && !ok {
@@ -316,16 +322,16 @@ func (s *Service) deliver(st *library, r Resource, c string, want bool) error {
 		}
 		return s.entry(r, c, next.Binding).Commit(prev.Digest, want, save)
 	}
-	return s.deliverLink(r, c, want, prev, save)
+	return s.deliverLink(plugin, r, c, want, prev, save)
 }
 
-func (s *Service) deliverLink(r Resource, c string, want bool, prev receipt, save func(string) error) (err error) {
+func (s *Service) deliverLink(plugin string, r Resource, c string, want bool, prev receipt, save func(string) error) (err error) {
 	store := s.shared()
-	target, err := store.Path(r.ID)
+	target, err := store.Path(plugin, r.Name)
 	if err != nil {
 		return err
 	}
-	cur, err := s.inspect(r, c)
+	cur, err := s.inspect(plugin, r, c)
 	if err != nil {
 		return err
 	}
@@ -333,7 +339,7 @@ func (s *Service) deliverLink(r Resource, c string, want bool, prev receipt, sav
 		return proxy.ErrEntryConflict
 	}
 	if want {
-		if err = store.Check(r.ID); err != nil {
+		if err = store.Check(plugin, r.Name); err != nil {
 			return err
 		}
 		if cur == linkReceipt(r.ID) {
@@ -361,10 +367,10 @@ func (s *Service) deliverLink(r Resource, c string, want bool, prev receipt, sav
 	return save(linkReceipt(r.ID))
 }
 
-func (s *Service) attempt(st *library, r Resource, c string, want bool) error {
+func (s *Service) attempt(st *library, plugin string, r Resource, c string, want bool) error {
 	k := key(r.ID, c)
 	delete(st.Failures, k)
-	err := s.deliver(st, r, c, want)
+	err := s.deliver(st, plugin, r, c, want)
 	if err != nil {
 		reason := "ioError"
 		if errors.Is(err, proxy.ErrEntryConflict) {
@@ -439,7 +445,7 @@ func (s *Service) deliverPlugin(st *library, p *Plugin, onlyID, client string) [
 				continue
 			}
 			want := p.enabledFor(r, c)
-			if err := s.attempt(st, r, c, want && r.Kind == "skill"); err != nil {
+			if err := s.attempt(st, p.ID, r, c, want && r.Kind == "skill"); err != nil {
 				notes = append(notes, deliveryNotice(c, r.target(c), err))
 			}
 		}

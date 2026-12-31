@@ -88,12 +88,15 @@ func TestUpdateKeepsPluginAndPersonalIdentity(t *testing.T) {
 	if !v.Update || !v.Plugin.Enabled || r.ID != cat.Plugins[0].Resources[1].ID || !r.Selected || r.Origin != "personal" || r.Change != "nameConflict" || r.Title != personal.Title {
 		t.Fatal("lost scope or replaced personal skill in preview")
 	}
-	cat, err = s.Apply(ctx, v.Token, "", nil)
+	if _, err = s.Apply(ctx, v.Token, "", nil); err == nil {
+		t.Fatal("accepted same-name update")
+	}
+	cat, err = s.List()
 	check(t, err)
 	if !v.Plugin.Archived || !cat.Plugins[0].Archived {
 		t.Fatal("source update lost archive state")
 	}
-	body, err := s.Inspect(cat.Focus, r.ID)
+	body, err := s.Inspect(v.Plugin.ID, r.ID)
 	check(t, err)
 	if body != personal.Source || len(cat.Plugins[0].Resources) != 2 {
 		t.Fatal("replaced same-name personal skill")
@@ -103,7 +106,7 @@ func TestUpdateKeepsPluginAndPersonalIdentity(t *testing.T) {
 	if err = os.Symlink(other, path); err != nil {
 		t.Skipf("symlink not available: %v", err)
 	}
-	if _, err = s.Preview(ctx, Import{UpdateID: cat.Focus}); err == nil {
+	if _, err = s.Preview(ctx, Import{UpdateID: v.Plugin.ID}); err == nil {
 		t.Fatal("changed canonical source under existing owner")
 	}
 }
@@ -186,8 +189,9 @@ func TestUpdateDoesNotAdoptMatchingExternalEdit(t *testing.T) {
 	if cat.Plugins[0].Resources[0].Status["claude"] != "pending" || readFile(t, filepath.Join(dest, "SKILL.md")) != skill("notes").Source {
 		t.Fatal("conflict was partially applied")
 	}
-	_, err = s.Remove(cat.Focus, "", "")
-	check(t, err)
+	if _, err = s.Remove(cat.Focus, "", ""); err == nil {
+		t.Fatal("accepted unconfirmed removal")
+	}
 	if readFile(t, filepath.Join(dest, "template")) != "v2" {
 		t.Fatal("removed external edit")
 	}

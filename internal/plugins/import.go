@@ -404,6 +404,21 @@ func (s *Service) review(st *library, in Import, pub publication, selected map[s
 		}
 		out.Plugin.Resources = append(out.Plugin.Resources, r)
 	}
+	if out.Update {
+		entries, err := s.shared().Entries(out.Plugin.ID)
+		if err != nil {
+			return Preview{}, err
+		}
+		occupied := map[string]bool{}
+		for _, entry := range entries {
+			occupied[strings.ToLower(entry.Name())] = true
+		}
+		for i, r := range out.Plugin.Resources {
+			if r.Kind == "skill" && r.Change == "add" && occupied[strings.ToLower(r.Name)] {
+				out.Plugin.Resources[i].Change = "nameConflict"
+			}
+		}
+	}
 	// 深拷贝表单和预览，防止调用方在确认前改写操作或授权引用。
 	targets := s.snapshot(out.Plugin)
 	reviewTargets(st, &out.Plugin, targets)
@@ -527,11 +542,16 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			changed[r.ID] = true
 		case "remove":
 			deleted = append(deleted, r)
-		case "changedConflict", "removedConflict", "nameConflict":
+		case "nameConflict":
+			return Catalog{}, fmt.Errorf("skill_path_conflict · %s", r.Name)
+		case "changedConflict", "removedConflict":
 			notes = append(notes, r.Name+" · "+action+"Reason")
 		case "keep", "skip":
 			notes = append(notes, r.Name+" · "+action)
 		}
+	}
+	if err = s.checkSkillPaths(st); err != nil {
+		return Catalog{}, err
 	}
 	var drafts []Draft
 	if plan.input.Source.Kind == "manual" {
@@ -571,7 +591,7 @@ func (s *Service) Apply(ctx context.Context, token, name string, choices map[str
 			if r.Kind == "mcp" || !p.enabledFor(r, c) || r.Pending != nil || p.Pending != nil {
 				continue
 			}
-			if err = s.attempt(st, r, c, true); err != nil {
+			if err = s.attempt(st, p.ID, r, c, true); err != nil {
 				notes = append(notes, deliveryNotice(c, r.target(c), err))
 			}
 		}

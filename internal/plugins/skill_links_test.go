@@ -17,7 +17,7 @@ func TestSharedSkillLinks(t *testing.T) {
 	cat, err := s.Save("", "demo", draft)
 	check(t, err)
 	r := cat.Plugins[0].Resources[0]
-	target := filepath.Join(s.home, ".portico", "plugins", "skills", r.ID)
+	target := filepath.Join(s.home, ".portico", "plugins", cat.Focus, "skills", r.Name)
 	file := filepath.Join(target, "assets", "example")
 	original, err := os.Stat(file)
 	check(t, err)
@@ -106,6 +106,14 @@ func TestSkillUpdateMatrix(t *testing.T) {
 	before, e := s.load()
 	check(t, e)
 	want := map[string]string{"upgrade": "update", "retire": "remove", "mine": "same", "changed": "changedConflict", "removed": "removedConflict", "personal": "keep", "duplicate": "nameConflict", "fresh": "add"}
+	v, err = s.Preview(t.Context(), Import{UpdateID: id})
+	check(t, err)
+	index := readFile(t, s.path())
+	if _, err = s.Apply(t.Context(), v.Token, "", nil); err == nil || readFile(t, s.path()) != index {
+		t.Fatal("accepted personal name conflict")
+	}
+	check(t, os.Remove(src("duplicate")))
+	want["duplicate"] = "keep"
 	for range 2 {
 		s = New(s.home, endpoint, nil)
 		v, e = s.Preview(t.Context(), Import{UpdateID: id})
@@ -156,7 +164,7 @@ func TestSkillUpdateMatrix(t *testing.T) {
 				}
 			}
 		}
-		if _, e := os.Lstat(filepath.Join(s.home, ".portico", "plugins", "skills", ids["retire"])); !os.IsNotExist(e) {
+		if _, e := os.Lstat(filepath.Join(s.home, ".portico", "plugins", id, "skills", "retire")); !os.IsNotExist(e) {
 			t.Fatal("orphaned directory")
 		}
 	}
@@ -236,7 +244,7 @@ func TestMigrateSkillCopies(t *testing.T) {
 			check(t, s.Start())
 			index := readFile(t, s.path())
 			check(t, New(s.home, endpoint, nil).Start())
-			if !strings.Contains(index, `"Schema":4`) || index != readFile(t, s.path()) {
+			if !strings.Contains(index, `"Schema":5`) || index != readFile(t, s.path()) {
 				t.Fatal("migration was not idempotent")
 			}
 			cat, e := s.List()
@@ -248,7 +256,7 @@ func TestMigrateSkillCopies(t *testing.T) {
 					if e == nil || readFile(t, filepath.Join(path, "SKILL.md")) != skill("sample").Source+" edited" || cat.Plugins[0].Resources[0].Status[c] != "conflict" {
 						t.Fatal("replaced local changes")
 					}
-				} else if e != nil || dst != filepath.Join(s.home, ".portico", "plugins", "skills", "rid") {
+				} else if e != nil || dst != filepath.Join(s.home, ".portico", "plugins", "p", "skills", "sample") {
 					t.Fatal("not migrated", dst, e)
 				}
 			}

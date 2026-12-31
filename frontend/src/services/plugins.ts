@@ -1,6 +1,8 @@
 export * as api from '../../bindings/portico/internal/interfaces/wails/pluginsfacade'
 export {
   Catalog,
+  LocalScan,
+  RemovalReview,
   Document,
   Draft,
   Import,

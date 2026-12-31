@@ -15,6 +15,15 @@ import (
 	skills "portico/internal/skills/infrastructure"
 )
 
+func testBundle(s *Service, st *library, id string, v payload) (d.Bundle, error) {
+	for _, p := range st.Plugins {
+		if r := p.item(id); r != nil {
+			return s.bundle(p.ID, r.Name, v)
+		}
+	}
+	return nil, skills.ErrInvalidSnapshot
+}
+
 func legacyCatalogJSON(t *testing.T, s *Service, st *library, version int) string {
 	t.Helper()
 	old := *st
@@ -22,7 +31,7 @@ func legacyCatalogJSON(t *testing.T, s *Service, st *library, version int) strin
 	old.Data = maps.Clone(st.Data)
 	for id, v := range old.Data {
 		if v.BundleDigest != "" {
-			b, err := s.bundle(id, v)
+			b, err := testBundle(s, st, id, v)
 			check(t, err)
 			v.Bundle, v.BundleDigest = b, ""
 			old.Data[id] = v
@@ -36,7 +45,7 @@ func legacyCatalogJSON(t *testing.T, s *Service, st *library, version int) strin
 func editStoredSkill(t *testing.T, s *Service, st *library, id, source string) {
 	t.Helper()
 	v := st.Data[id]
-	b, err := s.bundle(id, v)
+	b, err := testBundle(s, st, id, v)
 	check(t, err)
 	b["SKILL.md"] = d.File{Data: []byte(source)}
 	v.Bundle = b
@@ -68,10 +77,10 @@ func TestMigrateEmbeddedSkills(t *testing.T) {
 	put(t, s.path(), old)
 	check(t, s.Start())
 	index := readFile(t, s.path())
-	if len(index) >= 10000 || strings.Contains(index, `"Bundle":`) || !strings.Contains(index, `"Schema":4`) {
+	if len(index) >= 10000 || strings.Contains(index, `"Bundle":`) || !strings.Contains(index, `"Schema":5`) {
 		t.Fatal("index still contains skill data")
 	}
-	dir := filepath.Join(s.home, ".portico", "plugins", "skills", r.ID)
+	dir := filepath.Join(s.home, ".portico", "plugins", p.ID, "skills", r.Name)
 	if readFile(t, filepath.Join(dir, "SKILL.md")) != draft.Source || readFile(t, filepath.Join(dir, "bin", "run")) != "x" {
 		t.Fatal("did not preserve original files")
 	}
@@ -159,7 +168,7 @@ func TestDamagedBundleIsIsolated(t *testing.T) {
 	cat, err = s.Save(id, "", server("docs"))
 	check(t, err)
 	mid := cat.Plugins[0].Resources[1].ID
-	path := filepath.Join(s.home, ".portico", "plugins", "skills", rid, "SKILL.md")
+	path := filepath.Join(s.home, ".portico", "plugins", id, "skills", "notes", "SKILL.md")
 	check(t, os.Rename(path, path+".missing"))
 	check(t, New(s.home, endpoint, nil).Start())
 	_, err = s.List()
@@ -204,7 +213,7 @@ func TestSharedSkillLifetime(t *testing.T) {
 	second, err := s.Save("", "two", draft)
 	check(t, err)
 	other := second.Plugins[1].Resources[0].ID
-	root := filepath.Join(s.home, ".portico", "plugins", "skills")
+	root := filepath.Join(s.home, ".portico", "plugins")
 	entries, err := os.ReadDir(root)
 	check(t, err)
 	if len(entries) != 2 {
@@ -221,11 +230,11 @@ func TestSharedSkillLifetime(t *testing.T) {
 	}
 	_, err = s.Remove(second.Focus, "", "")
 	check(t, err)
-	if _, err := os.Stat(filepath.Join(root, other)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, second.Focus, "skills", "notes")); !os.IsNotExist(err) {
 		t.Fatal("unreferenced skill retained")
 	}
 	before := readFile(t, s.path())
-	path := filepath.Join(root, rid, "SKILL.md")
+	path := filepath.Join(root, first.Focus, "skills", "notes", "SKILL.md")
 	put(t, path, "personal")
 	if _, err = s.Save(first.Focus, "", draft); err == nil || readFile(t, s.path()) != before {
 		t.Fatal("overwrote changed directory")
@@ -280,7 +289,7 @@ func TestUnsafeBundlePaths(t *testing.T) {
 		}
 	}
 	put(t, s.path(), index)
-	root := filepath.Join(s.home, ".portico", "plugins", "skills")
+	root := filepath.Join(s.home, ".portico", "plugins", cat.Focus, "skills")
 	check(t, os.Rename(root, root+".saved"))
 	if err := os.Symlink(root+".saved", root); err != nil {
 		t.Skip(err)
@@ -293,9 +302,10 @@ func TestUnsafeBundlePaths(t *testing.T) {
 	if _, err = s.Save(cat.Focus, "", draft); err == nil || readFile(t, s.path()) != index {
 		t.Fatal("wrote through symlink")
 	}
-	_, err = s.Remove(cat.Focus, "", "")
-	check(t, err)
-	if readFile(t, filepath.Join(root+".saved", rid, "SKILL.md")) != skill("notes").Source {
+	if _, err = s.Remove(cat.Focus, "", ""); err == nil {
+		t.Fatal("unsafe uninstall")
+	}
+	if readFile(t, filepath.Join(root+".saved", "notes", "SKILL.md")) != skill("notes").Source {
 		t.Fatal("pruned through symlink")
 	}
 }

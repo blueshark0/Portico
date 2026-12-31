@@ -364,8 +364,9 @@ func TestStaleTargetsAndWholeSkillConflict(t *testing.T) {
 	if readFile(t, filepath.Join(home, ".codex", "skills", "docs", "templates", "b")) != "b1" {
 		t.Fatal("wrong restored version")
 	}
-	_, e = s.Remove(id, "", "")
-	check(t, e)
+	if _, e = s.Remove(id, "", ""); e == nil {
+		t.Fatal("accepted unconfirmed removal")
+	}
 	if readFile(t, filepath.Join(target, "a")) != "mine" {
 		t.Fatal("adopted user file")
 	}
@@ -407,7 +408,7 @@ func TestRemoveResumeAfterRestart(t *testing.T) {
 	}
 }
 
-func TestUninstallMigrateAndReinstall(t *testing.T) {
+func TestBlockedUninstallRetryAndReinstall(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
 	s := New(home, endpoint, nil)
 	put(t, filepath.Join(root, "skills", "prep", "SKILL.md"), skill("prep").Source)
@@ -426,58 +427,31 @@ func TestUninstallMigrateAndReinstall(t *testing.T) {
 	cat, e := s.Save(id, "", skill("minutes"))
 	check(t, e)
 	personal := cat.Plugins[0].Resources[1].ID
-	_, e = s.Save("", "Notion（本地）", skill("other"))
-	check(t, e)
 	before := readFile(t, s.path())
-	if _, e = s.Remove(id, "", ""); e == nil || readFile(t, s.path()) != before {
-		t.Fatal("name collision changed state")
+	if _, e = s.Remove(id, "", ""); e == nil || before != readFile(t, s.path()) {
+		t.Fatal("uninstall bypassed personal skills")
 	}
-	path := filepath.Join(home, ".codex", "skills")
-	loc := filepath.Join(path, "minutes", "SKILL.md")
-	original, e := os.Stat(loc)
+	_, e = s.Remove(id, personal, "")
 	check(t, e)
+	path := filepath.Join(home, ".codex", "skills")
 	if os.Geteuid() != 0 {
 		check(t, os.Chmod(path, 0500))
 		defer os.Chmod(path, 0700)
-		cat, e = s.Remove(id, "", "Personal")
+		cat, e = s.Remove(id, "", "")
 		check(t, e)
-		if len(cat.Plugins) != 2 || cat.Plugins[0].Removing == nil {
-			t.Fatal("lost uninstall retry")
+		if len(cat.Plugins) != 1 || cat.Plugins[0].Removing == nil {
+			t.Fatal("expected pending uninstall")
 		}
 		check(t, os.Chmod(path, 0700))
+		s = New(home, endpoint, nil)
 	}
-	s = New(home, endpoint, nil)
-	cat, e = s.Remove(id, "", "Personal")
+	cat, e = s.Remove(id, "", "")
 	check(t, e)
-	local := cat.Focus
-	st, e := s.load()
-	check(t, e)
-	p := st.find(local)
-	if local == id || p.Kind != "custom" || p.item(personal).Origin != "custom" || !p.item(personal).Selected || !p.Enabled || st.find(id) != nil {
-		t.Fatal("lost ownership or pause")
+	if len(cat.Plugins) != 0 {
+		t.Fatal("unexpected migration")
 	}
-	_, e = s.Rename(local, "Mine")
-	check(t, e)
-	_, e = s.Save(local, "", server("docs"))
-	check(t, e)
-	_, e = s.Save(local, "", skill("draft"))
-	check(t, e)
-	if _, e = s.Draft(local, personal); e != nil {
-		t.Fatal(e)
-	}
-	newID := install()
-	if newID == id || newID == local {
-		t.Fatal("reused id")
-	}
-	after, e := os.Stat(loc)
-	check(t, e)
-	if !os.SameFile(original, after) {
-		t.Fatal("redistributed personal skill")
-	}
-	cat, e = s.Remove(newID, "", "")
-	check(t, e)
-	if len(cat.Plugins) != 2 {
-		t.Fatal("unnecessary local plugin")
+	if install() == id {
+		t.Fatal("reused plugin ID")
 	}
 }
 

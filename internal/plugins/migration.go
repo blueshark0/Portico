@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -24,6 +25,12 @@ type LegacyStore interface {
 func (s *Service) load() (*library, error) {
 	st, err := s.readCatalog()
 	if err == nil && st.Schema >= 2 && st.Schema < catalogSchema {
+		for i := range st.Plugins {
+			p := &st.Plugins[i]
+			if p.Removing != nil && p.Removing.ResourceID == "" && slices.ContainsFunc(p.Resources, func(r Resource) bool { return r.Origin == "personal" }) {
+				p.Removing = nil
+			}
+		}
 		err = s.persist(st)
 	}
 	if err != nil || s.Legacy == nil {
@@ -115,7 +122,7 @@ func (s *Service) validReceipts(st *library) bool {
 				}
 				destinations[dest] = true
 				if r.Kind == "skill" {
-					if rec.Binding != "" || rec.Server != nil || st.Schema == catalogSchema && rec.Digest != linkReceipt(r.ID) {
+					if rec.Binding != "" || rec.Server != nil || st.Schema >= 4 && rec.Digest != linkReceipt(r.ID) {
 						return false
 					}
 					continue
@@ -248,10 +255,11 @@ func decodeCatalog(data []byte, st *library) error {
 	ids := map[string]bool{}
 	servers := map[int64]bool{}
 	for _, p := range st.Plugins {
-		if p.ID == "" || ids[p.ID] || strings.TrimSpace(p.Name) == "" {
+		if !d.ValidName(p.ID) || p.ID == "skills" || p.ID == "bundles" || ids[p.ID] || strings.TrimSpace(p.Name) == "" {
 			return invalid
 		}
 		ids[p.ID] = true
+		skillNames := map[string]bool{}
 		for _, r := range p.Resources {
 			v, ok := st.Data[r.ID]
 			if !ok || r.ID == "" || ids[r.ID] || r.Name == "" {
@@ -283,6 +291,11 @@ func decodeCatalog(data []byte, st *library) error {
 				}
 				servers[id] = true
 			case "skill":
+				name := strings.ToLower(r.Name)
+				if skillNames[name] {
+					return invalid
+				}
+				skillNames[name] = true
 				if !d.ValidName(r.ID) || !d.ValidName(r.Name) || v.Server != nil || r.LegacyID != 0 {
 					return invalid
 				}

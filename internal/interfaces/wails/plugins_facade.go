@@ -32,8 +32,17 @@ func (f *PluginsFacade) SwitchPlugins(changes map[string]bool) (p.Catalog, error
 func (f *PluginsFacade) Retry(id, rid, client string) (p.Catalog, error) {
 	return f.service.Retry(id, rid, client)
 }
-func (f *PluginsFacade) Remove(id, rid, localName string) (p.Catalog, error) {
-	return f.service.Remove(id, rid, localName)
+func (f *PluginsFacade) ScanLocalSkills(id string) (p.LocalScan, error) {
+	return f.service.ScanLocalSkills(id)
+}
+func (f *PluginsFacade) RegisterLocalSkills(id, token string) (p.Catalog, error) {
+	return f.service.RegisterLocalSkills(id, token)
+}
+func (f *PluginsFacade) ReviewRemoval(id string) (p.RemovalReview, error) {
+	return f.service.ReviewRemoval(id)
+}
+func (f *PluginsFacade) Remove(id, rid, token string) (p.Catalog, error) {
+	return f.service.Remove(id, rid, token)
 }
 func (f *PluginsFacade) Preview(ctx context.Context, in p.Import) (p.Preview, error) {
 	return f.service.Preview(ctx, in)
