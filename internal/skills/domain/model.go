@@ -61,6 +61,11 @@ type Catalog struct {
 	Issues       map[string]string `json:"issues"`
 }
 
+type MarketplaceEntry struct {
+	Name   string `json:"name"`
+	Subdir string `json:"subdir"`
+}
+
 type Input struct {
 	Kind     string `json:"kind"`
 	Location string `json:"location"`

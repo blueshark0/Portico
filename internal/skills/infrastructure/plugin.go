@@ -17,12 +17,35 @@ import (
 // Publication 汇集清单和默认路径中的资源，不拉取远程 marketplace 条目。
 type Publication struct {
 	Input                              d.Input
+	Marketplace                        []d.MarketplaceEntry
 	Name, Version, Revision, Publisher string
 	Bundles                            map[string]d.Bundle
 	Servers                            map[string][]json.RawMessage
 }
 
-func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
+func marketplaceEntries(root, dir string) ([]d.MarketplaceEntry, error) {
+	dirs, _, err := pluginDirs(dir)
+	if err != nil {
+		return nil, err
+	}
+	var entries []d.MarketplaceEntry
+	seen := map[string]bool{}
+	for _, name := range slices.Sorted(maps.Keys(dirs)) {
+		path := dirs[name]
+		if path == dir || seen[path] {
+			continue
+		}
+		subdir, err := filepath.Rel(root, path)
+		if err != nil || !filepath.IsLocal(subdir) {
+			return nil, errors.New("invalid_root")
+		}
+		seen[path] = true
+		entries = append(entries, d.MarketplaceEntry{Name: name, Subdir: filepath.ToSlash(subdir)})
+	}
+	return entries, nil
+}
+
+func ReadPlugin(ctx context.Context, in d.Input, entry *d.MarketplaceEntry) (Publication, error) {
 	var out Publication
 	in.Location = strings.TrimSpace(in.Location)
 	if in.Subdir != "" {
@@ -89,6 +112,18 @@ func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
 	dir, err := safePath(root, in.Subdir)
 	if err != nil {
 		return out, err
+	}
+	if entry != nil {
+		entries, err := marketplaceEntries(root, dir)
+		if err != nil || !slices.Contains(entries, *entry) {
+			return out, errors.New("invalid_marketplace_entry")
+		}
+		in.Subdir = entry.Subdir
+		out.Input = in
+		dir, err = safePath(root, in.Subdir)
+		if err != nil {
+			return out, err
+		}
 	}
 	paths := map[string]bool{}
 	out.Servers = map[string][]json.RawMessage{}
@@ -161,7 +196,11 @@ func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
 			return out, errors.New("missing_manifest")
 		}
 	}
-	if out.Name == "" {
+	if entry != nil && out.Name != "" && out.Name != entry.Name {
+		return out, errors.New("invalid_manifest")
+	}
+	hasManifest := out.Name != ""
+	if !hasManifest {
 		var pkg struct{ Name, Version string }
 		if ok, e := manifest(dir, "package.json", &pkg); ok && e == nil {
 			out.Publisher = pkg.Name
@@ -219,7 +258,10 @@ func ReadPlugin(ctx context.Context, in d.Input) (Publication, error) {
 			out.Bundles[h.Name] = b
 		}
 	}
-	return out, nil
+	if entry == nil && !hasManifest && len(out.Bundles) == 0 && len(out.Servers) == 0 {
+		out.Marketplace, err = marketplaceEntries(root, dir)
+	}
+	return out, err
 }
 func pathsOf(raw json.RawMessage, out *[]string) error {
 	var single string

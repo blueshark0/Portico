@@ -22,19 +22,22 @@ import (
 )
 
 type Import struct {
-	Source   d.Input `json:"source"`
-	Config   string  `json:"config"`
-	Name     string  `json:"name"`
-	Items    []Draft `json:"items"`
-	UpdateID string  `json:"updateId"`
+	Entry    *d.MarketplaceEntry `json:"entry,omitempty"`
+	Source   d.Input             `json:"source"`
+	Config   string              `json:"config"`
+	Name     string              `json:"name"`
+	Items    []Draft             `json:"items"`
+	UpdateID string              `json:"updateId"`
 }
 type Preview struct {
-	ServerChoices []ServerChoice `json:"serverChoices,omitempty"`
-	Token         string         `json:"token"`
-	Plugin        Plugin         `json:"plugin"`
-	Update        bool           `json:"update"`
+	Marketplace   []d.MarketplaceEntry `json:"marketplace,omitempty"`
+	ServerChoices []ServerChoice       `json:"serverChoices,omitempty"`
+	Token         string               `json:"token"`
+	Plugin        Plugin               `json:"plugin"`
+	Update        bool                 `json:"update"`
 }
 type publication struct {
+	Marketplace         []d.MarketplaceEntry          `json:",omitempty"`
 	Variants            map[string]map[string]payload `json:",omitempty"`
 	Source              d.Input
 	Name, Version, Kind string
@@ -173,11 +176,15 @@ func read(ctx context.Context, in Import) (publication, error) {
 			}
 		}
 	default:
-		src, err := skills.ReadPlugin(ctx, in.Source)
+		src, err := skills.ReadPlugin(ctx, in.Source, in.Entry)
 		if err != nil {
 			return pub, errors.New("read_source")
 		}
 		pub.Source, pub.Name, pub.Version = src.Input, src.Name, src.Version
+		if len(src.Marketplace) > 0 {
+			pub.Marketplace = src.Marketplace
+			return pub, nil
+		}
 		if src.Revision != "" {
 			pub.Version = strings.TrimSpace(pub.Version + " " + src.Revision)
 		}
@@ -238,6 +245,7 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 			return Preview{}, errors.New("invalid_target")
 		}
 		in.Source = p.Source
+		in.Entry = nil
 	}
 	pub, err := read(ctx, in)
 	if err != nil {
@@ -247,6 +255,12 @@ func (s *Service) Preview(ctx context.Context, in Import) (Preview, error) {
 	defer s.mu.Unlock()
 	if s.pending != request {
 		return Preview{}, errors.New("stale")
+	}
+	if len(pub.Marketplace) > 0 {
+		if in.UpdateID != "" {
+			return Preview{}, errors.New("invalid_target")
+		}
+		return Preview{Marketplace: pub.Marketplace, Plugin: Plugin{Name: pub.Name, Source: pub.Source, Resources: []Resource{}}}, nil
 	}
 	return s.review(st, in, pub, nil)
 }

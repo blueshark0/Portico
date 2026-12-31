@@ -124,8 +124,18 @@ const draft = ref(new Draft()),
   manual = ref(false)
 const newGithubImport = () => new Import({ source: new Input({ kind: 'github' }) })
 const input = ref(newGithubImport()),
+  market = ref<Preview>(),
+  selectedEntry = ref<Import['entry']>(),
   review = ref<Preview>(),
   targets = ref<Record<string, boolean>>({})
+const installedEntries = computed(() => {
+  const source = market.value?.plugin.source
+  return new Set(
+    cat.value.plugins
+      .filter((p) => p.source.kind === source?.kind && p.source.location === source.location)
+      .map((p) => p.source.subdir),
+  )
+})
 const previousSource = computed(() => cat.value.plugins.find((p) => p.id === review.value?.plugin.id))
 function changeInput(kind: string) {
   input.value.source = new Input({ kind })
@@ -230,6 +240,7 @@ async function run(fn: () => Promise<void>) {
   }
 }
 function navigate(view: string, id = '') {
+  market.value = undefined
   screen.value = view
   current.value = id
   editing.value = false
@@ -258,13 +269,36 @@ onMounted(async () => {
   await refresh()
   if (screen.value === 'mcp') tab('mcp')
 })
+const backLabel = computed(() => {
+  if (screen.value === 'settings') return 'detail'
+  if (screen.value === 'preview' && market.value) return 'backMarketplace'
+  if (screen.value === 'marketplace' || (screen.value === 'preview' && !review.value?.update)) return 'backImport'
+  return 'overview'
+})
+function returnToMarketplace() {
+  screen.value = 'marketplace'
+  review.value = undefined
+  selectedEntry.value = undefined
+  error.value = ''
+}
 function back() {
+  if (screen.value === 'marketplace') {
+    market.value = undefined
+    screen.value = 'import'
+    notes.value = []
+    error.value = ''
+    return
+  }
   if (screen.value === 'editor' && manual.value) {
     screen.value = 'import'
     error.value = ''
     return
   }
   if (screen.value === 'preview') resetAuthorization()
+  if (screen.value === 'preview' && market.value) {
+    returnToMarketplace()
+    return
+  }
   if (screen.value === 'preview' && !review.value?.update) {
     screen.value = 'import'
     error.value = ''
@@ -497,7 +531,9 @@ function applyPreview() {
   void run(async () => {
     if (!review.value || unconfirmed.value || checking.value || pending.value || outdated.value || !actionable.value) return
     try {
-      accept(await api.Apply(review.value.token, review.value.plugin.name, targets.value), true)
+      const result = await api.Apply(review.value.token, review.value.plugin.name, targets.value)
+      accept(result, !market.value)
+      if (market.value) returnToMarketplace()
       grants.value = {}
     } catch (e) {
       const key = getErrorMessage(e, '')
@@ -516,9 +552,16 @@ function showPreview(v: Preview) {
   targets.value = Object.fromEntries(v.plugin.resources.map((r) => [r.id, r.overrideNotice !== 'overrideConfirm' && r.selected]))
   screen.value = 'preview'
 }
-function preview(p?: Plugin) {
+function preview(p?: Plugin, entry = selectedEntry.value) {
   void run(async () => {
-    const v = await api.Preview(p ? new Import({ updateId: p.id }) : input.value)
+    const request = p ? new Import({ updateId: p.id }) : input.value
+    const v = await api.Preview(market.value ? new Import({ source: market.value.plugin.source, entry }) : request)
+    if (v.marketplace?.length) {
+      market.value = v
+      screen.value = 'marketplace'
+      return
+    }
+    selectedEntry.value = entry
     if (p) current.value = p.id
     showPreview(v)
   })
@@ -552,7 +595,7 @@ const hasIssue = (p: Plugin) =>
 <template>
   <section class="cs-page pg" :inert="busy" :aria-busy="busy" @click="menu = ''" @keydown.esc="menu = ''">
     <button v-if="!tabs.includes(screen)" class="pg-link pg-row pg-back" @click="back">
-      <ArrowLeft :size="15" />{{ tr(screen === 'settings' ? 'detail' : screen === 'preview' && !review?.update ? 'backImport' : 'overview') }}
+      <ArrowLeft :size="15" />{{ tr(backLabel) }}
     </button>
     <p v-if="error && !confirm && !scope && !failed && !clientEditor" class="pg-alert" role="alert">{{ error }}</p>
     <div v-if="notes.length" class="pg-hint" role="status">
@@ -894,6 +937,29 @@ const hasIssue = (p: Plugin) =>
       </div>
     </template>
 
+    <template v-else-if="screen === 'marketplace' && market">
+      <h1 class="cs-page-title">{{ tr('choosePlugin') }}</h1>
+      <p class="pg-muted">{{ tr('marketplaceHint') }}</p>
+      <section class="cs-card pg-box pg-stack">
+        <div>
+          <h2 class="cs-section-title">{{ market.plugin.name }}</h2>
+          <small>{{ sourceLabel(market.plugin) }}</small>
+        </div>
+        <div v-for="entry in market.marketplace" :key="entry.subdir" class="pg-between">
+          <div>
+            <strong>{{ entry.name }}</strong>
+            <small>{{ entry.subdir }}</small>
+          </div>
+          <div class="pg-row">
+            <span v-if="installedEntries.has(entry.subdir)" class="pg-badge">{{ tr('imported') }}</span>
+            <button class="cs-btn" @click="preview(undefined, entry)">{{ tr('preview') }}</button>
+          </div>
+        </div>
+        <div class="pg-actions">
+          <button class="cs-btn cs-btn--primary" @click="navigate(originView)">{{ tr('finish') }}</button>
+        </div>
+      </section>
+    </template>
     <template v-else-if="screen === 'preview' && review?.serverChoices?.length">
       <h1 class="cs-page-title">{{ tr('chooseServerConfig') }}</h1>
       <p class="pg-muted">{{ tr('serverConfigHint') }}</p>

@@ -3,7 +3,7 @@ import { createI18n } from 'vue-i18n'
 import { it, describe, expect, vi, beforeEach } from 'vitest'
 import { openExternal } from '../src/utils/openExternal'
 import Index from '../src/components/Plugins/Index.vue'
-import { Catalog, Plugin, Resource, Clients, Preview, OAuthClient, ServerSettings, ServerOverride, SettingEntry } from '../src/services/plugins'
+import { Catalog, Plugin, Resource, Clients, Input, Preview, OAuthClient, ServerSettings, ServerOverride, SettingEntry } from '../src/services/plugins'
 import zh from '../src/locales/zh.json'
 import en from '../src/locales/en.json'
 
@@ -360,6 +360,47 @@ describe('plugin management', () => {
     api.Apply.mockResolvedValue(new Catalog())
     await click('导入插件')
     expect(api.Apply).toHaveBeenCalledWith('resolved', p.name, { 'mcp/chrome-devtools': true })
+    wrapper.unmount()
+  })
+  it('previews marketplace entries separately and returns to the list after import or cancellation', async () => {
+    const { wrapper, click } = await render()
+    const source = new Input({ kind: 'local', location: '/work/toolkit' })
+    const marketplace = [
+      { name: 'dev', subdir: 'plugins/dev' },
+      { name: 'team', subdir: 'plugins/team' },
+    ]
+    const dev = new Plugin({
+      name: 'dev',
+      source: new Input({ ...source, subdir: marketplace[0].subdir }),
+      resources: [new Resource({ id: 'skill/task', name: 'task', kind: 'skill' })],
+    })
+    api.Preview
+      .mockResolvedValueOnce(new Preview({ marketplace, plugin: new Plugin({ name: 'toolkit', source }) }))
+      .mockResolvedValueOnce(new Preview({ token: 'dev', plugin: dev }))
+      .mockResolvedValueOnce(new Preview({ token: 'team', plugin: new Plugin({ name: 'team' }), update: true }))
+    await click('添加')
+    await click('导入插件')
+    await wrapper.get('form input[type=checkbox]').setValue(true)
+    await wrapper.get('input[placeholder="/path/to/plugin"]').setValue(source.location)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('plugins/dev')
+    expect(wrapper.text()).toContain('plugins/team')
+    expect(api.Apply).not.toHaveBeenCalled()
+    await click(zh.plugins.preview)
+    expect(api.Preview.mock.calls[1][0]).toMatchObject({ source, entry: marketplace[0] })
+    await wrapper.get('input[aria-label="task"]').setValue(true)
+    api.Apply.mockResolvedValue(new Catalog({ plugins: [dev] }))
+    await click('导入插件')
+    expect(api.Apply).toHaveBeenCalledWith('dev', 'dev', { 'skill/task': true })
+    expect(wrapper.text()).toContain(zh.plugins.imported)
+    await wrapper.findAll('button').filter((b) => b.text() === zh.plugins.preview)[1].trigger('click')
+    await flushPromises()
+    expect(api.Preview.mock.calls[2][0]).toMatchObject({ source, entry: marketplace[1] })
+    await click(zh.plugins.backMarketplace)
+    await click(zh.plugins.backImport)
+    expect(wrapper.get<HTMLInputElement>('input[placeholder="/path/to/plugin"]').element.value).toBe(source.location)
+    expect(api.Apply).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
   it('keeps preview separate from commit and explains conflicts without client selectors', async () => {
