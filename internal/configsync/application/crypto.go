@@ -47,6 +47,15 @@ func (e *encryptedEnvelope) snapshotMeta() configsyncdomain.RemoteSnapshotMeta {
 	}
 }
 
+func (e encryptedEnvelope) metadata() []byte {
+	if e.SchemaVersion < 3 {
+		return nil
+	}
+	e.Ciphertext = ""
+	data, _ := json.Marshal(e)
+	return data
+}
+
 func EncryptSnapshot(
 	snapshot configsyncdomain.ConfigSnapshot,
 	passphrase string,
@@ -57,6 +66,9 @@ func EncryptSnapshot(
 	payload, err := json.Marshal(snapshot)
 	if err != nil {
 		return nil, configsyncdomain.RemoteSnapshotMeta{}, err
+	}
+	if base64.StdEncoding.EncodedLen(len(payload)+16) > configsyncdomain.MaxSnapshotBytes {
+		return nil, configsyncdomain.RemoteSnapshotMeta{}, ErrOversize
 	}
 	return sealEnvelope(payload, configsyncdomain.SchemaVersion, passphrase, deviceName, appVersion, now)
 }
@@ -92,8 +104,7 @@ func sealEnvelope(
 		return nil, configsyncdomain.RemoteSnapshotMeta{}, err
 	}
 
-	updatedAt := now.UTC().Format(time.RFC3339)
-	ciphertext := aead.Seal(nil, nonce, payload, nil)
+	updatedAt := now.UTC().Format(time.RFC3339Nano)
 	envelope := encryptedEnvelope{
 		SchemaVersion: schemaVersion,
 		UpdatedAt:     updatedAt,
@@ -102,9 +113,13 @@ func sealEnvelope(
 		KDF:           kdfName,
 		Salt:          base64.StdEncoding.EncodeToString(salt),
 		Nonce:         base64.StdEncoding.EncodeToString(nonce),
-		Ciphertext:    base64.StdEncoding.EncodeToString(ciphertext),
 	}
-	data, err := json.MarshalIndent(envelope, "", "  ")
+	ciphertext := aead.Seal(nil, nonce, payload, envelope.metadata())
+	envelope.Ciphertext = base64.StdEncoding.EncodeToString(ciphertext)
+	data, err := json.Marshal(envelope)
+	if len(data) > configsyncdomain.MaxSnapshotBytes {
+		return nil, configsyncdomain.RemoteSnapshotMeta{}, ErrOversize
+	}
 	if err != nil {
 		return nil, configsyncdomain.RemoteSnapshotMeta{}, err
 	}
@@ -124,16 +139,16 @@ func DecryptSnapshot(data []byte, passphrase string) (configsyncdomain.ConfigSna
 	}
 
 	salt, err := base64.StdEncoding.DecodeString(envelope.Salt)
-	if err != nil {
-		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, fmt.Errorf("云端配置文件损坏")
+	if err != nil || len(salt) != saltSize {
+		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, ErrInvalid
 	}
 	nonce, err := base64.StdEncoding.DecodeString(envelope.Nonce)
-	if err != nil {
-		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, fmt.Errorf("云端配置文件损坏")
+	if err != nil || len(nonce) != nonceSize {
+		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, ErrInvalid
 	}
 	ciphertext, err := base64.StdEncoding.DecodeString(envelope.Ciphertext)
 	if err != nil {
-		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, fmt.Errorf("云端配置文件损坏")
+		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, ErrInvalid
 	}
 
 	key, err := deriveKey(passphrase, salt)
@@ -149,9 +164,9 @@ func DecryptSnapshot(data []byte, passphrase string) (configsyncdomain.ConfigSna
 		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, err
 	}
 
-	plaintext, err := aead.Open(nil, nonce, ciphertext, nil)
+	plaintext, err := aead.Open(nil, nonce, ciphertext, envelope.metadata())
 	if err != nil {
-		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, fmt.Errorf("同步口令错误或云端文件损坏")
+		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, ErrPassphrase
 	}
 
 	var snapshot configsyncdomain.ConfigSnapshot
@@ -161,7 +176,10 @@ func DecryptSnapshot(data []byte, passphrase string) (configsyncdomain.ConfigSna
 		err = json.Unmarshal(plaintext, &snapshot)
 	}
 	if err != nil {
-		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, fmt.Errorf("云端配置文件损坏")
+		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, ErrInvalid
+	}
+	if envelope.SchemaVersion < 3 {
+		snapshot.Workspace = nil
 	}
 	return snapshot, envelope.snapshotMeta(), nil
 }
@@ -175,12 +193,15 @@ func ReadEnvelopeMeta(data []byte) (configsyncdomain.RemoteSnapshotMeta, error) 
 }
 
 func decodeEnvelope(data []byte) (encryptedEnvelope, error) {
+	if len(data) > configsyncdomain.MaxSnapshotBytes {
+		return encryptedEnvelope{}, ErrOversize
+	}
 	var envelope encryptedEnvelope
 	if err := json.Unmarshal(data, &envelope); err != nil {
-		return encryptedEnvelope{}, fmt.Errorf("云端配置文件损坏")
+		return encryptedEnvelope{}, ErrInvalid
 	}
-	if envelope.SchemaVersion == 0 || strings.TrimSpace(envelope.UpdatedAt) == "" || strings.TrimSpace(envelope.Ciphertext) == "" {
-		return encryptedEnvelope{}, fmt.Errorf("云端配置文件损坏")
+	if _, err := time.Parse(time.RFC3339Nano, envelope.UpdatedAt); err != nil || envelope.SchemaVersion < 1 || strings.TrimSpace(envelope.Ciphertext) == "" {
+		return encryptedEnvelope{}, ErrInvalid
 	}
 	return envelope, nil
 }

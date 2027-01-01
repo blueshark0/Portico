@@ -573,11 +573,12 @@ export const mockSyncSettings = {
 }
 
 export const mockRemoteSnapshotMeta = {
-  exists: false,
-  updatedAt: '0001-01-01T00:00:00.000Z',
-  deviceName: '',
-  appVersion: '',
-  schemaVersion: 0,
+  id: 'demo-' + 'a'.repeat(64),
+  exists: true,
+  updatedAt: new Date(Date.now() - 3600000).toISOString(),
+  deviceName: 'demo-device',
+  appVersion: '1.0.0',
+  schemaVersion: 3,
 }
 
 export const mockAppLogEntries = [

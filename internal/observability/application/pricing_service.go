@@ -22,6 +22,7 @@ const maxModelNameLength = 200
 var ErrInvalidCustomPrice = errors.New("自定义价格不合法")
 
 type CustomPriceStore interface {
+	SyncedOverrides(context.Context) (map[string]modelpricing.PricingEntry, error)
 	List(ctx context.Context) ([]observabilitydomain.CustomPrice, error)
 	Upsert(ctx context.Context, price observabilitydomain.CustomPrice) error
 	Delete(ctx context.Context, model string) error
@@ -53,7 +54,16 @@ func NewPricingService(pricing *modelpricing.Service, store CustomPriceStore, qu
 func (s *PricingService) LoadCustomPrices(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.reloadLocked(ctx)
+	overrides, err := s.store.SyncedOverrides(ctx)
+	if err != nil {
+		return err
+	}
+	prices, err := s.store.List(ctx)
+	if err != nil {
+		return err
+	}
+	s.pricing.ReplaceUserPrices(customPrices(prices), overrides)
+	return nil
 }
 
 func (s *PricingService) ListCustomPrices(ctx context.Context) ([]observabilitydomain.CustomPrice, error) {
@@ -163,6 +173,11 @@ func (s *PricingService) reloadLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.pricing.SetCustomPrices(customPrices(prices))
+	return nil
+}
+
+func customPrices(prices []observabilitydomain.CustomPrice) []modelpricing.CustomPrice {
 	custom := make([]modelpricing.CustomPrice, 0, len(prices))
 	for _, price := range prices {
 		custom = append(custom, modelpricing.CustomPrice{
@@ -173,8 +188,7 @@ func (s *PricingService) reloadLocked(ctx context.Context) error {
 			CacheWritePerMTok: price.CacheWritePerMTok,
 		})
 	}
-	s.pricing.SetCustomPrices(custom)
-	return nil
+	return custom
 }
 
 func normalizeCustomPrice(price observabilitydomain.CustomPrice) (observabilitydomain.CustomPrice, error) {
@@ -202,4 +216,41 @@ func normalizeCustomPrice(price observabilitydomain.CustomPrice) (observabilityd
 func perMTok(perToken float64) float64 {
 	// 换算为每百万 token 的美元单价后再四舍五入，避免显示浮点误差。
 	return math.Round(perToken*1_000_000*1_000_000) / 1_000_000
+}
+
+func (s *PricingService) Overrides() map[string]modelpricing.PricingEntry {
+	return s.pricing.Overrides()
+}
+
+func ValidatePrices(prices []observabilitydomain.CustomPrice) error {
+	seen := map[string]bool{}
+	for _, price := range prices {
+		normalized, err := normalizeCustomPrice(price)
+		if err != nil {
+			return err
+		}
+		key := strings.ToLower(normalized.Model)
+		if seen[key] || normalized.Model != price.Model {
+			return ErrInvalidCustomPrice
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+func (s *PricingService) RestorePrices(prices []observabilitydomain.CustomPrice, overrides map[string]modelpricing.PricingEntry, commit func() error) error {
+	if err := ValidatePrices(prices); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := commit(); err != nil {
+		return err
+	}
+	s.pricing.ReplaceUserPrices(customPrices(prices), overrides)
+	return nil
+}
+
+func (s *PricingService) IsLocalOverride(key string) bool {
+	return s.pricing.IsLocalOverride(key)
 }

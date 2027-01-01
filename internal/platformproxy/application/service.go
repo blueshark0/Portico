@@ -9,6 +9,7 @@ import (
 
 type Manager interface {
 	ProxyStatus() (platformproxydomain.Status, error)
+	ProxyConfigRevision() (string, error)
 	EnableProxy() error
 	DisableProxy() error
 }
@@ -34,6 +35,14 @@ func (s *Service) GetStatus(platform string) (platformproxydomain.Status, error)
 		return platformproxydomain.Status{}, err
 	}
 	return manager.ProxyStatus()
+}
+
+func (s *Service) ConfigRevision(platform string) (string, error) {
+	manager, err := s.manager(platform)
+	if err != nil {
+		return "", err
+	}
+	return manager.ProxyConfigRevision()
 }
 
 func (s *Service) Enable(platform string) error {

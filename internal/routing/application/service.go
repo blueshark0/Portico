@@ -314,6 +314,8 @@ func (s *Service) GetAppPreferences(ctx context.Context) (domain.AppPreferences,
 }
 
 func (s *Service) SaveAppPreferences(ctx context.Context, preferences domain.AppPreferences) (domain.AppPreferences, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	saved, err := s.repo.SaveAppPreferences(ctx, preferences)
 	if err != nil {
 		return domain.AppPreferences{}, err
@@ -325,6 +327,10 @@ func (s *Service) SaveAppPreferences(ctx context.Context, preferences domain.App
 // ReplaceAll 在同一事务中恢复偏好和快照中的平台配置，提交后再刷新缓存并发送通知。
 // 快照沿用原设备分配的供应商标识，要求非空且跨平台唯一。
 func (s *Service) ReplaceAll(ctx context.Context, preferences domain.AppPreferences, profiles ...domain.RouteProfile) error {
+	return s.ReplaceAllUsing(ctx, preferences, profiles, s.repo.ReplaceAll)
+}
+
+func (s *Service) ReplaceAllUsing(ctx context.Context, preferences domain.AppPreferences, profiles []domain.RouteProfile, write func(context.Context, domain.AppPreferences, []domain.RouteProfile) error) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
@@ -349,7 +355,7 @@ func (s *Service) ReplaceAll(ctx context.Context, preferences domain.AppPreferen
 		previous = append(previous, current)
 		normalized = append(normalized, next)
 	}
-	if err := s.repo.ReplaceAll(ctx, preferences, normalized); err != nil {
+	if err := write(ctx, preferences, normalized); err != nil {
 		return err
 	}
 	for _, profile := range normalized {

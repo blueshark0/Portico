@@ -26,6 +26,7 @@ var (
 type Service struct {
 	builtin    map[string]*PricingEntry
 	downloaded map[string]*PricingEntry
+	synced     map[string]*PricingEntry
 	override   map[string]*PricingEntry
 	custom     map[string]*PricingEntry
 
@@ -137,7 +138,7 @@ func parseTable(data []byte, dropUnpriced bool) (map[string]*PricingEntry, error
 // 实例对外可见后，合并价格表和重建索引须持有写锁。
 func (s *Service) rebuildLocked() {
 	merged := make(map[string]*PricingEntry, len(s.builtin)+len(s.downloaded)+len(s.override))
-	for _, layer := range []map[string]*PricingEntry{s.builtin, s.downloaded, s.override} {
+	for _, layer := range []map[string]*PricingEntry{s.builtin, s.downloaded, s.synced, s.override} {
 		for key, entry := range layer {
 			merged[key] = entry
 		}
@@ -398,4 +399,41 @@ func (s *Service) setOverride(entries map[string]*PricingEntry) {
 	defer s.mu.Unlock()
 	s.override = entries
 	s.rebuildLocked()
+}
+
+func (s *Service) Overrides() map[string]PricingEntry {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]PricingEntry, len(s.synced)+len(s.override))
+	for k, v := range s.synced {
+		out[k] = *v
+	}
+	for k, v := range s.override {
+		out[k] = *v
+	}
+	return out
+}
+
+func (s *Service) ReplaceUserPrices(prices []CustomPrice, entries map[string]PricingEntry) {
+	custom := customLayer(prices)
+	synced := make(map[string]*PricingEntry, len(entries))
+	for key, value := range entries {
+		synced[key] = &value
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.custom = custom
+	if len(s.synced) == 0 && len(synced) == 0 {
+		s.lookupCache = make(map[string]pricingLookup)
+		return
+	}
+	s.synced = synced
+	s.rebuildLocked()
+}
+
+func (s *Service) IsLocalOverride(key string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.override[key]
+	return ok
 }

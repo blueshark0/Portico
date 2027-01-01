@@ -716,7 +716,7 @@
         "invalidProxyUrl": "Proxy URL must start with http://, https://, socks5://, or socks5h://"
       },
       "sync": {
-        "hint": "Sync provider configuration and appearance preferences to a WebDAV server. Data is end-to-end encrypted with your sync passphrase before upload.",
+        "hint": "Manually upload or restore work settings. Review each change first. Portico encrypts snapshots locally before upload. Keep your passphrase safe.",
         "fields": {
           "endpoint": "WebDAV server URL",
           "username": "Username",
@@ -731,9 +731,9 @@
           "testing": "Testing…",
           "viewMeta": "View remote snapshot",
           "loadingMeta": "Fetching…",
-          "upload": "Upload to cloud",
+          "upload": "Preview upload",
           "uploading": "Uploading…",
-          "restore": "Restore from cloud",
+          "restore": "Restore latest",
           "restoring": "Restoring…",
           "show": "Show",
           "hide": "Hide"
@@ -741,7 +741,7 @@
         "meta": {
           "title": "Remote snapshot",
           "summary": "{updatedAt} · {deviceName} · {appVersion}",
-          "empty": "Not queried yet, or remote has no snapshot.",
+          "empty": "Check cloud versions or preview an upload to see the latest snapshot.",
           "unknown": "Unknown"
         },
         "messages": {
@@ -752,13 +752,11 @@
           "connectionSuccess": "WebDAV connection succeeded",
           "connectionFailed": "WebDAV connection failed",
           "remoteEmpty": "No configuration snapshot on the remote yet",
-          "inspectFailed": "Failed to fetch remote snapshot",
+          "inspectFailed": "Could not list snapshots",
           "uploadSuccess": "Uploaded to cloud",
           "uploadFailed": "Failed to upload to cloud",
-          "restoreConfirm": "Overwrite local configuration with the cloud snapshot? A local rollback snapshot will be created automatically.",
-          "restoreSuccess": "Restored from cloud. Rollback snapshot: {rollback}",
-          "restoreFailed": "Failed to restore from cloud",
-          "restoreFailedWithRollback": "Failed to restore from cloud. Rollback snapshot saved: {rollback}"
+          "restoreSuccess": "Settings restored. Open Local backups to recover the previous settings.",
+          "restoreFailed": "Restore failed. Review the changes again."
         }
       }
     },
@@ -1785,30 +1783,103 @@
       "viewVersions": "View cloud versions",
       "remoteFound": "Cloud snapshot available",
       "remoteUnknown": "Cloud not queried yet",
-      "scope": "Sync scope: provider profiles, appearance preferences"
+      "scope": "Includes providers and keys, preferences, model prices, plugins, skills, MCP configuration, global instructions and client choices. Request logs, usage, session bindings, OAuth tokens and WebDAV credentials stay on this device.",
+      "noCloud": "No snapshots"
     },
     "versions": {
       "title": "Cloud versions",
-      "subtitle": "Check time and content before restoring",
-      "remotePath": "Remote path",
-      "latest": "Latest · from {device} · app version {version}",
-      "unknown": "unknown",
-      "restore": "Restore",
-      "empty": "No remote snapshot yet",
-      "note": "A local backup is created before restoring, and the sync passphrase is required."
+      "local": "Local backups",
+      "format": "Snapshot format v{version}",
+      "latest": "Latest",
+      "restore": "Preview restore",
+      "empty": "No cloud snapshots yet",
+      "localEmpty": "No local backups yet. Portico creates one before each restore."
     },
     "restore": {
-      "title": "Restore config from cloud?",
-      "subtitle": "A local backup is created before restoring",
-      "warningTitle": "Content to restore",
-      "warningBody": "Provider profiles, appearance preferences",
-      "snapshotAt": "Cloud version: {time}",
-      "overwriteHint": "Unsynced local changes may be overwritten.",
-      "passphrase": "Sync passphrase",
-      "passphrasePlaceholder": "Enter the sync passphrase",
-      "passphraseHint": "Uses the saved passphrase by default; enter a different one if the cloud snapshot was encrypted with it.",
-      "confirm": "Restore",
-      "restoring": "Restoring…"
+      "title": "Open cloud snapshot",
+      "local": "Open local backup",
+      "latest": "Use the latest cloud snapshot",
+      "passphrase": "Passphrase for this snapshot",
+      "passphrasePlaceholder": "Enter sync passphrase",
+      "passphraseHint": "This passphrase opens the selected snapshot and encrypts the local backup. Your saved passphrase stays unchanged.",
+      "confirm": "Preview restore"
+    },
+    "preview": {
+      "upload": "Review upload",
+      "restore": "Review cloud restore",
+      "rollback": "Review local restore",
+      "loading": "Reading…",
+      "uploadHint": "Upload local settings as a new encrypted version. Previous versions stay available.",
+      "restoreHint": "Portico backs up your settings before replacing providers, preferences and any pricing included in the snapshot. Select additional items below.",
+      "first": "This is the first upload to this location.",
+      "legacy": "Legacy snapshots restore providers and preferences only. Existing plugins, instructions, pricing and client connections stay unchanged.",
+      "added": "Add",
+      "removed": "Remove",
+      "changed": "Change",
+      "kept": "Keep local",
+      "commands": "These MCP servers can run local commands. Check that you trust the source.",
+      "oauth": "These services may need authorization on this device",
+      "localSources": "You may need to locate these local sources again to update the plugins",
+      "pluginConflicts": "Plugin and instruction restore is blocked by these local conflicts. Resolve them first or restore the other settings.",
+      "clientIssues": "Portico cannot safely read or change the following connections and will skip them. Review them in Client settings.",
+      "restorePlugins": "Restore plugins, skills, MCP and global instructions. This replaces managed settings, updates Claude Code and Codex skill links and instructions, and connects enabled servers.",
+      "restoreClients": "Connect additional clients to the relay and MCP gateway. This edits local CLI settings and keeps existing connections.",
+      "uploadConflict": "The cloud has changes this device has not synced, or some items will disappear from the latest version. I reviewed the changes and want to publish these settings.",
+      "restoreConflict": "I reviewed the changes and agree to replace the selected local settings.",
+      "confirmUpload": "Upload new version",
+      "confirmRestore": "Back up and restore",
+      "groups": {
+        "claude": "Claude Code providers",
+        "codex": "Codex providers",
+        "gemini": "Gemini CLI providers",
+        "preferences": "App preferences",
+        "plugins": "Plugins",
+        "skill": "Skills",
+        "mcp": "MCP servers",
+        "instructions": "Global instructions",
+        "prices": "Custom prices",
+        "overrides": "Price overrides",
+        "relay": "Relay clients",
+        "gateway": "MCP gateway clients"
+      },
+      "items": {
+        "theme": "Theme",
+        "locale": "Language",
+        "proxy": "Global proxy",
+        "homeTitle": "Home title",
+        "heatmap": "Heatmap",
+        "claude": "Claude Code",
+        "codex": "Codex",
+        "gemini": "Gemini CLI",
+        "global": "Instructions"
+      },
+      "uploadCount": "Cloud now {before} · After upload {after}",
+      "restoreCount": "Local now {before} · After restore {after}",
+      "optionalCount": "Keep local {before} · If selected {after}"
+    },
+    "syncErrors": {
+      "sync_not_found": "Snapshot unavailable. Reload the version list.",
+      "sync_newer_version": "Update Portico to open this snapshot.",
+      "sync_stale": "Settings changed or the preview expired. Review the changes again.",
+      "sync_empty": "Upload blocked because local settings are empty or all cloud providers would be removed. Restore or add settings first.",
+      "sync_invalid": "Invalid snapshot. Check the selected version.",
+      "sync_oversize": "The encrypted snapshot exceeds 128 MiB. Reduce skill attachments and try again.",
+      "sync_passphrase": "Wrong passphrase or damaged snapshot. Check the passphrase used for this version.",
+      "sync_conflict": "Settings conflict. Review the changes and confirm.",
+      "sync_listing": "Invalid WebDAV listing. Check the server URL and directory permissions.",
+      "sync_verify": "Could not verify the uploaded version. Check cloud history before retrying.",
+      "sync_plugin_invalid": "Invalid plugin or skill files. Check the plugin library.",
+      "sync_plugin_conflict": "Resolve local plugin, MCP or instruction conflicts first.",
+      "sync_plugin_unfinished": "Finish the pending plugin removal first.",
+      "sync_concurrent": "Another device uploaded at the same time. Both versions were kept. Review cloud history.",
+      "sync_endpoint": "WebDAV endpoint not found. Check the server URL.",
+      "sync_credentials": "Check your WebDAV username, password and permissions."
+    },
+    "syncWarnings": {
+      "checkpoint": "Settings synced, but the version was not recorded. Review cloud changes on your next upload.",
+      "appearance": "Settings restored. Reapply the theme or language manually.",
+      "relay": "Settings restored. Check the relay connection for {client} in Clients.",
+      "gateway": "Settings restored. Check the MCP gateway for {client} in Clients."
     }
   },
   "modelPricing": {

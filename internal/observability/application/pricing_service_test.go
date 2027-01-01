@@ -17,6 +17,10 @@ type memoryStore struct {
 	prices []observabilitydomain.CustomPrice
 }
 
+func (*memoryStore) SyncedOverrides(context.Context) (map[string]modelpricing.PricingEntry, error) {
+	return nil, nil
+}
+
 func (m *memoryStore) List(context.Context) ([]observabilitydomain.CustomPrice, error) {
 	return append([]observabilitydomain.CustomPrice(nil), m.prices...), nil
 }

@@ -1,127 +1,86 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../common/BaseModal.vue'
-import type { RemoteSnapshotMeta } from '../../services/configSync'
+import { syncTime, type RemoteSnapshotMeta } from '../../services/configSync'
 
-const props = defineProps<{
+defineProps<{
   open: boolean
+  local: boolean
   remotePath: string
-  meta: RemoteSnapshotMeta | null
+  versions: RemoteSnapshotMeta[]
 }>()
 
 const emit = defineEmits<{
-  (e: 'close'): void
-  (e: 'restore'): void
+  close: []
+  restore: [version: RemoteSnapshotMeta]
 }>()
 
 const { t } = useI18n()
-
-const updatedAtText = computed(() => {
-  const value = props.meta?.updatedAt
-  if (!value) return ''
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
-})
 </script>
 
 <template>
   <BaseModal
     :open="open"
-    :title="t('settingsPage.versions.title')"
-    :subtitle="t('settingsPage.versions.subtitle')"
+    :title="t(local ? 'settingsPage.versions.local' : 'settingsPage.versions.title')"
+    :subtitle="local ? '~/.portico/sync-backups' : remotePath"
     @close="emit('close')"
   >
-    <div class="wv">
-      <div class="wv-path">
-        <p class="wv-path-label">{{ t('settingsPage.versions.remotePath') }}</p>
-        <p class="wv-path-value cs-mono">{{ remotePath || '/Portico' }}</p>
+    <div class="versions">
+      <div v-if="!versions.length" class="cs-empty">
+        {{ t(local ? 'settingsPage.versions.localEmpty' : 'settingsPage.versions.empty') }}
       </div>
-
-      <div v-if="meta?.exists" class="wv-snapshot wv-snapshot--latest">
-        <p class="wv-snapshot-time cs-mono">{{ updatedAtText }}</p>
-        <p class="wv-snapshot-sub">
-          {{ t('settingsPage.versions.latest', { device: meta.deviceName || t('settingsPage.versions.unknown'), version: meta.appVersion || t('settingsPage.versions.unknown') }) }}
-        </p>
-        <button type="button" class="cs-btn wv-restore" @click="emit('restore')">
+      <div v-for="(version, index) in versions" :key="version.id" class="version">
+        <div>
+          <div class="version-title">
+            <time :datetime="version.updatedAt">{{ syncTime(version.updatedAt) }}</time>
+            <span v-if="index === 0" class="cs-pill cs-pill--success">{{ t('settingsPage.versions.latest') }}</span>
+          </div>
+          <div class="version-meta" :title="version.id">
+            {{ version.deviceName || t('settingsPage.versions.format', { version: version.schemaVersion }) }}
+            <span v-if="version.appVersion"> · {{ version.appVersion }}</span>
+            · {{ version.id.match(/[a-f0-9]{64}/)?.[0].slice(0, 8) }}
+          </div>
+        </div>
+        <button type="button" class="cs-btn" @click="emit('restore', version)">
           {{ t('settingsPage.versions.restore') }}
         </button>
       </div>
-      <div v-else class="cs-empty">{{ t('settingsPage.versions.empty') }}</div>
-
-      <p class="wv-note">{{ t('settingsPage.versions.note') }}</p>
     </div>
-
     <template #footer>
-      <button type="button" class="cs-btn cs-btn--primary" @click="emit('close')">
-        {{ t('common.close') }}
-      </button>
+      <button type="button" class="cs-btn" @click="emit('close')">{{ t('common.close') }}</button>
     </template>
   </BaseModal>
 </template>
 
 <style scoped>
-.wv {
+.versions {
+  display: grid;
+  gap: 10px;
+}
+
+.version, .version-title {
   display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding-bottom: 8px;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
 }
 
-.wv-path {
-  background: var(--cs-field);
-  border: 1px solid var(--cs-border);
-  border-radius: 9px;
-  padding: 8px 12px;
-}
-
-.wv-path-label {
-  margin: 0;
-  font-size: 10px;
-  color: var(--cs-text-secondary);
-}
-
-.wv-path-value {
-  margin: 6px 0 0;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--cs-text);
-}
-
-.wv-snapshot {
-  position: relative;
-  border: 1px solid var(--cs-border);
-  border-radius: 9px;
+.version {
   padding: 13px 14px;
+  border: 1px solid var(--cs-border);
+  border-radius: 9px;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
 }
 
-.wv-snapshot--latest {
-  background: var(--cs-brand-tint);
-  border-color: var(--cs-border);
-}
-
-.wv-snapshot-time {
-  margin: 0;
-  font-size: 14px;
+.version-title {
+  font-size: 13px;
   font-weight: 500;
-  color: var(--cs-text);
 }
 
-.wv-snapshot-sub {
-  margin: 10px 0 0;
+.version-meta {
+  margin-top: 6px;
   font-size: 11px;
   color: var(--cs-text-secondary);
-}
-
-.wv-restore {
-  position: absolute;
-  top: 24px;
-  right: 14px;
-}
-
-.wv-note {
-  margin: 0;
-  font-size: 11px;
-  color: var(--cs-warning);
 }
 </style>

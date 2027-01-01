@@ -279,3 +279,32 @@ func TestDecryptSnapshotRejectsNewerSchemaVersion(t *testing.T) {
 		t.Fatalf("expected ErrSnapshotFromNewerVersion, got %v", err)
 	}
 }
+
+func TestV3AuthenticatesDeviceAndHandlesInvalidEnvelope(t *testing.T) {
+	raw, _, err := EncryptSnapshot(sampleSnapshot(), "pw", "test", "v3", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope encryptedEnvelope
+	if err = json.Unmarshal(raw, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	for _, alter := range []func(*encryptedEnvelope){
+		func(e *encryptedEnvelope) { e.DeviceName = "another" },
+		func(e *encryptedEnvelope) { e.UpdatedAt = time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano) },
+		func(e *encryptedEnvelope) { e.AppVersion = "changed" },
+		func(e *encryptedEnvelope) { e.SchemaVersion = 2 },
+		func(e *encryptedEnvelope) { e.Nonce = "AA==" },
+		func(e *encryptedEnvelope) { e.Salt = "AA==" },
+	} {
+		changed := envelope
+		alter(&changed)
+		data, err := json.Marshal(changed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err = DecryptSnapshot(data, "pw"); err == nil {
+			t.Fatal("accepted modified envelope")
+		}
+	}
+}

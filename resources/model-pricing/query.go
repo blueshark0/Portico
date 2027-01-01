@@ -80,5 +80,11 @@ func (s *Service) Counts() (builtin, downloaded, override, custom int) {
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return len(s.builtin), len(s.downloaded), len(s.override), len(s.custom)
+	count := len(s.override)
+	for k := range s.synced {
+		if _, ok := s.override[k]; !ok {
+			count++
+		}
+	}
+	return len(s.builtin), len(s.downloaded), count, len(s.custom)
 }

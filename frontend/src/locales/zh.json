@@ -716,7 +716,7 @@
         "invalidProxyUrl": "代理地址必须以 http://、https://、socks5:// 或 socks5h:// 开头"
       },
       "sync": {
-        "hint": "通过 WebDAV 将供应商配置与外观偏好同步到云端。配置在本地通过同步口令端到端加密，云端服务商无法读取明文。",
+        "hint": "手动上传或恢复工作配置。每次操作都先预览，上传前在本机用同步口令加密。请妥善保存口令。",
         "fields": {
           "endpoint": "WebDAV 服务器地址",
           "username": "用户名",
@@ -731,9 +731,9 @@
           "testing": "测试中…",
           "viewMeta": "查看云端版本",
           "loadingMeta": "查询中…",
-          "upload": "上传到云端",
+          "upload": "预览上传",
           "uploading": "上传中…",
-          "restore": "从云端恢复",
+          "restore": "恢复云端最新版",
           "restoring": "恢复中…",
           "show": "显示",
           "hide": "隐藏"
@@ -741,7 +741,7 @@
         "meta": {
           "title": "云端快照",
           "summary": "{updatedAt} · {deviceName} · {appVersion}",
-          "empty": "尚未查询，或云端暂无快照。",
+          "empty": "查看版本或预览上传以查询云端。",
           "unknown": "未知"
         },
         "messages": {
@@ -752,13 +752,11 @@
           "connectionSuccess": "WebDAV 连接成功",
           "connectionFailed": "WebDAV 连接失败",
           "remoteEmpty": "云端暂未上传过配置快照",
-          "inspectFailed": "查询云端快照失败",
+          "inspectFailed": "无法读取版本列表",
           "uploadSuccess": "已上传到云端",
           "uploadFailed": "上传到云端失败",
-          "restoreConfirm": "确认用云端配置覆盖本地配置吗？本地将自动生成回滚快照。",
-          "restoreSuccess": "已从云端恢复，回滚快照：{rollback}",
-          "restoreFailed": "从云端恢复失败",
-          "restoreFailedWithRollback": "从云端恢复失败，已生成回滚快照：{rollback}"
+          "restoreSuccess": "已恢复配置。可在「本机备份」中找回恢复前的配置。",
+          "restoreFailed": "恢复失败，请重新预览。"
         }
       }
     },
@@ -1785,30 +1783,103 @@
       "viewVersions": "查看云端版本",
       "remoteFound": "云端有可用快照",
       "remoteUnknown": "尚未查询云端",
-      "scope": "同步范围：供应商配置、外观偏好"
+      "scope": "包含供应商与密钥、偏好、模型价格、插件、Skills、MCP 配置、全局指令和客户端接入选择。请求日志、用量、会话绑定、OAuth 令牌和 WebDAV 凭据留在本机。",
+      "noCloud": "暂无版本"
     },
     "versions": {
-      "title": "云端版本",
-      "subtitle": "恢复前请核对时间与内容",
-      "remotePath": "远端路径",
-      "latest": "最新版本 · 来自 {device} · 应用版本 {version}",
-      "unknown": "未知",
-      "restore": "恢复",
-      "empty": "远端暂无快照",
-      "note": "恢复前会创建本地备份，并要求确认同步口令。"
+      "title": "云端历史版本",
+      "local": "本机备份",
+      "format": "快照格式 v{version}",
+      "latest": "最新",
+      "restore": "预览恢复",
+      "empty": "云端暂无版本",
+      "localEmpty": "尚无本机备份。每次恢复前会自动备份当前配置。"
     },
     "restore": {
-      "title": "确认从云端恢复配置？",
-      "subtitle": "恢复前会创建本地备份",
-      "warningTitle": "将恢复的内容",
-      "warningBody": "服务商配置、外观偏好",
-      "snapshotAt": "云端版本：{time}",
-      "overwriteHint": "本地未同步修改可能被覆盖。",
-      "passphrase": "同步口令（加密口令）",
+      "title": "读取云端版本",
+      "local": "读取本机备份",
+      "latest": "使用云端最新版本",
+      "passphrase": "此版本的同步口令",
       "passphrasePlaceholder": "请输入同步口令",
-      "passphraseHint": "默认使用已保存的同步口令；如云端快照由其它口令加密，请在此输入该口令。",
-      "confirm": "确认恢复",
-      "restoring": "恢复中…"
+      "passphraseHint": "口令仅用于读取此版本和加密恢复前的本机备份，不会修改已保存的口令。",
+      "confirm": "预览恢复"
+    },
+    "preview": {
+      "upload": "预览上传",
+      "restore": "预览云端恢复",
+      "rollback": "预览本机恢复",
+      "loading": "读取中…",
+      "uploadHint": "将本机配置上传为新的加密版本。旧版本会保留。",
+      "restoreHint": "确认后会先创建加密备份，再替换供应商、偏好和快照包含的价格。其他项目按勾选范围恢复。",
+      "first": "首次上传，云端还没有配置。",
+      "legacy": "旧版快照只恢复供应商和偏好。插件、指令、价格及客户端接入保持不变。",
+      "added": "新增",
+      "removed": "移除",
+      "changed": "修改",
+      "kept": "保留本机",
+      "commands": "以下 MCP 服务可运行本机命令，请先确认来源可信",
+      "oauth": "以下服务可能需要在本机重新授权",
+      "localSources": "本地来源的插件在更新时可能需要重新指定路径",
+      "pluginConflicts": "以下项目与本机冲突，已暂停插件和指令恢复。请先处理冲突，或仅恢复其他配置。",
+      "clientIssues": "以下接入配置无法安全读取或修改，本次将跳过。请在客户端配置中检查。",
+      "restorePlugins": "恢复插件、Skills、MCP 和全局指令。将替换受管配置、更新 Claude Code 和 Codex 的技能链接与指令，并按启用状态连接服务。",
+      "restoreClients": "接入快照中新启用的中继和 MCP 网关。将修改本机 CLI 配置，已有接入保持不变。",
+      "uploadConflict": "云端有本机未同步的版本，或部分配置将从最新版移除。我已核对差异，仍要将本机配置发布为最新版。",
+      "restoreConflict": "我已核对差异，同意替换所选范围内的本机修改。",
+      "confirmUpload": "上传新版本",
+      "confirmRestore": "备份并恢复",
+      "groups": {
+        "claude": "Claude Code 供应商",
+        "codex": "Codex 供应商",
+        "gemini": "Gemini CLI 供应商",
+        "preferences": "应用偏好",
+        "plugins": "插件",
+        "skill": "Skills",
+        "mcp": "MCP 服务",
+        "instructions": "全局指令",
+        "prices": "自定义价格",
+        "overrides": "价格覆盖",
+        "relay": "中继接入",
+        "gateway": "MCP 网关接入"
+      },
+      "items": {
+        "theme": "主题",
+        "locale": "语言",
+        "proxy": "全局代理",
+        "homeTitle": "首页标题",
+        "heatmap": "热力图",
+        "claude": "Claude Code",
+        "codex": "Codex",
+        "gemini": "Gemini CLI",
+        "global": "指令内容"
+      },
+      "uploadCount": "云端现有 {before} · 上传后 {after}",
+      "restoreCount": "本机现有 {before} · 恢复后 {after}",
+      "optionalCount": "保留本机 {before} · 选中后 {after}"
+    },
+    "syncErrors": {
+      "sync_not_found": "找不到该版本，请重新查看版本列表。",
+      "sync_newer_version": "此快照由更新的版本生成，请升级 Portico。",
+      "sync_stale": "本机或云端配置已变化，或预览已过期。请重新预览。",
+      "sync_empty": "本机暂无工作配置，或上传将清空云端全部供应商。请先恢复或添加配置。",
+      "sync_invalid": "快照内容或格式无效，请检查所选版本。",
+      "sync_oversize": "加密快照超过 128 MiB，请减少插件附件后再试。",
+      "sync_passphrase": "口令错误或快照已损坏，请检查此版本使用的口令。",
+      "sync_conflict": "配置存在冲突，请重新预览并确认。",
+      "sync_listing": "WebDAV 未返回有效的目录列表，请检查服务器地址及目录权限。",
+      "sync_verify": "上传后未能校验版本，请先查看云端历史。",
+      "sync_plugin_invalid": "插件或 Skill 文件无效，请检查插件库。",
+      "sync_plugin_conflict": "本机插件、MCP 服务或指令有冲突，请检查后再试。",
+      "sync_plugin_unfinished": "请先完成未结束的插件卸载。",
+      "sync_concurrent": "同时有另一台设备上传。两个版本均已保留，请查看云端历史并核对。",
+      "sync_endpoint": "找不到 WebDAV 服务器根目录，请检查服务器地址。",
+      "sync_credentials": "WebDAV 用户名、密码或访问权限有误。"
+    },
+    "syncWarnings": {
+      "checkpoint": "配置已同步，但未记录版本。下次上传请核对云端变化。",
+      "appearance": "配置已恢复，但主题或语言应用失败，请重新选择。",
+      "relay": "配置已恢复，{client} 中继未能接入，请在客户端配置中检查。",
+      "gateway": "配置已恢复，{client} 网关未能接入，请在客户端配置中检查。"
     }
   },
   "modelPricing": {

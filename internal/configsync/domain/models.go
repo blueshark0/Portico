@@ -1,22 +1,22 @@
 package domain
 
 import (
+	"encoding/json"
+
+	obs "portico/internal/observability/domain"
 	routingdomain "portico/internal/routing/domain"
+	mp "portico/resources/model-pricing"
 )
 
 const (
-	DefaultRemotePath    = "/Portico"
-	LocalRollbackDirName = "sync-backups"
-
-	// 当前快照用 UUID 文本标识供应商。
-	SchemaVersion = 2
-	// 推送只写当前格式的文件。
-	RemoteSnapshotFile = "portico.config.v2.enc.json"
-
-	// v1 快照用整数标识供应商。
-	LegacySchemaVersionV1 = 1
-	// 未升级的设备仍读写旧文件，覆盖它会让旧版把新格式误报为文件损坏。
+	DefaultRemotePath          = "/Portico"
+	LocalRollbackDirName       = "sync-backups"
+	SchemaVersion              = 3
+	LegacySchemaVersionV1      = 1
+	LegacySchemaVersionV2      = 2
 	LegacyRemoteSnapshotFileV1 = "portico.config.v1.enc.json"
+	LegacyRemoteSnapshotFileV2 = "portico.config.v2.enc.json"
+	MaxSnapshotBytes           = 128 << 20
 )
 
 type SyncSettings struct {
@@ -43,15 +43,91 @@ type BackendSnapshot struct {
 	GeminiProfile  routingdomain.RouteProfile   `json:"geminiProfile"`
 }
 
+type ClientAccess struct {
+	Relay   []string `json:"relay"`
+	Gateway []string `json:"gateway"`
+}
+
+type Workspace struct {
+	Plugins   json.RawMessage            `json:"plugins"`
+	Prices    []obs.CustomPrice          `json:"prices"`
+	Overrides map[string]mp.PricingEntry `json:"overrides"`
+	Access    ClientAccess               `json:"access"`
+}
+
 type ConfigSnapshot struct {
-	Backend BackendSnapshot `json:"backend"`
-	UI      UIPreferences   `json:"ui"`
+	Backend   BackendSnapshot `json:"backend"`
+	UI        UIPreferences   `json:"ui"`
+	Workspace *Workspace      `json:"workspace,omitempty"`
 }
 
 type RemoteSnapshotMeta struct {
+	ID            string `json:"id"`
 	Exists        bool   `json:"exists"`
 	UpdatedAt     string `json:"updatedAt"`
 	DeviceName    string `json:"deviceName"`
 	AppVersion    string `json:"appVersion"`
 	SchemaVersion int    `json:"schemaVersion"`
+}
+
+type SyncRequest struct {
+	Action     string        `json:"action"`
+	Version    string        `json:"version"`
+	Passphrase string        `json:"passphrase"`
+	UI         UIPreferences `json:"ui"`
+}
+
+type SyncChanges struct {
+	Group   string   `json:"group"`
+	Before  int      `json:"before"`
+	After   int      `json:"after"`
+	Added   []string `json:"added"`
+	Removed []string `json:"removed"`
+	Changed []string `json:"changed"`
+	Kept    []string `json:"kept"`
+}
+
+type SyncPreview struct {
+	Token           string             `json:"token"`
+	Remote          RemoteSnapshotMeta `json:"remote"`
+	Conflict        bool               `json:"conflict"`
+	Changes         []SyncChanges      `json:"changes"`
+	Workspace       bool               `json:"workspace"`
+	Access          ClientAccess       `json:"access"`
+	Commands        []string           `json:"commands"`
+	OAuth           []string           `json:"oauth"`
+	LocalSources    []string           `json:"localSources"`
+	PluginConflicts []string           `json:"pluginConflicts"`
+	ClientIssues    []string           `json:"clientIssues"`
+}
+
+type SyncConfirmation struct {
+	Token          string      `json:"token"`
+	Request        SyncRequest `json:"request"`
+	AcceptConflict bool        `json:"acceptConflict"`
+	RestorePlugins bool        `json:"restorePlugins"`
+	RestoreClients bool        `json:"restoreClients"`
+}
+
+type SyncResult struct {
+	Version  RemoteSnapshotMeta `json:"version"`
+	UI       UIPreferences      `json:"ui"`
+	Rollback string             `json:"rollback"`
+	Warnings []string           `json:"warnings"`
+}
+
+type InventoryItem struct {
+	Group  string
+	ID     string
+	Name   string
+	Digest string
+	Kept   bool
+}
+
+type PluginDetails struct {
+	Items        []InventoryItem
+	Commands     []string
+	OAuth        []string
+	LocalSources []string
+	Conflicts    []string
 }

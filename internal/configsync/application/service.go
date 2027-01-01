@@ -2,32 +2,52 @@ package application
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	configsyncdomain "portico/internal/configsync/domain"
+	obs "portico/internal/observability/application"
+	platform "portico/internal/platformproxy/application"
 	routingapp "portico/internal/routing/application"
 	routingdomain "portico/internal/routing/domain"
 	"portico/internal/shared/kernel"
 	"portico/internal/shared/storage"
 )
 
+type PluginService interface {
+	ExportSync() (json.RawMessage, error)
+	InspectSync(json.RawMessage, bool) (configsyncdomain.PluginDetails, error)
+	RestoreSync(json.RawMessage, json.RawMessage, func() error) error
+	GatewayStatus(string) (bool, error)
+	IndependentGateway(string, bool) error
+}
+
 type Repository interface {
+	LastVersion(context.Context) (string, error)
+	RememberVersion(context.Context, string) error
+	ReplaceWorkspace(context.Context, routingdomain.AppPreferences, []routingdomain.RouteProfile, *configsyncdomain.Workspace) error
 	GetSettings(ctx context.Context) (configsyncdomain.SyncSettings, error)
 	SaveSettings(ctx context.Context, settings configsyncdomain.SyncSettings) (configsyncdomain.SyncSettings, error)
 }
 
 type RemoteClient interface {
+	List(context.Context, configsyncdomain.SyncSettings) ([]string, error)
 	TestConnection(ctx context.Context, settings configsyncdomain.SyncSettings) error
 	Upload(ctx context.Context, settings configsyncdomain.SyncSettings, filename string, payload []byte) error
 	Download(ctx context.Context, settings configsyncdomain.SyncSettings, filename string) ([]byte, error)
 }
 
 type Service struct {
+	mu          sync.Mutex
+	pending     *review
+	plugins     PluginService
+	pricing     *obs.PricingService
+	clients     *platform.Service
 	repo        Repository
 	remote      RemoteClient
 	routing     *routingapp.Service
@@ -55,6 +75,12 @@ func NewService(
 	}
 }
 
+func (s *Service) AttachWorkspace(plugins PluginService, pricing *obs.PricingService, clients *platform.Service) {
+	s.plugins = plugins
+	s.pricing = pricing
+	s.clients = clients
+}
+
 func (s *Service) GetSyncSettings(ctx context.Context) (configsyncdomain.SyncSettings, error) {
 	settings, err := s.repo.GetSettings(ctx)
 	if err != nil {
@@ -64,6 +90,9 @@ func (s *Service) GetSyncSettings(ctx context.Context) (configsyncdomain.SyncSet
 }
 
 func (s *Service) SaveSyncSettings(ctx context.Context, settings configsyncdomain.SyncSettings) (configsyncdomain.SyncSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pending = nil
 	return s.repo.SaveSettings(ctx, normalizeSettings(settings))
 }
 
@@ -78,173 +107,29 @@ func (s *Service) TestConnection(ctx context.Context) error {
 	return s.remote.TestConnection(ctx, settings)
 }
 
-func (s *Service) GetRemoteSnapshotMeta(ctx context.Context) (configsyncdomain.RemoteSnapshotMeta, error) {
-	settings, err := s.GetSyncSettings(ctx)
-	if err != nil {
-		return configsyncdomain.RemoteSnapshotMeta{}, err
-	}
-	if err := validateConnectionSettings(settings); err != nil {
-		return configsyncdomain.RemoteSnapshotMeta{}, err
-	}
-
-	_, meta, err := s.downloadLatestSnapshot(ctx, settings)
-	if err != nil {
-		if errors.Is(err, ErrRemoteSnapshotNotFound) {
-			return configsyncdomain.RemoteSnapshotMeta{}, nil
-		}
-		return configsyncdomain.RemoteSnapshotMeta{}, err
-	}
-	return meta, nil
-}
-
-// 未升级的设备仍会推送 v1 快照。按更新时间选最新的一份，时间相同优先 v2。
-func (s *Service) downloadLatestSnapshot(
-	ctx context.Context,
-	settings configsyncdomain.SyncSettings,
-) ([]byte, configsyncdomain.RemoteSnapshotMeta, error) {
-	var (
-		latestPayload []byte
-		latestMeta    configsyncdomain.RemoteSnapshotMeta
-		latestAt      time.Time
-	)
-	for _, filename := range []string{configsyncdomain.RemoteSnapshotFile, configsyncdomain.LegacyRemoteSnapshotFileV1} {
-		payload, err := s.remote.Download(ctx, settings, filename)
-		if errors.Is(err, ErrRemoteSnapshotNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, configsyncdomain.RemoteSnapshotMeta{}, err
-		}
-		meta, err := ReadEnvelopeMeta(payload)
-		if err != nil {
-			return nil, configsyncdomain.RemoteSnapshotMeta{}, err
-		}
-		updatedAt, err := time.Parse(time.RFC3339, meta.UpdatedAt)
-		if err != nil {
-			return nil, configsyncdomain.RemoteSnapshotMeta{}, fmt.Errorf("云端配置文件损坏")
-		}
-		if latestPayload == nil || updatedAt.After(latestAt) {
-			latestPayload, latestMeta, latestAt = payload, meta, updatedAt
-		}
-	}
-	if latestPayload == nil {
-		return nil, configsyncdomain.RemoteSnapshotMeta{}, ErrRemoteSnapshotNotFound
-	}
-	return latestPayload, latestMeta, nil
-}
-
-func (s *Service) PushSnapshot(ctx context.Context, ui configsyncdomain.UIPreferences) (configsyncdomain.RemoteSnapshotMeta, error) {
-	settings, err := s.GetSyncSettings(ctx)
-	if err != nil {
-		return configsyncdomain.RemoteSnapshotMeta{}, err
-	}
-	if err := validateRunnableSettings(settings); err != nil {
-		return configsyncdomain.RemoteSnapshotMeta{}, err
-	}
-
-	snapshot, err := s.buildSnapshot(ctx, normalizeUI(ui))
-	if err != nil {
-		return configsyncdomain.RemoteSnapshotMeta{}, err
-	}
-
-	deviceName := s.deviceName()
-	payload, meta, err := EncryptSnapshot(snapshot, settings.SyncPassphrase, deviceName, s.appVersion, s.now())
-	if err != nil {
-		return configsyncdomain.RemoteSnapshotMeta{}, err
-	}
-	if err := s.remote.Upload(ctx, settings, configsyncdomain.RemoteSnapshotFile, payload); err != nil {
-		return configsyncdomain.RemoteSnapshotMeta{}, err
-	}
-	return meta, nil
-}
-
-func (s *Service) PullSnapshot(ctx context.Context) (configsyncdomain.ConfigSnapshot, error) {
-	settings, err := s.GetSyncSettings(ctx)
-	if err != nil {
-		return configsyncdomain.ConfigSnapshot{}, err
-	}
-	if err := validateRunnableSettings(settings); err != nil {
-		return configsyncdomain.ConfigSnapshot{}, err
-	}
-
-	payload, _, err := s.downloadLatestSnapshot(ctx, settings)
-	if err != nil {
-		return configsyncdomain.ConfigSnapshot{}, err
-	}
-
-	// 解密时将旧快照转换为当前格式，调用方无需区分版本。
-	snapshot, _, err := DecryptSnapshot(payload, settings.SyncPassphrase)
-	if err != nil {
-		return configsyncdomain.ConfigSnapshot{}, err
-	}
-	return validateSnapshot(snapshot)
-}
-
-func (s *Service) CreateLocalRollback(ctx context.Context, ui configsyncdomain.UIPreferences) (string, error) {
-	settings, err := s.GetSyncSettings(ctx)
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(settings.SyncPassphrase) == "" {
-		return "", fmt.Errorf("请先保存同步口令")
-	}
-
-	snapshot, err := s.buildSnapshot(ctx, normalizeUI(ui))
-	if err != nil {
-		return "", err
-	}
-	payload, _, err := EncryptSnapshot(snapshot, settings.SyncPassphrase, s.deviceName(), s.appVersion, s.now())
-	if err != nil {
-		return "", err
-	}
-
-	if err := os.MkdirAll(s.rollbackDir, 0o755); err != nil {
-		return "", err
-	}
-	filename := fmt.Sprintf("rollback-%s.enc.json", s.now().Format("20060102-150405"))
-	target := filepath.Join(s.rollbackDir, filename)
-	if err := os.WriteFile(target, payload, 0o600); err != nil {
-		return "", err
-	}
-	return target, nil
-}
-
-func (s *Service) ApplySnapshot(ctx context.Context, snapshot configsyncdomain.BackendSnapshot) error {
-	snapshot = normalizeBackendSnapshot(snapshot)
-	if err := validateBackendSnapshot(snapshot); err != nil {
-		return err
-	}
-	// 所有平台与偏好设置必须一起提交或回滚。
-	return s.routing.ReplaceAll(ctx, snapshot.AppPreferences,
-		snapshot.ClaudeProfile, snapshot.CodexProfile, snapshot.GeminiProfile)
-}
-
-func (s *Service) buildSnapshot(ctx context.Context, ui configsyncdomain.UIPreferences) (configsyncdomain.ConfigSnapshot, error) {
+func (s *Service) buildBackend(ctx context.Context) (configsyncdomain.BackendSnapshot, error) {
 	preferences, err := s.routing.GetAppPreferences(ctx)
 	if err != nil {
-		return configsyncdomain.ConfigSnapshot{}, err
+		return configsyncdomain.BackendSnapshot{}, err
 	}
 	claudeProfile, err := s.routing.GetProfile(ctx, kernel.PlatformClaude.String())
 	if err != nil {
-		return configsyncdomain.ConfigSnapshot{}, err
+		return configsyncdomain.BackendSnapshot{}, err
 	}
 	codexProfile, err := s.routing.GetProfile(ctx, kernel.PlatformCodex.String())
 	if err != nil {
-		return configsyncdomain.ConfigSnapshot{}, err
+		return configsyncdomain.BackendSnapshot{}, err
 	}
 	geminiProfile, err := s.routing.GetProfile(ctx, kernel.PlatformGemini.String())
 	if err != nil {
-		return configsyncdomain.ConfigSnapshot{}, err
+		return configsyncdomain.BackendSnapshot{}, err
 	}
 
-	return configsyncdomain.ConfigSnapshot{
-		Backend: configsyncdomain.BackendSnapshot{
-			AppPreferences: preferences,
-			ClaudeProfile:  claudeProfile,
-			CodexProfile:   codexProfile,
-			GeminiProfile:  geminiProfile,
-		},
-		UI: ui,
+	return configsyncdomain.BackendSnapshot{
+		AppPreferences: preferences,
+		ClaudeProfile:  claudeProfile,
+		CodexProfile:   codexProfile,
+		GeminiProfile:  geminiProfile,
 	}, nil
 }
 
@@ -346,9 +231,22 @@ func validateBackendSnapshot(snapshot configsyncdomain.BackendSnapshot) error {
 		kernel.PlatformCodex:  snapshot.CodexProfile,
 		kernel.PlatformGemini: snapshot.GeminiProfile,
 	}
+	if err := routingdomain.ValidateProxyURL(snapshot.AppPreferences.ProxyURL); err != nil {
+		return ErrInvalid
+	}
+	ids := map[kernel.ProviderID]bool{}
 	for platform, profile := range expected {
 		if profile.Platform != platform {
-			return fmt.Errorf("云端配置缺少 %s 平台数据", platform.String())
+			return ErrInvalid
+		}
+		if err := profile.Validate(); err != nil {
+			return ErrInvalid
+		}
+		for _, p := range profile.Providers {
+			if ids[p.ID] {
+				return ErrInvalid
+			}
+			ids[p.ID] = true
 		}
 	}
 	return nil

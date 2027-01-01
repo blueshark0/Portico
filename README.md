@@ -56,7 +56,7 @@ Built with [Wails 3](https://v3.wails.io) (Go) and Vue 3 + TypeScript. All data 
 | **Networking** | Global HTTP proxy with per-provider inherit / custom / direct overrides, and an explicit, per-provider TLS-skip option for local intercepting proxies. |
 | **Usage & cost** | Per-request log with tokens, cache, cost, first response time, duration and status; an overview dashboard with success rate, token breakdown and a 7-day trend; per-session traces; application logs. |
 | **MCP gateway** | Aggregate stdio and Streamable HTTP MCP servers behind one endpoint (`/mcp`) with namespaced tools (`<server>__<tool>`), per-upstream call timeouts, connection tests and diagnostics, and one-click injection into Claude Code and Codex. |
-| **Sync & preferences** | Optional WebDAV sync of provider profiles and appearance preferences, encrypted client-side (scrypt + AES-256-GCM) with local backups before a restore; light / dark / system theme, English and Chinese UI. |
+| **Sync & preferences** | Manual WebDAV uploads, change previews, version history and work settings restore. Portico encrypts snapshots locally with scrypt and AES-256-GCM and backs up settings before each restore. Choose light, dark or system theme and English or Chinese. |
 | **Desktop shell** | System tray with light and dark icons, and dock visibility control on macOS. |
 
 ## Supported clients
@@ -182,7 +182,7 @@ For any other MCP client that supports Streamable HTTP, connect manually to the 
 Open **Skills → Import skills** and choose a GitHub repository or local folder. GitHub accepts `owner/repo`, HTTPS and SSH addresses. Configure non-interactive Git access for private repositories. Select the root of an existing clone to track its current branch. Plain skill folders do not require Git.
 
 - Import a folder with `SKILL.md`, a standalone plugin, or a Claude Code or Codex marketplace. Plugin entries must point inside the repository. The two manifests can share a single skill directory.
-- Review the plugins, scripts and reference files before choosing clients. Portico copies selected skills into `~/.claude/skills/` or `~/.codex/skills/`. It preserves existing personal folders and manually edited copies. Import does not run bundled scripts or enable other plugin features. Check **Client sync** for conflicts.
+- Review plugins, scripts and reference files before enabling them. Claude Code and Codex use symlinks to the same managed skill files. Disabling a skill removes its links and preserves the plugin files and relative paths.
 - Check for updates under **Sources** and review changes before applying them. Daily checks run while Portico is open and never install automatically. For existing clones, Git fetches upstream changes and only fast-forwards the current branch after confirmation. Local changes or divergent history block the update. Restoring a previous skill version leaves the source repository intact.
 - Create a custom skill with the PR example and template. Global instructions update only the Portico block in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. Check discovery in a new client session.
 
@@ -196,16 +196,31 @@ Everything lives in `~/.portico/` on your machine:
 | `request_log.db` | Per-request usage records, retained for **30 days** |
 | `session.db` | Session → provider bindings |
 | `platformproxy/<platform>.json` | Previous values of managed CLI config fields (`0600`) |
-| `skills/library.json` | Skill sources, files, previous snapshots and global instructions (local only, excluded from WebDAV sync) |
+| `plugins.json`, `plugin-state.json` | Plugin catalog, resources, selections, instructions and local delivery records |
+| `plugins/<plugin-id>/skills/<skill-name>/` | Registered skills, scripts and attachments |
+| `skills/library.json` | Legacy skill library retained locally after migration |
 | `app.log` | Rotating application log (10 MB, 5 backups, 14 days) |
-| `sync-backups/` | Local snapshots taken before a cloud restore |
+| `sync-backups/` | Encrypted local work settings saved before every restore |
 
 - **API keys are stored in plaintext** in the local SQLite database, and the UI displays them so you can copy and edit them. Protect your user account accordingly.
 - **No telemetry.** Skill imports and update checks use local Git to access configured repositories.
 - **No request contents.** Only structured metrics are logged — never prompts, completions or raw SSE events. Costs are estimates in USD from the LiteLLM price table or your custom prices, not your provider's invoice.
-- **WebDAV sync is optional** and off until you configure it. Snapshots are encrypted on your machine with your passphrase before upload.
+- **WebDAV sync is optional.** Portico contacts the server only when you request it. Provider keys, MCP environment variables, headers, registered client secrets, scripts and instructions may contain sensitive data. Portico encrypts the snapshot contents before upload. Metadata such as the device name, time, app version and format version remains visible.
 
 Report vulnerabilities privately — see [SECURITY.md](SECURITY.md).
+
+## Moving to another computer with WebDAV
+
+1. Use a version of Portico that supports v3 snapshots on both computers. On the original computer, open **Settings → Config sync (WebDAV)**. Save the HTTPS URL, username, app password, remote path and a separate sync passphrase. Test the connection. Keep the passphrase safe because you need it to decrypt the snapshots.
+2. Choose **Preview upload**. Review additions, changes and removals, then upload a new version. Previous versions stay available. If another computer uploaded a newer version, review it before publishing your own. Previews expire after 10 minutes or when settings change.
+3. On the new computer, save the same connection settings and passphrase. Choose **Restore latest** or select an earlier snapshot in **View cloud versions**. Review the source and changes. Select the options for plugins, skills, MCP and instructions, or for connecting local CLI clients, as needed. Choose **Back up and restore**. Restore only trusted snapshots because enabled MCP servers can run local commands.
+4. Verify connections in client settings. Open a new client session to check skill and tool discovery. The preview flags any connections Portico cannot safely read or change. Portico skips those connections so you can still restore the other settings. Install the CLIs and script dependencies, review machine-specific paths and proxy addresses, and authorize OAuth services on this computer. External repositories, local source directories and unregistered skills stay on the original machine.
+
+**Restore scope** includes provider profiles and keys for all three platforms, defaults, routing rules, app settings, theme, language, custom prices and effective price overrides. The local `model_prices_and_context_window.json` file takes precedence over synced overrides with the same key. Sync leaves this file untouched. Plugin restore replaces managed contents with the selected version. You can skip plugins and instructions when personal skill removal, unregistered folders or external links cause conflicts. Client setup adds missing connections and keeps existing ones. Disable connections separately in client settings to undo them.
+
+**Local data** includes WebDAV credentials, OAuth access and refresh tokens, original CLI configuration backups, logs, usage, historical costs and session bindings. Routing clears bindings to providers removed or archived by a restore. Old v1 and v2 snapshots restore providers and preferences only. Upload a new v3 version after upgrading both computers to transfer the other settings.
+
+**Local backups** work offline. Each backup uses the passphrase entered for that restore. Cloud history and local backups stay available until you remove them. Monitor available storage and retain the versions you need. Each encrypted snapshot has a 128 MiB limit. Your WebDAV server must allow directory listings, reads, uploads and creation of any missing directories.
 
 ## Troubleshooting
 

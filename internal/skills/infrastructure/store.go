@@ -258,7 +258,7 @@ func (s Store) CommitFiles(st *d.State, old d.Instructions, desired map[string]s
 			delete(st.Installed, key)
 		}
 	}
-	for client, base := range map[string]string{"claude": "CLAUDE.md", "codex": "AGENTS.md"} {
+	for _, client := range []string{"claude", "codex"} {
 		prev, next := "", ""
 		if old.Clients.Has(client) {
 			prev = old.Text
@@ -269,45 +269,69 @@ func (s Store) CommitFiles(st *d.State, old d.Instructions, desired map[string]s
 		if prev == next {
 			continue
 		}
-		name := filepath.Join(s.Home, "."+client, base)
-		if fi, e := os.Lstat(filepath.Dir(name)); e == nil && !fi.IsDir() {
-			return errors.New("unsafe instructions directory")
-		}
-		mode := os.FileMode(0600)
-		fi, e := os.Lstat(name)
-		existed := e == nil
-		if existed {
-			if !fi.Mode().IsRegular() {
-				return errors.New("unsafe instructions file")
-			}
-			mode = fi.Mode().Perm()
-		} else if !os.IsNotExist(e) {
-			return e
-		}
-		orig, e := os.ReadFile(name)
-		if e != nil && !os.IsNotExist(e) {
-			return e
-		}
-		after, e := instructions(orig, prev, next)
+		edit, e := s.instructionEdit(client, prev, next)
 		if e != nil {
 			return e
 		}
-		if bytes.Equal(orig, after) {
+		if bytes.Equal(edit.before, edit.after) {
 			continue
 		}
-		if err = os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+		if err = os.MkdirAll(filepath.Dir(edit.path), 0700); err != nil {
 			return err
 		}
-		if err = storage.AtomicWriteFile(name, after, mode); err != nil {
+		if err = storage.AtomicWriteFile(edit.path, edit.after, edit.mode); err != nil {
 			return err
 		}
 		undo = append(undo, func() {
-			if existed {
-				err = errors.Join(err, storage.AtomicWriteFile(name, orig, mode))
+			if edit.existed {
+				err = errors.Join(err, storage.AtomicWriteFile(edit.path, edit.before, edit.mode))
 			} else {
-				err = errors.Join(err, os.Remove(name))
+				err = errors.Join(err, os.Remove(edit.path))
 			}
 		})
 	}
 	return save()
+}
+
+type instructionEdit struct {
+	path          string
+	mode          os.FileMode
+	existed       bool
+	before, after []byte
+}
+
+func (s Store) CheckInstructions(client, prev, next string) error {
+	_, err := s.instructionEdit(client, prev, next)
+	return err
+}
+
+func (s Store) instructionEdit(client, prev, next string) (instructionEdit, error) {
+	base, ok := map[string]string{"claude": "CLAUDE.md", "codex": "AGENTS.md"}[client]
+	if !ok {
+		return instructionEdit{}, errors.New("invalid client")
+	}
+	name := filepath.Join(s.Home, "."+client, base)
+	if fi, e := os.Lstat(filepath.Dir(name)); e == nil && !fi.IsDir() {
+		return instructionEdit{}, errors.New("unsafe instructions directory")
+	}
+	mode := os.FileMode(0600)
+	fi, e := os.Lstat(name)
+	existed := e == nil
+	if existed {
+		if !fi.Mode().IsRegular() {
+			return instructionEdit{}, errors.New("unsafe instructions file")
+		}
+		mode = fi.Mode().Perm()
+	} else if !os.IsNotExist(e) {
+		return instructionEdit{}, e
+	}
+	orig, e := os.ReadFile(name)
+	if e != nil && !os.IsNotExist(e) {
+		return instructionEdit{}, e
+	}
+	after, e := instructions(orig, prev, next)
+	if e != nil {
+		return instructionEdit{}, e
+	}
+	return instructionEdit{path: name, mode: mode, existed: existed, before: orig, after: after}, nil
 }

@@ -75,4 +75,19 @@ func TestSQLiteStoreEnsureSchema_MigratesLegacySyncSettingsColumns(t *testing.T)
 	if saved.Endpoint != "https://dav.example.com" {
 		t.Fatalf("expected saved endpoint, got %q", saved.Endpoint)
 	}
+
+	ctx := t.Context()
+	must(t, store.RememberVersion(ctx, "snapshot"))
+	saved.AppPassword = "rotated"
+	_, err = store.SaveSettings(ctx, saved)
+	must(t, err)
+	if v, err := store.LastVersion(ctx); err != nil || v != "snapshot" {
+		t.Fatal("lost version on credential refresh")
+	}
+	saved.RemotePath = "/another"
+	_, err = store.SaveSettings(ctx, saved)
+	must(t, err)
+	if v, err := store.LastVersion(ctx); err != nil || v != "" {
+		t.Fatal("version carried across destinations")
+	}
 }

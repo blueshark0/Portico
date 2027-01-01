@@ -19,6 +19,14 @@ func customKey(model string) string {
 
 // SetCustomPrices 整体替换自定义价格，旧的查找结果（包括未命中）立即失效。
 func (s *Service) SetCustomPrices(prices []CustomPrice) {
+	layer := customLayer(prices)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.custom = layer
+	s.lookupCache = make(map[string]pricingLookup)
+}
+
+func customLayer(prices []CustomPrice) map[string]*PricingEntry {
 	layer := make(map[string]*PricingEntry, len(prices))
 	for _, price := range prices {
 		key := customKey(price.Model)
@@ -42,8 +50,5 @@ func (s *Service) SetCustomPrices(prices []CustomPrice) {
 		}
 		layer[key] = entry
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.custom = layer
-	s.lookupCache = make(map[string]pricingLookup)
+	return layer
 }

@@ -30,7 +30,10 @@ watch(proxyUrlValue, (val) => {
   proxyInput.value = val
 }, { immediate: true })
 
+const restoreRevision = ref(0)
 const reloadApplicationSettings = () => {
+  restoreRevision.value++
+  proxyError.value = ''
   void runWithToast(() => loadSettings(true), {
     fallback: t('components.general.messages.loadFailed'),
   })
@@ -94,7 +97,7 @@ onMounted(() => {
             <LanguageSwitcher />
           </ListItem>
           <ListItem :label="t('settingsPage.theme')">
-            <ThemeSetting />
+            <ThemeSetting :key="restoreRevision" />
           </ListItem>
           <ListItem :label="t('settingsPage.proxy')" :sub-label="t('settingsPage.proxyHint')">
             <label class="cs-switch">
@@ -140,7 +143,7 @@ onMounted(() => {
         </div>
       </section>
 
-      <ModelPricingSection />
+      <ModelPricingSection :key="restoreRevision" />
       <WebDavSyncSection @restored="reloadApplicationSettings" />
     </div>
   </div>

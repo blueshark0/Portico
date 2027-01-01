@@ -130,6 +130,14 @@ let catalogFingerprint = ''
 const mockMcpAuthorized = new Set<number>()
 
 // 键为 Wails 生成的绑定方法 ID。未模拟的方法返回 null。
+const cloud = [mockRemoteSnapshotMeta]
+const backups: typeof cloud = []
+const demoVersion = () => ({
+  ...mockRemoteSnapshotMeta,
+  id: 'demo-' + Date.now().toString(16).padEnd(64, '0'),
+  updatedAt: new Date().toISOString(),
+})
+
 const handlers: Record<number, (...args: any[]) => any> = {
   ...skillHandlers,
   ...pluginHandlers,
@@ -449,25 +457,33 @@ const handlers: Record<number, (...args: any[]) => any> = {
     await delay(300)
     return null
   },
-  1408576833: () => clone(mockRemoteSnapshotMeta),
-  3147351989: () => ({
-    backend: {
-      appPreferences: clone(mockPreferences),
-      claudeProfile: clone(mockProfiles[0]),
-      codexProfile: clone(mockProfiles[1]),
-      geminiProfile: clone(mockProfiles[2]),
-    },
-    ui: { theme: 'systemdefault', locale: 'zh' },
-  }),
-  938748122: () => ({
-    exists: true,
-    updatedAt: new Date().toISOString(),
-    deviceName: 'demo-device',
-    appVersion: '1.0.0',
-    schemaVersion: 1,
-  }),
-  1456844065: () => 'rollback-20261105-demo',
-  4255137226: () => null,
+  2735180831: (local: boolean) => clone(local ? backups : cloud),
+  2551192697: (request: any) => {
+    const versions = request.action === 'rollback' ? backups : cloud
+    return {
+      token: 'demo-preview',
+      workspace: true,
+      remote: clone(versions.find(v => v.id === request.version) ?? versions[0]),
+      conflict: true,
+      changes: [
+        { group: 'claude', before: 2, after: 3, added: ['Alpha'], changed: ['Kimi'] },
+        { group: 'plugins', before: 1, after: 2, added: ['Tools'] },
+        { group: 'skill', before: 1, after: 2, added: ['Tools / review'] },
+        { group: 'mcp', before: 0, after: 1, added: ['Tools / docs'] },
+        { group: 'relay', before: 0, after: 1, added: ['codex'] },
+      ],
+      access: { relay: ['codex'], gateway: [] },
+      commands: ['Tools / docs · stdio · npx'],
+    }
+  },
+  2476789501: ({ request }: any) => {
+    const upload = request.action === 'upload'
+    const versions = request.action === 'rollback' ? backups : cloud
+    const version = upload ? demoVersion() : versions.find(v => v.id === request.version) ?? versions[0]
+    if (upload) cloud.unshift(version)
+    else backups.unshift(demoVersion())
+    return { version, ui: request.ui, rollback: upload ? '' : backups[0]?.id, warnings: [] }
+  },
 
   // applogfacade
   1766650753: (offset: number, maxLines: number, level: string, keyword: string) => {

@@ -148,6 +148,20 @@ func (s *SQLiteStore) ReplaceAll(ctx context.Context, preferences domain.AppPref
 		}
 	}()
 
+	if err := ReplaceAllTx(ctx, tx, preferences, profiles); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	tx = nil
+	return nil
+}
+
+func ReplaceAllTx(ctx context.Context, tx *sql.Tx, preferences domain.AppPreferences, profiles []domain.RouteProfile) error {
+	if err := domain.ValidateProxyURL(preferences.ProxyURL); err != nil {
+		return err
+	}
 	if err := saveAppPreferencesIn(ctx, tx, preferences); err != nil {
 		return err
 	}
@@ -156,10 +170,6 @@ func (s *SQLiteStore) ReplaceAll(ctx context.Context, preferences domain.AppPref
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	tx = nil
 	return nil
 }
 

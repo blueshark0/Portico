@@ -27,22 +27,14 @@ func (f *ConfigSyncFacade) TestConnection() error {
 	return f.service.TestConnection(context.Background())
 }
 
-func (f *ConfigSyncFacade) GetRemoteSnapshotMeta() (configsyncdomain.RemoteSnapshotMeta, error) {
-	return f.service.GetRemoteSnapshotMeta(context.Background())
+func (f *ConfigSyncFacade) ListSnapshots(local bool) ([]configsyncdomain.RemoteSnapshotMeta, error) {
+	return f.service.ListSnapshots(context.Background(), local)
 }
 
-func (f *ConfigSyncFacade) PushSnapshot(ui configsyncdomain.UIPreferences) (configsyncdomain.RemoteSnapshotMeta, error) {
-	return f.service.PushSnapshot(context.Background(), ui)
+func (f *ConfigSyncFacade) PreviewSync(request configsyncdomain.SyncRequest) (configsyncdomain.SyncPreview, error) {
+	return f.service.PreviewSync(context.Background(), request)
 }
 
-func (f *ConfigSyncFacade) PullSnapshot() (configsyncdomain.ConfigSnapshot, error) {
-	return f.service.PullSnapshot(context.Background())
-}
-
-func (f *ConfigSyncFacade) CreateLocalRollback(ui configsyncdomain.UIPreferences) (string, error) {
-	return f.service.CreateLocalRollback(context.Background(), ui)
-}
-
-func (f *ConfigSyncFacade) ApplySnapshot(snapshot configsyncdomain.BackendSnapshot) error {
-	return f.service.ApplySnapshot(context.Background(), snapshot)
+func (f *ConfigSyncFacade) ConfirmSync(confirmation configsyncdomain.SyncConfirmation) (configsyncdomain.SyncResult, error) {
+	return f.service.ConfirmSync(context.Background(), confirmation)
 }
