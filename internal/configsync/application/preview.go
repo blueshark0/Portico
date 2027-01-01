@@ -55,8 +55,11 @@ func (s *Service) PreviewSync(ctx context.Context, req d.SyncRequest) (d.SyncPre
 
 func (s *Service) prepare(ctx context.Context, req d.SyncRequest) (operation, error) {
 	var op operation
-	upload, local := req.Action == uploadAction, req.Action == rollbackAction
-	if !upload && !local && req.Action != restoreAction || upload && (req.Version != "" || req.Passphrase != "") {
+	upload, rollback := req.Action == uploadAction, req.Action == rollbackAction
+	if !upload && !rollback && req.Action != restoreAction {
+		return op, ErrInvalid
+	}
+	if upload && (req.Version != "" || req.Passphrase != "") {
 		return op, ErrInvalid
 	}
 	settings, err := s.GetSyncSettings(ctx)
@@ -66,7 +69,7 @@ func (s *Service) prepare(ctx context.Context, req d.SyncRequest) (operation, er
 	if req.Passphrase != "" {
 		settings.SyncPassphrase = req.Passphrase
 	}
-	if local {
+	if rollback {
 		if strings.TrimSpace(settings.SyncPassphrase) == "" {
 			return op, ErrPassphrase
 		}
@@ -74,94 +77,43 @@ func (s *Service) prepare(ctx context.Context, req d.SyncRequest) (operation, er
 		return op, err
 	}
 	op.settings = settings
-	var versions []d.RemoteSnapshotMeta
-	if local {
-		versions, err = s.localVersions()
-	} else {
-		versions, err = s.remoteVersions(ctx, settings)
-	}
-	if err != nil {
+	if err = s.loadPreviewVersion(ctx, req, &op); err != nil {
 		return op, err
 	}
-	if len(versions) > 0 {
-		op.head = versions[0].ID
-		version, err := selectVersion(versions, req.Version)
-		if err != nil {
-			return op, err
-		}
-		data, meta, err := s.readVersion(ctx, settings, version, local)
-		if err != nil {
-			return op, err
-		}
-		snapshot, _, err := DecryptSnapshot(data, settings.SyncPassphrase)
-		if err != nil {
-			return op, err
-		}
-		if meta.SchemaVersion == d.SchemaVersion && snapshot.Workspace == nil {
-			return op, ErrInvalid
-		}
-		op.remote, err = validateSnapshot(snapshot)
-		if err != nil {
-			return op, err
-		}
-		op.preview.Remote = meta
-	} else if !upload {
-		return op, ErrRemoteSnapshotNotFound
-	}
-
 	op.local, op.preview.ClientIssues, err = s.capture(ctx, req.UI)
 	if err != nil {
 		return op, err
 	}
-	src, dest := op.remote, op.local
+	source, destination := op.remote, op.local
 	if upload {
-		src, dest = op.local, op.remote
+		source, destination = op.local, op.remote
 	}
-	before, _, err := s.inventory(dest, false)
+	before, _, err := s.inventory(destination, false)
 	if err != nil {
 		return op, err
 	}
-	after, details, err := s.inventory(src, !upload)
+	after, details, err := s.inventory(source, !upload)
 	if err != nil {
 		return op, err
 	}
 	if upload && (!hasWork(after) || hasProviders(before) && !hasProviders(after)) {
 		return op, ErrEmpty
 	}
-	op.preview.Workspace = src.Workspace != nil
-	if src.Workspace != nil {
-		op.preview.Access = src.Workspace.Access
+	op.preview.Workspace = source.Workspace != nil
+	if source.Workspace != nil {
+		op.preview.Access = source.Workspace.Access
 		op.preview.Commands = details.Commands
 		op.preview.OAuth = details.OAuth
 		op.preview.LocalSources = details.LocalSources
 		op.preview.PluginConflicts = details.Conflicts
-	}
-	if !upload && src.Workspace != nil {
-		op.relayRevisions = make(map[string]string)
-		for _, client := range src.Workspace.Access.Relay {
-			key := "relay/" + client
-			if _, enabled := before[key]; enabled || slices.Contains(op.preview.ClientIssues, key) {
-				continue
-			}
-			revision, err := s.clients.ConfigRevision(client)
-			if err != nil {
-				op.preview.ClientIssues = append(op.preview.ClientIssues, key)
-			} else {
-				op.relayRevisions[client] = revision
-			}
-		}
-		for _, key := range op.preview.ClientIssues {
-			delete(after, key)
-		}
-		for _, item := range before {
-			if item.Group == "relay" || item.Group == "gateway" || item.Group == "overrides" && s.pricing.IsLocalOverride(item.ID) {
-				after.keep(item)
-			}
+		if !upload {
+			s.planWorkspaceRestore(&op, before, after)
 		}
 	}
 	op.preview.Changes = changes(before, after, op.preview.Workspace)
 	for _, change := range op.preview.Changes {
-		if len(change.Removed) > 0 || !upload && len(change.Changed) > 0 && change.Group != "preferences" {
+		overwritesLocalConfig := !upload && len(change.Changed) > 0 && change.Group != "preferences"
+		if len(change.Removed) > 0 || overwritesLocalConfig {
 			op.preview.Conflict = true
 		}
 	}
@@ -176,6 +128,70 @@ func (s *Service) prepare(ctx context.Context, req d.SyncRequest) (operation, er
 	}
 	op.fingerprint = digest([]any{req, settings, op.head, op.preview, op.local, op.relayRevisions})
 	return op, nil
+}
+
+func (s *Service) loadPreviewVersion(ctx context.Context, req d.SyncRequest, op *operation) error {
+	rollback := req.Action == rollbackAction
+	var versions []d.RemoteSnapshotMeta
+	var err error
+	if rollback {
+		versions, err = s.localVersions()
+	} else {
+		versions, err = s.remoteVersions(ctx, op.settings)
+	}
+	if err != nil {
+		return err
+	}
+	if len(versions) == 0 && req.Action == uploadAction {
+		return nil
+	}
+	op.head = headID(versions)
+	version, err := selectVersion(versions, req.Version)
+	if err != nil {
+		return err
+	}
+	data, meta, err := s.readVersion(ctx, op.settings, version, rollback)
+	if err != nil {
+		return err
+	}
+	snapshot, _, err := DecryptSnapshot(data, op.settings.SyncPassphrase)
+	if err != nil {
+		return err
+	}
+	if meta.SchemaVersion == d.SchemaVersion && snapshot.Workspace == nil {
+		return ErrInvalid
+	}
+	op.remote, err = validateSnapshot(snapshot)
+	if err != nil {
+		return err
+	}
+	op.preview.Remote = meta
+	return nil
+}
+
+func (s *Service) planWorkspaceRestore(op *operation, before, after inventory) {
+	op.relayRevisions = make(map[string]string)
+	for _, client := range op.preview.Access.Relay {
+		key := "relay/" + client
+		if _, enabled := before[key]; enabled || slices.Contains(op.preview.ClientIssues, key) {
+			continue
+		}
+		revision, err := s.clients.ConfigRevision(client)
+		if err != nil {
+			op.preview.ClientIssues = append(op.preview.ClientIssues, key)
+		} else {
+			op.relayRevisions[client] = revision
+		}
+	}
+	for _, key := range op.preview.ClientIssues {
+		delete(after, key)
+	}
+	for _, item := range before {
+		localOverride := item.Group == "overrides" && s.pricing.IsLocalOverride(item.ID)
+		if item.Group == "relay" || item.Group == "gateway" || localOverride {
+			after.keep(item)
+		}
+	}
 }
 
 type inventory map[string]d.InventoryItem
@@ -214,50 +230,51 @@ func hasWork(items inventory) bool {
 func (s *Service) inventory(snapshot d.ConfigSnapshot, restore bool) (inventory, d.PluginDetails, error) {
 	items := inventory{}
 	var details d.PluginDetails
-	if snapshot.Backend.ClaudeProfile.Platform == "" {
+	backend := snapshot.Backend
+	if backend.ClaudeProfile.Platform == "" {
 		return items, details, nil
 	}
 	add := func(group, id, label string, data any) {
 		items.put(d.InventoryItem{Group: group, ID: id, Name: label, Digest: digest(data)})
 	}
-	b := snapshot.Backend
-	for _, p := range []routing.RouteProfile{b.ClaudeProfile, b.CodexProfile, b.GeminiProfile} {
-		for _, provider := range p.Providers {
-			active := p.DefaultProviderID != nil && *p.DefaultProviderID == provider.ID
-			add(p.Platform.String(), string(provider.ID), provider.Name, []any{provider, active})
+	for _, profile := range []routing.RouteProfile{backend.ClaudeProfile, backend.CodexProfile, backend.GeminiProfile} {
+		for _, provider := range profile.Providers {
+			active := profile.DefaultProviderID != nil && *profile.DefaultProviderID == provider.ID
+			add(profile.Platform.String(), string(provider.ID), provider.Name, []any{provider, active})
 		}
 	}
 	add("preferences", "theme", "theme", snapshot.UI.Theme)
 	add("preferences", "locale", "locale", snapshot.UI.Locale)
-	add("preferences", "heatmap", "heatmap", b.AppPreferences.ShowHeatmap)
-	add("preferences", "homeTitle", "homeTitle", b.AppPreferences.ShowHomeTitle)
-	add("preferences", "proxy", "proxy", []any{b.AppPreferences.ProxyEnabled, b.AppPreferences.ProxyURL})
-	w := snapshot.Workspace
-	if w == nil {
+	add("preferences", "heatmap", "heatmap", backend.AppPreferences.ShowHeatmap)
+	add("preferences", "homeTitle", "homeTitle", backend.AppPreferences.ShowHomeTitle)
+	add("preferences", "proxy", "proxy", []any{backend.AppPreferences.ProxyEnabled, backend.AppPreferences.ProxyURL})
+	workspace := snapshot.Workspace
+	if workspace == nil {
 		return items, details, nil
 	}
-	if obs.ValidatePrices(w.Prices) != nil || w.Prices == nil || w.Overrides == nil {
+	if obs.ValidatePrices(workspace.Prices) != nil || workspace.Prices == nil || workspace.Overrides == nil {
 		return nil, details, ErrInvalid
 	}
-	for _, price := range w.Prices {
+	for _, price := range workspace.Prices {
 		price.UpdatedAt = ""
 		add("prices", strings.ToLower(price.Model), price.Model, price)
 	}
-	for key, price := range w.Overrides {
+	for key, price := range workspace.Overrides {
 		if strings.TrimSpace(key) == "" {
 			return nil, details, ErrInvalid
 		}
 		add("overrides", key, key, price)
 	}
-	for group, clients := range map[string][]string{"relay": w.Access.Relay, "gateway": w.Access.Gateway} {
+	for group, clients := range map[string][]string{"relay": workspace.Access.Relay, "gateway": workspace.Access.Gateway} {
 		for _, client := range clients {
-			if client != "claude" && client != "codex" && !(group == "relay" && client == "gemini") || items[group+"/"+client].ID != "" {
+			supported := client == "claude" || client == "codex" || (group == "relay" && client == "gemini")
+			if !supported || items[group+"/"+client].ID != "" {
 				return nil, details, ErrInvalid
 			}
 			add(group, client, client, true)
 		}
 	}
-	details, err := s.plugins.InspectSync(w.Plugins, restore)
+	details, err := s.plugins.InspectSync(workspace.Plugins, restore)
 	if err != nil {
 		return nil, details, err
 	}

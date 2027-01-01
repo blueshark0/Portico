@@ -22,11 +22,17 @@ const (
 	archiveSuffix  = ".enc.json"
 	archiveTime    = "20060102T150405.000000000Z"
 	rollbackPrefix = "rollback-"
+
+	checksumSuffixLen = 1 + 2*sha256.Size
 )
 
 func checksum(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+func legacyVersionID(name string, data []byte) string {
+	return name + "." + checksum(data)
 }
 
 func archiveID(prefix string, at time.Time, data []byte) string {
@@ -39,7 +45,7 @@ func archiveMeta(name, prefix string) (d.RemoteSnapshotMeta, bool) {
 		return d.RemoteSnapshotMeta{}, false
 	}
 	base = strings.TrimSuffix(base, archiveSuffix)
-	if len(base) != len(archiveTime)+65 || base[len(archiveTime)] != '.' {
+	if len(base) != len(archiveTime)+checksumSuffixLen || base[len(archiveTime)] != '.' {
 		return d.RemoteSnapshotMeta{}, false
 	}
 	stamp := base[:len(archiveTime)]
@@ -93,7 +99,13 @@ func (s *Service) remoteVersions(ctx context.Context, settings d.SyncSettings) (
 			versions = append(versions, meta)
 			continue
 		}
-		if name != d.LegacyRemoteSnapshotFileV1 && name != d.LegacyRemoteSnapshotFileV2 {
+		var expectedSchema int
+		switch name {
+		case d.LegacyRemoteSnapshotFileV1:
+			expectedSchema = d.LegacySchemaVersionV1
+		case d.LegacyRemoteSnapshotFileV2:
+			expectedSchema = d.LegacySchemaVersionV2
+		default:
 			continue
 		}
 		data, err := s.remote.Download(ctx, settings, name)
@@ -101,11 +113,11 @@ func (s *Service) remoteVersions(ctx context.Context, settings d.SyncSettings) (
 			return nil, err
 		}
 		meta, err := ReadEnvelopeMeta(data)
-		if err != nil || (name == d.LegacyRemoteSnapshotFileV1 && meta.SchemaVersion != d.LegacySchemaVersionV1) || (name == d.LegacyRemoteSnapshotFileV2 && meta.SchemaVersion != d.LegacySchemaVersionV2) {
+		if err != nil || meta.SchemaVersion != expectedSchema {
 			invalid = ErrInvalid
 			continue
 		}
-		meta.ID = name + "." + checksum(data)
+		meta.ID = legacyVersionID(name, data)
 		versions = append(versions, meta)
 	}
 	if len(versions) == 0 && invalid != nil {
@@ -128,35 +140,37 @@ func (s *Service) localVersions() ([]d.RemoteSnapshotMeta, error) {
 		if !entry.Type().IsRegular() {
 			continue
 		}
-		if meta, ok := archiveMeta(entry.Name(), rollbackPrefix); ok {
+		name := entry.Name()
+		if meta, ok := archiveMeta(name, rollbackPrefix); ok {
 			versions = append(versions, meta)
 			continue
 		}
-		if oldRollback(entry.Name()) {
-			data, err := s.readRollback(entry.Name())
-			if err != nil {
-				continue
-			}
-			meta, err := ReadEnvelopeMeta(data)
-			if err != nil {
-				continue
-			}
-			meta.ID = entry.Name() + "." + checksum(data)
-			versions = append(versions, meta)
+		if !isLegacyRollback(name) {
+			continue
 		}
+		data, err := s.readRollback(name)
+		if err != nil {
+			continue
+		}
+		meta, err := ReadEnvelopeMeta(data)
+		if err != nil {
+			continue
+		}
+		meta.ID = legacyVersionID(name, data)
+		versions = append(versions, meta)
 	}
 	sortVersions(versions)
 	return versions, nil
 }
 
-func oldRollback(name string) bool {
+func isLegacyRollback(name string) bool {
 	const layout = "rollback-20060102-150405.enc.json"
 	at, err := time.Parse(layout, name)
 	return err == nil && name == at.Format(layout)
 }
 
 func (s *Service) readRollback(name string) ([]byte, error) {
-	if _, ok := archiveMeta(name, rollbackPrefix); !ok && !oldRollback(name) {
+	if _, ok := archiveMeta(name, rollbackPrefix); !ok && !isLegacyRollback(name) {
 		return nil, ErrInvalid
 	}
 	root, err := os.OpenRoot(s.rollbackDir)
@@ -203,11 +217,12 @@ func (s *Service) readVersion(ctx context.Context, settings d.SyncSettings, vers
 	if local {
 		prefix = rollbackPrefix
 	}
-	if version.SchemaVersion < 3 {
-		if len(name) < 65 {
+	legacy := version.SchemaVersion < 3
+	if legacy {
+		if len(name) < checksumSuffixLen {
 			return nil, d.RemoteSnapshotMeta{}, ErrInvalid
 		}
-		name = name[:len(name)-65]
+		name = name[:len(name)-checksumSuffixLen]
 	}
 	var data []byte
 	var err error
@@ -227,8 +242,8 @@ func (s *Service) readVersion(ctx context.Context, settings d.SyncSettings, vers
 		return nil, d.RemoteSnapshotMeta{}, ErrStale
 	}
 	at, _ := time.Parse(time.RFC3339Nano, meta.UpdatedAt)
-	if version.SchemaVersion < 3 {
-		meta.ID = name + "." + checksum(data)
+	if legacy {
+		meta.ID = legacyVersionID(name, data)
 	} else {
 		meta.ID = archiveID(prefix, at, data)
 	}

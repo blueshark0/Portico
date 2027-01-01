@@ -361,7 +361,6 @@ func TestPullSnapshotFallsBackToV1File(t *testing.T) {
 }
 
 func TestPullSnapshotPicksNewerOfV1AndV2(t *testing.T) {
-	// 两次推送时间分别早于和晚于 v1 夹具的更新时间。
 	cases := []struct {
 		name     string
 		pushedAt time.Time

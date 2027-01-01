@@ -43,24 +43,23 @@ const loading = ref(false)
 const saving = ref(false)
 const testing = ref(false)
 const inspecting = ref(false)
-const uploading = ref(false)
-const restoring = ref(false)
+const activeAction = ref<SyncRequest['action'] | null>(null)
 const showPassphrase = ref(false)
 const remoteMeta = ref<RemoteSnapshotMeta | null>(null)
 const metaLoaded = ref(false)
 const versionsOpen = ref(false)
 const restoreOpen = ref(false)
 const versions = ref<RemoteSnapshotMeta[]>([])
-const local = ref(false)
-const selected = ref<RemoteSnapshotMeta | null>(null)
-const request = ref<SyncRequest | null>(null)
-const preview = ref<SyncPreview | null>(null)
-const errorText = ref('')
+const localBackup = ref(false)
+const selectedVersion = ref<RemoteSnapshotMeta | null>(null)
+const pendingSync = ref<{ request: SyncRequest; preview: SyncPreview } | null>(null)
+const restoreError = ref('')
 const warnings = ref<string[]>([])
 
 const busy = computed(
-  () => loading.value || saving.value || testing.value || inspecting.value || uploading.value || restoring.value,
+  () => loading.value || saving.value || testing.value || inspecting.value || activeAction.value !== null,
 )
+const restoring = computed(() => activeAction.value === 'restore' || activeAction.value === 'rollback')
 
 const currentSnapshot = () =>
   JSON.stringify({
@@ -75,9 +74,13 @@ const dirty = computed(() => currentSnapshot() !== savedSnapshot.value)
 const hasConnectionFields = computed(
   () => form.endpoint.trim() !== '' && form.username.trim() !== '' && form.appPassword.trim() !== '',
 )
-const hasAllFields = computed(() => hasConnectionFields.value && form.syncPassphrase.trim() !== '')
 const canUseRemote = computed(() => !busy.value && !dirty.value && hasConnectionFields.value)
-const canSync = computed(() => !busy.value && !dirty.value && hasAllFields.value)
+const canSync = computed(() => canUseRemote.value && form.syncPassphrase.trim() !== '')
+
+const setRemoteMeta = (meta: RemoteSnapshotMeta | null) => {
+  remoteMeta.value = meta
+  metaLoaded.value = true
+}
 
 const remoteSummary = computed(() => {
   if (!remoteMeta.value?.exists) {
@@ -146,13 +149,13 @@ const checkConnection = async () => {
     await testConnection()
     showToast(t('components.general.sync.messages.connectionSuccess'))
   } catch (error) {
-    showToast(message(error, 'connectionFailed'), 'error')
+    showToast(syncErrorMessage(error, 'connectionFailed'), 'error')
   } finally {
     testing.value = false
   }
 }
 
-const message = (error: unknown, fallback: string) => {
+const syncErrorMessage = (error: unknown, fallback: string) => {
   const text = getErrorMessage(error, t('components.general.sync.messages.' + fallback))
   const key = 'settingsPage.syncErrors.' + text.match(/sync_[a-z_]+/)?.[0]
   return te(key) ? t(key) : text
@@ -161,80 +164,66 @@ const message = (error: unknown, fallback: string) => {
 const openVersions = async (backups: boolean) => {
   if (busy.value || (!backups && !ensureSaved())) return
   inspecting.value = true
-  local.value = backups
+  localBackup.value = backups
   try {
     versions.value = await listSnapshots(backups)
-    if (!backups) {
-      remoteMeta.value = versions.value[0] ?? null
-      metaLoaded.value = true
-    }
+    if (!backups) setRemoteMeta(versions.value[0] ?? null)
     versionsOpen.value = true
   } catch (error) {
-    showToast(message(error, 'inspectFailed'), 'error')
+    showToast(syncErrorMessage(error, 'inspectFailed'), 'error')
   } finally {
     inspecting.value = false
   }
 }
 
 const openRestore = (version: RemoteSnapshotMeta | null = null) => {
-  if (!version) local.value = false
-  if (busy.value || (!local.value && !ensureSaved())) return
-  selected.value = version
+  if (!version) localBackup.value = false
+  if (busy.value || (!localBackup.value && !ensureSaved())) return
+  selectedVersion.value = version
   versionsOpen.value = false
   restoreOpen.value = true
-  errorText.value = ''
+  restoreError.value = ''
 }
 
-const review = async (upload: boolean, passphrase = '') => {
+const requestPreview = async (upload: boolean, passphrase = '') => {
   if (busy.value || (upload && !ensureSaved())) return
-  uploading.value = upload
-  restoring.value = !upload
-  errorText.value = ''
-  const next = {
-    action: upload ? 'upload' : local.value ? 'rollback' : 'restore',
-    version: upload ? '' : selected.value?.id ?? '',
+  const restoreAction = localBackup.value ? 'rollback' : 'restore'
+  activeAction.value = upload ? 'upload' : restoreAction
+  restoreError.value = ''
+  const request = {
+    action: activeAction.value,
+    version: upload ? '' : selectedVersion.value?.id ?? '',
     passphrase,
     ui: currentUIPreferences(),
   }
   try {
-    const plan = await previewSync(next)
-    if (upload || (!local.value && !next.version)) {
-      remoteMeta.value = plan.remote
-      metaLoaded.value = true
-    }
+    const preview = await previewSync(request)
+    if (upload || (!localBackup.value && !request.version)) setRemoteMeta(preview.remote)
     restoreOpen.value = false
-    request.value = next
-    preview.value = plan
+    pendingSync.value = { request, preview }
   } catch (error) {
-    const reason = message(error, upload ? 'uploadFailed' : 'restoreFailed')
+    const reason = syncErrorMessage(error, upload ? 'uploadFailed' : 'restoreFailed')
     if (upload) showToast(reason, 'error')
-    else errorText.value = reason
+    else restoreError.value = reason
   } finally {
-    uploading.value = false
-    restoring.value = false
+    activeAction.value = null
   }
 }
 
-const clearPreview = () => {
-  preview.value = null
-  request.value = null
-}
-
 const confirm = async (options: { restorePlugins: boolean; restoreClients: boolean; acceptConflict: boolean }) => {
-  if (busy.value || !request.value || !preview.value) return
-  const upload = request.value.action === 'upload'
-  uploading.value = upload
-  restoring.value = !upload
+  if (busy.value || !pendingSync.value) return
+  const { request, preview } = pendingSync.value
+  const upload = request.action === 'upload'
+  activeAction.value = request.action
   try {
     const result = await confirmSync({
-      token: preview.value.token,
-      request: { ...request.value, ui: currentUIPreferences() },
+      token: preview.token,
+      request: { ...request, ui: currentUIPreferences() },
       ...options,
     })
     warnings.value = result.warnings ?? []
     if (upload) {
-      remoteMeta.value = result.version
-      metaLoaded.value = true
+      setRemoteMeta(result.version)
       showToast(t('components.general.sync.messages.uploadSuccess'))
     } else {
       try {
@@ -247,11 +236,10 @@ const confirm = async (options: { restorePlugins: boolean; restoreClients: boole
       showToast(t('components.general.sync.messages.restoreSuccess'))
     }
   } catch (error) {
-    showToast(message(error, upload ? 'uploadFailed' : 'restoreFailed'), 'error')
+    showToast(syncErrorMessage(error, upload ? 'uploadFailed' : 'restoreFailed'), 'error')
   } finally {
-    clearPreview()
-    uploading.value = false
-    restoring.value = false
+    pendingSync.value = null
+    activeAction.value = null
   }
 }
 
@@ -344,8 +332,8 @@ onMounted(() => {
       <button type="button" class="cs-btn" :disabled="!canUseRemote" @click="openVersions(false)">
         {{ inspecting ? t('components.general.sync.actions.loadingMeta') : t('settingsPage.sync.viewVersions') }}
       </button>
-      <button type="button" class="cs-btn" :disabled="!canSync" @click="review(true)">
-        {{ uploading ? t('settingsPage.preview.loading') : t('components.general.sync.actions.upload') }}
+      <button type="button" class="cs-btn" :disabled="!canSync" @click="requestPreview(true)">
+        {{ activeAction === 'upload' ? t('settingsPage.preview.loading') : t('components.general.sync.actions.upload') }}
       </button>
       <button type="button" class="cs-btn" :disabled="!canSync" @click="openRestore()">
         {{ t('components.general.sync.actions.restore') }}
@@ -366,7 +354,7 @@ onMounted(() => {
 
     <WebDavVersionsModal
       :open="versionsOpen"
-      :local="local"
+      :local="localBackup"
       :remote-path="form.remotePath"
       :versions="versions"
       @close="versionsOpen = false"
@@ -375,18 +363,18 @@ onMounted(() => {
     <WebDavRestoreModal
       :open="restoreOpen"
       :busy="restoring"
-      :local="local"
+      :local="localBackup"
       :passphrase="form.syncPassphrase"
-      :error="errorText"
-      :snapshot-time="selected ? syncTime(selected.updatedAt) : ''"
+      :error="restoreError"
+      :snapshot-time="selectedVersion ? syncTime(selectedVersion.updatedAt) : ''"
       @close="restoreOpen = false"
-      @confirm="review(false, $event)"
+      @confirm="requestPreview(false, $event)"
     />
     <WebDavPreviewModal
-      :preview="preview"
-      :action="request?.action ?? 'upload'"
+      :preview="pendingSync?.preview ?? null"
+      :action="pendingSync?.request.action ?? 'upload'"
       :busy="busy"
-      @close="!busy && clearPreview()"
+      @close="!busy && (pendingSync = null)"
       @confirm="confirm"
     />
   </section>

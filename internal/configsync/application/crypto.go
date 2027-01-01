@@ -73,7 +73,6 @@ func EncryptSnapshot(
 	return sealEnvelope(payload, configsyncdomain.SchemaVersion, passphrase, deviceName, appVersion, now)
 }
 
-// schemaVersion 标识明文格式，解密端据此选择解码器。
 func sealEnvelope(
 	payload []byte,
 	schemaVersion int,
@@ -90,16 +89,7 @@ func sealEnvelope(
 	if err != nil {
 		return nil, configsyncdomain.RemoteSnapshotMeta{}, err
 	}
-	key, err := deriveKey(passphrase, salt)
-	if err != nil {
-		return nil, configsyncdomain.RemoteSnapshotMeta{}, err
-	}
-
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, configsyncdomain.RemoteSnapshotMeta{}, err
-	}
-	aead, err := cipher.NewGCM(block)
+	aead, err := newSnapshotCipher(passphrase, salt)
 	if err != nil {
 		return nil, configsyncdomain.RemoteSnapshotMeta{}, err
 	}
@@ -151,15 +141,7 @@ func DecryptSnapshot(data []byte, passphrase string) (configsyncdomain.ConfigSna
 		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, ErrInvalid
 	}
 
-	key, err := deriveKey(passphrase, salt)
-	if err != nil {
-		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, err
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, err
-	}
-	aead, err := cipher.NewGCM(block)
+	aead, err := newSnapshotCipher(passphrase, salt)
 	if err != nil {
 		return configsyncdomain.ConfigSnapshot{}, configsyncdomain.RemoteSnapshotMeta{}, err
 	}
@@ -204,6 +186,18 @@ func decodeEnvelope(data []byte) (encryptedEnvelope, error) {
 		return encryptedEnvelope{}, ErrInvalid
 	}
 	return envelope, nil
+}
+
+func newSnapshotCipher(passphrase string, salt []byte) (cipher.AEAD, error) {
+	key, err := deriveKey(passphrase, salt)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
 }
 
 func deriveKey(passphrase string, salt []byte) ([]byte, error) {

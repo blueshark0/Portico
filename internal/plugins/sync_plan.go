@@ -42,27 +42,30 @@ func (s *Service) planSync(st *library, catalog *syncCatalog) (*syncPlan, error)
 		}
 		next.Plugins = append(next.Plugins, p)
 	}
-	if err := s.checkLocalSkills(st, plan); err != nil {
+	if err := s.checkLocalResources(st, plan); err != nil {
 		return nil, err
 	}
-	s.checkSyncLinks(st, plan)
+	s.planSkillLinks(st, plan)
 	for _, client := range clients {
 		prev, want := st.Sections[client], next.Sections[client]
-		if prev != want {
-			if err := (skills.Store{Home: s.home}).CheckInstructions(client, prev, want); err != nil {
-				plan.conflicts = append(plan.conflicts, client+" / "+map[string]string{"codex": "AGENTS.md", "claude": "CLAUDE.md"}[client])
-			}
+		if prev == want {
+			continue
+		}
+		if err := (skills.Store{Home: s.home}).CheckInstructions(client, prev, want); err != nil {
+			plan.conflicts = append(plan.conflicts, client+" / "+map[string]string{"codex": "AGENTS.md", "claude": "CLAUDE.md"}[client])
 		}
 	}
 	active := map[string]bool{}
 	for _, p := range next.Plugins {
 		for _, r := range p.Resources {
-			if r.Kind == "mcp" && p.Enabled && r.Selected && p.Pending == nil && r.Pending == nil && !next.blocked(r) {
-				if active[r.Name] || next.collides(r) {
-					plan.conflicts = append(plan.conflicts, "MCP / "+r.Name)
-				}
-				active[r.Name] = true
+			enabled := r.Kind == "mcp" && p.Enabled && r.Selected && p.Pending == nil && r.Pending == nil && !next.blocked(r)
+			if !enabled {
+				continue
 			}
+			if active[r.Name] || next.collides(r) {
+				plan.conflicts = append(plan.conflicts, "MCP / "+r.Name)
+			}
+			active[r.Name] = true
 		}
 	}
 	slices.Sort(plan.conflicts)
@@ -101,12 +104,13 @@ func sameServer(a, b *m.McpServer) bool {
 	return hash(x) == hash(y)
 }
 
-func (s *Service) checkLocalSkills(st *library, plan *syncPlan) error {
+func (s *Service) checkLocalResources(st *library, plan *syncPlan) error {
 	known := map[string]map[string]bool{}
 	for _, p := range st.Plugins {
 		known[p.ID] = map[string]bool{}
+		incoming := plan.next.find(p.ID)
 		for _, r := range p.Resources {
-			replacement := plan.next.find(p.ID).item(r.ID)
+			replacement := incoming.item(r.ID)
 			if r.LegacyID != 0 && (replacement == nil || replacement.LegacyID != r.LegacyID) {
 				plan.conflicts = append(plan.conflicts, "MCP / "+r.Name)
 			}
@@ -148,7 +152,7 @@ func (s *Service) checkLocalSkills(st *library, plan *syncPlan) error {
 	return nil
 }
 
-func (s *Service) checkSyncLinks(st *library, plan *syncPlan) {
+func (s *Service) planSkillLinks(st *library, plan *syncPlan) {
 	for _, p := range st.Plugins {
 		for _, r := range p.Resources {
 			for _, client := range clients {

@@ -21,27 +21,32 @@ const restorePlugins = ref(false)
 const restoreClients = ref(false)
 const acceptConflict = ref(false)
 const pluginGroups = ['plugins', 'skill', 'mcp', 'instructions']
+const clientGroups = ['gateway', 'relay']
 const actions = ['added', 'removed', 'changed', 'kept'] as const
 const notices = ['commands', 'oauth', 'localSources', 'pluginConflicts'] as const
 const hasPlugins = computed(() => props.preview?.changes.some(change => pluginGroups.includes(change.group)))
 const hasClients = computed(() => props.preview?.changes.some(change =>
-  ['gateway', 'relay'].includes(change.group) && change.added?.length,
+  clientGroups.includes(change.group) && change.added?.length,
 ))
+const confirmLabel = computed(() => {
+  if (props.busy) return upload.value ? 'components.general.sync.actions.uploading' : 'components.general.sync.actions.restoring'
+  return upload.value ? 'settingsPage.preview.confirmUpload' : 'settingsPage.preview.confirmRestore'
+})
 const countLabel = (group: string) => {
   if (upload.value) return 'settingsPage.preview.uploadCount'
   if (pluginGroups.includes(group) && !restorePlugins.value) return 'settingsPage.preview.optionalCount'
-  if (['gateway', 'relay'].includes(group) && !restoreClients.value) return 'settingsPage.preview.optionalCount'
+  if (clientGroups.includes(group) && !restoreClients.value) return 'settingsPage.preview.optionalCount'
   return 'settingsPage.preview.restoreCount'
 }
 
-const label = (group: string, name: string) => {
+const itemLabel = (group: string, name: string) => {
   const key = 'settingsPage.preview.items.' + name
   return ['preferences', 'instructions', 'relay', 'gateway'].includes(group) && te(key) ? t(key) : name
 }
 
 const issueLabel = (issue: string) => {
   const [group, name] = issue.split('/')
-  return t('settingsPage.preview.groups.' + group) + ' · ' + label(group, name)
+  return t('settingsPage.preview.groups.' + group) + ' · ' + itemLabel(group, name)
 }
 
 watch(() => props.preview, () => {
@@ -97,7 +102,7 @@ watch(() => props.preview, () => {
           <template v-for="kind in actions" :key="kind">
             <div v-if="change[kind]?.length" :class="['line', kind]">
               <span>{{ t('settingsPage.preview.' + kind) }}</span>
-              <span>{{ change[kind].map(name => label(change.group, name)).join(' · ') }}</span>
+              <span>{{ change[kind].map(name => itemLabel(change.group, name)).join(' · ') }}</span>
             </div>
           </template>
         </div>
@@ -115,9 +120,7 @@ watch(() => props.preview, () => {
         :disabled="busy || !preview || (preview.conflict && !acceptConflict)"
         @click="emit('confirm', { acceptConflict, restorePlugins, restoreClients })"
       >
-        {{ busy
-          ? t(upload ? 'components.general.sync.actions.uploading' : 'components.general.sync.actions.restoring')
-          : t(upload ? 'settingsPage.preview.confirmUpload' : 'settingsPage.preview.confirmRestore') }}
+        {{ t(confirmLabel) }}
       </button>
     </template>
   </BaseModal>

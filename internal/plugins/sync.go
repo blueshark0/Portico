@@ -57,7 +57,7 @@ func (s *Service) ExportSync() (json.RawMessage, error) {
 
 func (s *Service) exportSync(st *library, digests map[skillLocation]string) (json.RawMessage, error) {
 	out := syncCatalog{Plugins: []syncPlugin{}, Instructions: st.Instructions, Sections: st.Sections}
-	total := 0
+	bundleBytes := 0
 	for _, p := range st.Plugins {
 		if p.Removing != nil {
 			return nil, errors.New("sync_plugin_unfinished")
@@ -67,40 +67,48 @@ func (s *Service) exportSync(st *library, digests map[skillLocation]string) (jso
 			v := st.Data[r.ID]
 			item := syncResource{ID: r.ID, Kind: r.Kind, Name: r.Name, Title: r.Title, Origin: r.Origin, Selected: r.Selected, Pending: r.Pending, Baseline: v.Baseline, ManifestClient: v.ManifestClient, Override: v.Override, OAuthOverride: v.OAuthOverride, Blocked: st.blocked(r)}
 			if r.Kind == "skill" {
-				b, err := s.shared().Load(p.ID, r.Name)
+				bundle, err := s.shared().Load(p.ID, r.Name)
 				if err != nil {
 					return nil, err
 				}
-				for _, f := range b {
-					total += len(f.Data)
+				for _, f := range bundle {
+					bundleBytes += len(f.Data)
 				}
-				if total > syncdomain.MaxSnapshotBytes*9/16 {
+				if bundleBytes > syncdomain.MaxSnapshotBytes*9/16 {
 					return nil, errors.New("sync_oversize")
 				}
 				if digests != nil {
-					digests[skillLocation{p.ID, r.Name}] = b.Digest()
+					digests[skillLocation{p.ID, r.Name}] = bundle.Digest()
 				}
-				item.Bundle = b
+				item.Bundle = bundle
 			} else {
-				var server m.McpServer
-				if r.LegacyID != 0 {
-					var ok bool
-					server, ok = st.legacyServer(r)
-					if !ok {
-						return nil, errSyncConflict
-					}
-				} else {
-					server = *v.Server
+				server, err := st.exportSyncServer(r, v.Server)
+				if err != nil {
+					return nil, err
 				}
-				server.ID, server.Enabled = 0, true
-				server.CreatedAt, server.UpdatedAt = time.Time{}, time.Time{}
-				item.Server = &server
+				item.Server = server
 			}
 			plugin.Resources = append(plugin.Resources, item)
 		}
 		out.Plugins = append(out.Plugins, plugin)
 	}
 	return json.Marshal(out)
+}
+
+func (st *library) exportSyncServer(r Resource, source *m.McpServer) (*m.McpServer, error) {
+	var server m.McpServer
+	if r.LegacyID != 0 {
+		var ok bool
+		server, ok = st.legacyServer(r)
+		if !ok {
+			return nil, errSyncConflict
+		}
+	} else {
+		server = *source
+	}
+	server.ID, server.Enabled = 0, true
+	server.CreatedAt, server.UpdatedAt = time.Time{}, time.Time{}
+	return &server, nil
 }
 
 func validSyncBundle(b d.Bundle) bool {
@@ -131,7 +139,7 @@ func validSyncBundle(b d.Bundle) bool {
 	return true
 }
 
-func (item syncResource) value() (payload, error) {
+func (item syncResource) validatedPayload() (payload, error) {
 	v := payload{Baseline: item.Baseline, ManifestClient: item.ManifestClient, Override: item.Override, OAuthOverride: item.OAuthOverride}
 	switch item.Kind {
 	case "skill":
@@ -200,7 +208,7 @@ func decodeSync(raw json.RawMessage) (*syncCatalog, syncdomain.PluginDetails, er
 				return nil, info, errSyncCatalog
 			}
 			ids[rid], seen[k] = true, true
-			v, err := r.value()
+			v, err := r.validatedPayload()
 			if err != nil {
 				return nil, info, err
 			}

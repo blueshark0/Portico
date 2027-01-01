@@ -129,8 +129,8 @@ func (s *CustomPriceStore) SyncedOverrides(ctx context.Context) (map[string]mp.P
 	if err != nil {
 		return nil, err
 	}
-	var data []byte
-	err = db.QueryRowContext(ctx, "SELECT entries FROM model_synced_overrides WHERE id = 1").Scan(&data)
+	var overridesJSON []byte
+	err = db.QueryRowContext(ctx, "SELECT entries FROM model_synced_overrides WHERE id = 1").Scan(&overridesJSON)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -138,17 +138,17 @@ func (s *CustomPriceStore) SyncedOverrides(ctx context.Context) (map[string]mp.P
 		return nil, err
 	}
 	var entries map[string]mp.PricingEntry
-	err = json.Unmarshal(data, &entries)
+	err = json.Unmarshal(overridesJSON, &entries)
 	return entries, err
 }
 
 func ReplacePricesTx(ctx context.Context, tx *sql.Tx, prices []observabilitydomain.CustomPrice, overrides map[string]mp.PricingEntry) error {
-	data, err := json.Marshal(overrides)
+	overridesJSON, err := json.Marshal(overrides)
 	if err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO model_synced_overrides(id, entries) VALUES(1, ?)
-		ON CONFLICT(id) DO UPDATE SET entries = excluded.entries`, string(data)); err != nil {
+		ON CONFLICT(id) DO UPDATE SET entries = excluded.entries`, string(overridesJSON)); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM model_custom_prices"); err != nil {

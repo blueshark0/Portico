@@ -129,15 +129,19 @@ let catalogFingerprint = ''
 
 const mockMcpAuthorized = new Set<number>()
 
-// 键为 Wails 生成的绑定方法 ID。未模拟的方法返回 null。
-const cloud = [mockRemoteSnapshotMeta]
-const backups: typeof cloud = []
+const cloudVersions = [mockRemoteSnapshotMeta]
+const localBackups: typeof cloudVersions = []
 const demoVersion = () => ({
   ...mockRemoteSnapshotMeta,
   id: 'demo-' + Date.now().toString(16).padEnd(64, '0'),
   updatedAt: new Date().toISOString(),
 })
+const selectedVersion = (request: { action: string; version: string }) => {
+  const versions = request.action === 'rollback' ? localBackups : cloudVersions
+  return versions.find(v => v.id === request.version) ?? versions[0]
+}
 
+// 键为 Wails 生成的绑定方法 ID。未模拟的方法返回 null。
 const handlers: Record<number, (...args: any[]) => any> = {
   ...skillHandlers,
   ...pluginHandlers,
@@ -457,13 +461,12 @@ const handlers: Record<number, (...args: any[]) => any> = {
     await delay(300)
     return null
   },
-  2735180831: (local: boolean) => clone(local ? backups : cloud),
+  2735180831: (local: boolean) => clone(local ? localBackups : cloudVersions),
   2551192697: (request: any) => {
-    const versions = request.action === 'rollback' ? backups : cloud
     return {
       token: 'demo-preview',
       workspace: true,
-      remote: clone(versions.find(v => v.id === request.version) ?? versions[0]),
+      remote: clone(selectedVersion(request)),
       conflict: true,
       changes: [
         { group: 'claude', before: 2, after: 3, added: ['Alpha'], changed: ['Kimi'] },
@@ -478,11 +481,10 @@ const handlers: Record<number, (...args: any[]) => any> = {
   },
   2476789501: ({ request }: any) => {
     const upload = request.action === 'upload'
-    const versions = request.action === 'rollback' ? backups : cloud
-    const version = upload ? demoVersion() : versions.find(v => v.id === request.version) ?? versions[0]
-    if (upload) cloud.unshift(version)
-    else backups.unshift(demoVersion())
-    return { version, ui: request.ui, rollback: upload ? '' : backups[0]?.id, warnings: [] }
+    const version = upload ? demoVersion() : selectedVersion(request)
+    if (upload) cloudVersions.unshift(version)
+    else localBackups.unshift(demoVersion())
+    return { version, ui: request.ui, rollback: upload ? '' : localBackups[0]?.id, warnings: [] }
   },
 
   // applogfacade

@@ -23,8 +23,8 @@ func (s *Service) RestoreSync(raw, expected json.RawMessage, commit func() error
 	if err != nil {
 		return err
 	}
-	existing := map[skillLocation]string{}
-	current, err := s.exportSync(st, existing)
+	localDigests := map[skillLocation]string{}
+	current, err := s.exportSync(st, localDigests)
 	if err != nil {
 		return err
 	}
@@ -38,12 +38,12 @@ func (s *Service) RestoreSync(raw, expected json.RawMessage, commit func() error
 	if len(plan.conflicts) > 0 {
 		return errSyncConflict
 	}
-	data, err := json.Marshal(plan.next)
+	catalogJSON, err := json.Marshal(plan.next)
 	if err != nil {
 		return err
 	}
 	var verify library
-	if decodeCatalog(data, &verify) != nil || !s.validReceipts(&verify) {
+	if decodeCatalog(catalogJSON, &verify) != nil || !s.validReceipts(&verify) {
 		return errSyncCatalog
 	}
 
@@ -54,15 +54,16 @@ func (s *Service) RestoreSync(raw, expected json.RawMessage, commit func() error
 			return err
 		}
 	}
-	for loc, digest := range existing {
-		if plan.bundles[loc] == nil {
-			if err = files.Replace(s.shared(), loc.plugin, loc.name, digest, nil, false); err != nil {
-				return err
-			}
+	for loc, digest := range localDigests {
+		if plan.bundles[loc] != nil {
+			continue
+		}
+		if err = files.Replace(s.shared(), loc.plugin, loc.name, digest, nil, false); err != nil {
+			return err
 		}
 	}
 	for loc, b := range plan.bundles {
-		old := existing[loc]
+		old := localDigests[loc]
 		if b.Digest() == old {
 			continue
 		}
@@ -80,7 +81,7 @@ func (s *Service) RestoreSync(raw, expected json.RawMessage, commit func() error
 		}
 	}
 	err = s.restoreSections(st, plan.next, func() error {
-		return s.commitSyncCatalog(st, data, commit)
+		return s.commitSyncCatalog(st, catalogJSON, commit)
 	})
 	if err == nil {
 		s.discardPreview()

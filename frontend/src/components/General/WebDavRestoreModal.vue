@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseModal from '../common/BaseModal.vue'
 import BaseInput from '../common/BaseInput.vue'
@@ -19,14 +19,15 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const input = ref('')
+const restorePassphrase = ref('')
+const canSubmit = computed(() => !props.busy && restorePassphrase.value.trim() !== '')
 
 watch(() => props.open, (open) => {
-  input.value = open ? props.passphrase : ''
+  restorePassphrase.value = open ? props.passphrase : ''
 })
 
 const submit = () => {
-  if (!props.busy && input.value.trim()) emit('confirm', input.value)
+  if (canSubmit.value) emit('confirm', restorePassphrase.value)
 }
 </script>
 
@@ -39,7 +40,7 @@ const submit = () => {
   >
     <label class="cs-label">{{ t('settingsPage.restore.passphrase') }}</label>
     <BaseInput
-      v-model="input"
+      v-model="restorePassphrase"
       type="password"
       :disabled="busy"
       :placeholder="t('settingsPage.restore.passphrasePlaceholder')"
@@ -49,7 +50,7 @@ const submit = () => {
     <p v-if="error" role="alert" class="sync-error">{{ error }}</p>
     <template #footer>
       <button type="button" class="cs-btn" :disabled="busy" @click="emit('close')">{{ t('common.cancel') }}</button>
-      <button type="button" class="cs-btn cs-btn--primary" :disabled="busy || !input.trim()" @click="submit">
+      <button type="button" class="cs-btn cs-btn--primary" :disabled="!canSubmit" @click="submit">
         {{ t(busy ? 'settingsPage.preview.loading' : 'settingsPage.restore.confirm') }}
       </button>
     </template>

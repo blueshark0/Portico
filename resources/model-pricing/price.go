@@ -21,7 +21,6 @@ var (
 	nameReplacer   = strings.NewReplacer("-", "", "_", "", ".", "", ":", "", "/", "", " ", "")
 )
 
-// Service 先查自定义价格。其余三张表的同名条目按覆盖文件、下载表、内置表的顺序取价。
 // 内置表和下载表只保留输入或输出单价为正的条目，避免把占位条目当成免费模型。
 type Service struct {
 	builtin    map[string]*PricingEntry
@@ -404,14 +403,13 @@ func (s *Service) setOverride(entries map[string]*PricingEntry) {
 func (s *Service) Overrides() map[string]PricingEntry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make(map[string]PricingEntry, len(s.synced)+len(s.override))
-	for k, v := range s.synced {
-		out[k] = *v
+	overrides := make(map[string]PricingEntry, len(s.synced)+len(s.override))
+	for _, layer := range []map[string]*PricingEntry{s.synced, s.override} {
+		for key, entry := range layer {
+			overrides[key] = *entry
+		}
 	}
-	for k, v := range s.override {
-		out[k] = *v
-	}
-	return out
+	return overrides
 }
 
 func (s *Service) ReplaceUserPrices(prices []CustomPrice, entries map[string]PricingEntry) {
